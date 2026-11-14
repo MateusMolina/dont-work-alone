@@ -107,6 +107,23 @@ pub fn draw(f: &mut Frame, menu: &Menu, area: Rect, accent: Color) {
     if area.width < 10 || area.height < 3 {
         return;
     }
+    let (rect, shown) = layout(menu, area, accent);
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(Style::default().fg(accent))
+        .title(Span::styled(format!(" {} ", menu.title), Style::default().fg(accent).bold()));
+    f.render_widget(Clear, rect);
+    f.render_widget(Paragraph::new(shown).block(block), rect);
+}
+
+/// Rows the menu takes when nothing limits it.
+pub fn natural_height(menu: &Menu, area: Rect) -> u16 {
+    layout(menu, Rect { height: 1000, ..area }, Color::Reset).0.height
+}
+
+/// Where the menu goes in `area`, and its lines.
+fn layout(menu: &Menu, area: Rect, accent: Color) -> (Rect, Vec<Line<'static>>) {
     let key_w = if menu.items.iter().any(|i| i.key.is_some()) { 3 } else { 0 };
     let content_w = menu
         .items
@@ -162,18 +179,11 @@ pub fn draw(f: &mut Frame, menu: &Menu, area: Rect, accent: Color) {
     // Scroll so the selected item's lines are in view.
     let last_sel = lines.iter().rposition(|(i, _)| *i == Some(menu.sel)).unwrap_or(0);
     let start = (last_sel + 1).saturating_sub(visible);
-    let mut shown: Vec<Line> = lines.into_iter().skip(start).take(visible).map(|(_, l)| l).collect();
+    let mut shown: Vec<Line<'static>> = lines.into_iter().skip(start).take(visible).map(|(_, l)| l).collect();
     shown.extend(note.into_iter().take(note_n));
 
     let height = (shown.len() as u16 + 2).min(area.height);
-    let rect = Rect { x: area.x + area.width - width, y: area.y, width, height };
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(accent))
-        .title(Span::styled(format!(" {} ", menu.title), Style::default().fg(accent).bold()));
-    f.render_widget(Clear, rect);
-    f.render_widget(Paragraph::new(shown).block(block), rect);
+    (Rect { x: area.x + area.width - width, y: area.y, width, height }, shown)
 }
 
 #[cfg(test)]

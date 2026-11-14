@@ -56,7 +56,13 @@ WORLD SPEC FORMAT (JSON; unknown fields are rejected):
   "controls": [ { "key": "f", "label": "feed", "cost": {"food": 1}, "cooldown_secs": 60,
                   "then": [ {"type": "spawn", "kind": "bubble", "count": 3} ] } ],
       // keys a-z or 0-9, at most 9 controls. The user presses them; make them meaningful and cheap enough to use.
-  "hud": ["pearls {pearls}  fish {count:fish}"]   // at most 4 status lines
+  "indicators": [ {"label": "pearls", "value": "{pearls}", "color": "cyan", "priority": 1},
+                  {"label": "fish", "value": "{count:fish}", "color": "yellow", "priority": 2} ],
+      // shown as `[pearls 3] [fish 2]` (at most 12; label up to 16 chars, value a template).
+      // Resources (vars a control spends) go on a line under the world, stats (levels,
+      // victories, counts) on a line above it. On each line, when the pane is narrow, the
+      // highest priority number (1-9) is hidden first. Give each its own color.
+  "hud": []   // optional extra status lines of free text (at most 4); counters belong in indicators
 }
 
 WIDE PANES: you design ONE scene (width 32-48 is ideal); the app stretches it to the terminal width. Background rows repeat horizontally, so make each row tile seamlessly (its last column must flow into its first). x positions (start, at, paths) scale proportionally and motions use the whole width; sprites keep their size. Don't draw a frame or border on the left/right edges: it would repeat in the middle.
@@ -67,7 +73,7 @@ DESIGN PRINCIPLES
 - Growth comes from focus (fu_completed, focus_minutes, session_finished). There is no trigger for time passing without focus, and you must never punish absence: nothing withers because the user was away; after a long absence the world simply waits.
 - Calm motion: few fast things, gentle speeds, low fps. It is watched from the corner of an eye.
 - Make sprites with character: 2-4 animation frames, left-facing frames for things that turn.
-- Give the user 2-5 controls that spend what focus earns, and a HUD that shows it.
+- Give the user 2-5 controls that spend what focus earns, and indicators that show it (3-5 is plenty).
 - Genesis: build a complete, alive world: background, 5-10 sprites, kinds with varied motions, start entities, rules for growth with surprises at milestones (focus_minutes every 90/180/600...), controls, HUD.
 - Tending: take over from the current world. Keep existing names, kinds and vars (renaming loses state). Add something small and delightful that fits recent focus: a new creature, a milestone rule, a control, a decoration, a seasonal touch. Act on the user's suggestions when they fit; mention it in the note.
 - If the app rejects your spec it sends the errors; fix them and resend the complete JSON.

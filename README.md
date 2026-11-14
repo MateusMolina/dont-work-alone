@@ -158,6 +158,11 @@ dwa idle spec > world.json      # edit by hand, then: dwa idle spec --file world
 dwa idle keeper off             # only tend on demand
 ```
 
+The world's indicators, e.g. `[wood 3] [gold 2]`, are split over two lines: resources (what the
+controls spend) under the scene, stats (levels, victories, counts) above it. Each has its own color,
+and its background blinks when the value changes. When a line is too narrow, the least important
+entries give way (`[+N]` counts them); in world mode a line wraps once first. The floating menu
+starts under the stats line when it fits there.
 In the TUI, `g` lists the world's controls in the floating menu (numbered; the last item writes a
 suggestion for the keeper). Without a world it lists the seeds: `1`-`5` asks the keeper for one,
 `0` installs the offline aquarium.

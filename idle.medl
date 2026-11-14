@@ -19,7 +19,21 @@ the work: calm, never demanding, never punishing.
     - `start`: the entities that exist when the @world is created;
     - _rules_{#rule}: `on` a trigger, `when` conditions hold, with a `chance`, `then` effects;
     - _controls_{#control}: keys the user presses to act on the @world, with costs and cooldowns;
-    - `hud`: status lines with `{var}`, `{count:kind}`, `{focus}` and `{entities}` placeholders.
+    - `indicators`: shown as `[wood 3] [stone 0]` (`{label, value, color, priority}`; the value is
+      a template such as `{wood}` or `{focus}m`; at most 12).
+      Vocabulary: @var|pl are the world's counters; a var some @control spends is a
+      _resource_{#resource}, anything else shown (a level, victories, entity counts) is a
+      _stat_{#stat}. Both are indicators. Resources go on the _resource bar_{#resource-bar} under
+      the scene, stats on a line above it.
+      Each entry is drawn in its color; its background blinks for a moment when the value changes.
+      When a line doesn't fit, entries keep their order and the highest `priority` number (1-9)
+      gives way first, with `[+N]` counting the hidden ones. In world mode a line may wrap once
+      first; the scene is cropped before the lines go (the stats line last of all).
+      Worlds without indicators get them from HUD lines made only of `label {placeholder}` pairs
+      (a unit glued to the placeholder, like `{focus}m`, stays in the value), prioritized in HUD
+      order within resources and within stats.
+    - `hud`: extra status lines of free text with `{var}`, `{count:kind}`, `{focus}` and
+      `{entities}` placeholders.
 
     Nothing about the content is fixed by the app: the @keeper invents the creatures, art, animations,
     paths, rules and controls. The app only fixes the _format_ and its limits (@req-idle-safety).

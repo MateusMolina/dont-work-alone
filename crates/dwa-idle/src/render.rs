@@ -98,15 +98,98 @@ pub fn render_wide(spec: &WorldSpec, state: &State, now: f64, width: usize) -> F
     Frame { width: w, height: h, cells }
 }
 
-/// HUD lines and the current message.
+/// HUD as plain text (for the CLI and the keeper): the indicators on one line, the extra
+/// status lines and the current message.
 pub fn hud(spec: &WorldSpec, state: &State, now: Ts) -> Vec<String> {
-    let mut out: Vec<String> = spec.hud.iter().map(|h| expand(spec, state, h)).collect();
-    if let Some((m, until)) = &state.message {
-        if now < *until {
-            out.push(m.clone());
-        }
+    let mut out = Vec::new();
+    if !spec.indicators.is_empty() {
+        let parts: Vec<String> = indicators(spec, state).iter().map(|g| format!("{} {}", g.label, g.value)).collect();
+        out.push(parts.join("  "));
     }
+    out.extend(spec.hud.iter().map(|h| expand(spec, state, h)));
+    out.extend(message(state, now));
     out
+}
+
+/// A box of the resource bar, ready to draw.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Gauge {
+    pub label: String,
+    pub value: String,
+    pub color: Option<Color>,
+    pub priority: u8,
+    /// Shows a var some control spends (vs. a stat: a level, victories, a count).
+    pub resource: bool,
+}
+
+/// Colors for indicators that don't name one.
+const PALETTE: [Color; 6] = [Color::Yellow, Color::Cyan, Color::Green, Color::Magenta, Color::Blue, Color::Red];
+
+/// The indicators: resources (they show a var some control spends) and stats (anything else).
+/// Worlds made before indicators existed get them from HUD lines made only of
+/// `label {placeholder}` pairs (`pearls {pearls}  fish {count:fish}`), each group prioritized in
+/// HUD order.
+pub fn indicators(spec: &WorldSpec, state: &State) -> Vec<Gauge> {
+    let spent: Vec<&String> = spec.controls.iter().flat_map(|c| c.cost.keys()).collect();
+    let is_resource = |template: &str| placeholders(template).iter().any(|p| spent.contains(&p));
+    if !spec.indicators.is_empty() {
+        return spec
+            .indicators
+            .iter()
+            .enumerate()
+            .map(|(i, ind)| Gauge {
+                label: ind.label.clone(),
+                value: expand(spec, state, &ind.value),
+                color: Some(ind.color.unwrap_or(PALETTE[i % PALETTE.len()])),
+                priority: ind.priority,
+                resource: is_resource(&ind.value),
+            })
+            .collect();
+    }
+    let pairs: Vec<(String, String)> = spec.hud.iter().filter_map(|l| hud_pairs(l)).flatten().collect();
+    let (mut n_res, mut n_stat) = (0u8, 0u8);
+    pairs
+        .into_iter()
+        .enumerate()
+        .map(|(i, (label, template))| {
+            let resource = is_resource(&template);
+            let n = if resource { &mut n_res } else { &mut n_stat };
+            *n = (*n + 1).min(9);
+            Gauge { label, value: expand(spec, state, &template), color: Some(PALETTE[i % PALETTE.len()]), priority: *n, resource }
+        })
+        .collect()
+}
+
+/// HUD lines that are not part of the resource bar, expanded.
+pub fn hud_text(spec: &WorldSpec, state: &State) -> Vec<String> {
+    let derived = spec.indicators.is_empty();
+    spec.hud.iter().filter(|l| !(derived && hud_pairs(l).is_some())).map(|h| expand(spec, state, h)).collect()
+}
+
+/// What the world is saying right now (a `say` effect or a control), if anything.
+pub fn message(state: &State, now: Ts) -> Option<String> {
+    state.message.as_ref().filter(|(_, until)| now < *until).map(|(m, _)| m.clone())
+}
+
+/// Splits `pearls {pearls} · focus {focus}m` into (label, template) pairs (a unit glued to the
+/// placeholder stays in the value); None if the line has anything else (free text stays text).
+fn hud_pairs(line: &str) -> Option<Vec<(String, String)>> {
+    const SEP: &str = ",;|:·/";
+    let mut pairs = Vec::new();
+    let mut rest = line;
+    while let Some(open) = rest.find('{') {
+        let mut end = open + rest[open..].find('}')? + 1;
+        // A unit right after the placeholder: `{focus}m`, `{pct}%`.
+        end += rest[end..].find(|c: char| c.is_whitespace() || SEP.contains(c) || c == '{').unwrap_or(rest.len() - end);
+        let label = rest[..open].trim_matches(|c: char| c.is_whitespace() || SEP.contains(c) || c == '-');
+        if label.is_empty() || label.chars().count() > crate::spec::limits::MAX_INDICATOR_LABEL || label.contains('}') {
+            return None;
+        }
+        pairs.push((label.to_string(), rest[open..end].to_string()));
+        rest = &rest[end..];
+    }
+    let tail_ok = rest.trim_matches(|c: char| c.is_whitespace() || SEP.contains(c) || c == '-').is_empty();
+    (!pairs.is_empty() && tail_ok).then_some(pairs)
 }
 
 /// Controls with whether each can be used now.
@@ -125,6 +208,50 @@ pub fn legend(spec: &WorldSpec, state: &State, now: Ts) -> Vec<(String, String, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn indicators_declared_or_derived_from_the_hud() {
+        let spec = crate::seeds::aquarium();
+        let state = State::genesis(&spec, 0, 1);
+        let g = indicators(&spec, &state);
+        let got: Vec<(&str, &str, u8, bool)> = g.iter().map(|g| (g.label.as_str(), g.value.as_str(), g.priority, g.resource)).collect();
+        assert_eq!(got, vec![("pearls", "0", 1, true), ("food", "2", 2, true), ("fish", "3", 3, false)], "the controls spend pearls and food");
+        assert_eq!(g[0].color, Some(Color::Cyan));
+        assert_eq!(hud(&spec, &state, 0), vec!["pearls 0  food 2  fish 3".to_string()], "plain text for the CLI and keeper");
+
+        // An older world: `label {x}` lines become indicators, prioritized in HUD order within
+        // resources (spent by a control: pearls, food) and stats; free text stays text.
+        let mut old = spec.clone();
+        old.indicators.clear();
+        old.hud = vec![
+            "keep lv {focus}m   fish {count:fish}".into(),
+            "pearls {pearls}  food {food}".into(),
+            "raids repelled {entities}".into(),
+            "The tank hums ({focus} min)".into(),
+        ];
+        let g = indicators(&old, &state);
+        let got: Vec<(&str, &str, u8, bool)> = g.iter().map(|g| (g.label.as_str(), g.value.as_str(), g.priority, g.resource)).collect();
+        assert_eq!(
+            got,
+            vec![("keep lv", "0m", 1, false), ("fish", "3", 2, false), ("pearls", "0", 1, true), ("food", "2", 2, true), ("raids repelled", "8", 3, false)]
+        );
+        assert!(g[0].color.is_some() && g[0].color != g[1].color, "each its own color");
+        assert_eq!(hud_text(&old, &state), vec!["The tank hums (0 min)".to_string()]);
+        assert_eq!(hud_pairs("a sentence far too long here {pearls}"), None, "labels are short");
+    }
+
+    #[test]
+    fn indicators_are_validated() {
+        let mut spec = crate::seeds::aquarium();
+        spec.indicators[0].value = "{nope}".into();
+        spec.indicators[1].priority = 0;
+        spec.indicators[2].label = "a label that is far too long".into();
+        let errors = spec.validate().unwrap_err().join("
+");
+        assert!(errors.contains("unknown placeholder {nope}"));
+        assert!(errors.contains("priority must be 1-9"));
+        assert!(errors.contains("longer than 16"));
+    }
 
     #[test]
     fn wide_views_tile_the_background_and_spread_entities() {

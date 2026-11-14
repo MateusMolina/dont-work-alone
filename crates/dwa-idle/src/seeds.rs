@@ -100,7 +100,11 @@ pub fn aquarium() -> WorldSpec {
                 { "type": "spawn", "kind": "bubble", "count": 4 }
             ]}
         ],
-        "hud": ["pearls {pearls}  food {food}  fish {count:fish}"]
+        "indicators": [
+            { "label": "pearls", "value": "{pearls}", "color": "cyan", "priority": 1 },
+            { "label": "food", "value": "{food}", "color": "yellow", "priority": 2 },
+            { "label": "fish", "value": "{count:fish}", "color": "magenta", "priority": 3 }
+        ]
     });
     WorldSpec::from_json(&v).expect("the built-in aquarium is valid")
 }

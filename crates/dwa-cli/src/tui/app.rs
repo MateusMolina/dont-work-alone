@@ -16,6 +16,7 @@ use dwa_core::time::Ts;
 use dwa_idle::sim::Outcome;
 use dwa_idle::store::{Game, World};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use std::collections::HashMap;
 use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
@@ -140,6 +141,9 @@ pub struct App {
     pub world: Option<World>,
     pub keeper_busy: bool,
     last_version: Option<i64>,
+    /// Resource bar: the last value seen per indicator, and when each last changed (it blinks).
+    gauge_values: HashMap<String, String>,
+    pub gauge_changed: HashMap<String, Instant>,
     /// The last overrun shown as a splash: (session, phase, planned secs). Extending a phase
     /// changes its planned time, so its next end gets a splash of its own.
     splashed: Option<(Id, usize, u32)>,
@@ -167,6 +171,8 @@ impl App {
             world: None,
             keeper_busy: false,
             last_version: None,
+            gauge_values: HashMap::new(),
+            gauge_changed: HashMap::new(),
             splashed: None,
         };
         app.refresh();
@@ -248,6 +254,13 @@ impl App {
                 self.info(format!("world: {note}"));
             }
             self.last_version = Some(id);
+        }
+        let gauges = self.world.as_ref().map(|w| dwa_idle::render::indicators(w.spec(), &w.state)).unwrap_or_default();
+        for g in gauges {
+            // The first sighting is not a change.
+            if self.gauge_values.insert(g.label.clone(), g.value.clone()).is_some_and(|old| old != g.value) {
+                self.gauge_changed.insert(g.label, Instant::now());
+            }
         }
     }
 

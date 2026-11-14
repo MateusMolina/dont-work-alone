@@ -21,6 +21,9 @@ pub mod limits {
     pub const MAX_CONDS: usize = 4;
     pub const MAX_CONTROLS: usize = 9;
     pub const MAX_HUD: usize = 4;
+    pub const MAX_INDICATORS: usize = 12;
+    pub const MAX_INDICATOR_LABEL: usize = 16;
+    pub const MAX_INDICATOR_VALUE: usize = 24;
     pub const MAX_TEXT: usize = 120;
     pub const MAX_COUNT: u32 = 20;
     pub const MAX_ENTITIES: usize = 200;
@@ -61,9 +64,35 @@ pub struct WorldSpec {
     pub rules: Vec<Rule>,
     #[serde(default)]
     pub controls: Vec<Control>,
-    /// Status lines: `{var}`, `{count:kind}`, `{focus}` (minutes), `{entities}`.
+    /// The resource bar under the world: one box per indicator.
+    #[serde(default)]
+    pub indicators: Vec<Indicator>,
+    /// Extra status lines (free text): `{var}`, `{count:kind}`, `{focus}` (minutes), `{entities}`.
     #[serde(default)]
     pub hud: Vec<String>,
+}
+
+/// One entry of the resource bar (`[wood 3]`): a label, a value, a color. When the bar is too
+/// narrow, the entries with the highest `priority` number give way first.
+///
+/// Vocabulary: _vars_ are the world's counters; a var some control spends (it appears in a
+/// `cost`) is a _resource_, anything else shown (a level, victories, entity counts) is a _stat_.
+/// Both are indicators; resources usually come first.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Indicator {
+    pub label: String,
+    /// A template, usually one placeholder: `{pearls}`, `{count:fish}`, `{focus}`.
+    pub value: String,
+    #[serde(default)]
+    pub color: Option<Color>,
+    /// 1 (always shown) to 9 (first to go).
+    #[serde(default = "default_priority")]
+    pub priority: u8,
+}
+
+fn default_priority() -> u8 {
+    5
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -614,6 +643,23 @@ impl Checker<'_> {
             self.effects(&w, &c.then);
         }
 
+        if s.indicators.len() > limits::MAX_INDICATORS {
+            self.err(format!("indicators: at most {}", limits::MAX_INDICATORS));
+        }
+        for (i, ind) in s.indicators.iter().enumerate() {
+            let w = format!("indicator {}", i + 1);
+            self.text(&format!("{w} label"), &ind.label, limits::MAX_INDICATOR_LABEL);
+            if ind.label.trim().is_empty() {
+                self.err(format!("{w}: empty label"));
+            }
+            self.template(&format!("{w} value"), &ind.value);
+            if ind.value.chars().count() > limits::MAX_INDICATOR_VALUE {
+                self.err(format!("{w} value: longer than {} characters", limits::MAX_INDICATOR_VALUE));
+            }
+            if !(1..=9).contains(&ind.priority) {
+                self.err(format!("{w}: priority must be 1-9"));
+            }
+        }
         if s.hud.len() > limits::MAX_HUD {
             self.err(format!("hud: at most {} lines", limits::MAX_HUD));
         }

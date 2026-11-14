@@ -13,7 +13,7 @@ use ratatui::style::{Color, Modifier, Style, Stylize};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{LineGauge, Paragraph, Wrap};
 use ratatui::Frame;
-use dwa_idle::render::{hud, render_wide};
+use dwa_idle::render::{hud_text, indicators, message, render_wide, Gauge};
 use std::time::Instant;
 
 const ACCENT: Color = Color::Green;
@@ -84,6 +84,8 @@ pub fn draw(f: &mut Frame, app: &App) {
     let [header, body, footer] =
         Layout::vertical([Constraint::Length(2), Constraint::Min(4), Constraint::Length(footer_lines.len() as u16)]).areas(area);
     draw_header(f, app, header);
+    // The floating menu goes over the body, under what must stay readable above the scene.
+    let mut menu_area = body;
     match &app.mode {
         Mode::Home => {
             // The session (if any) on top, the world under it; the view's options float over both.
@@ -92,7 +94,13 @@ pub fn draw(f: &mut Frame, app: &App) {
             if sh > 0 {
                 draw_session(f, app, s);
             }
-            draw_world(f, app, wa);
+            let top = draw_world(f, app, wa);
+            let below = Rect { y: body.y + top, height: body.height.saturating_sub(top), ..body };
+            // The world is at the top: its title and stats line stay visible, unless the menu
+            // would no longer fit under them (its options matter more).
+            if sh == 0 && app.menu().is_some_and(|m| super::menu::natural_height(&m, body) <= below.height) {
+                menu_area = below;
+            }
         }
         Mode::Help => draw_help(f, body),
         Mode::Edit(ed) => {
@@ -115,7 +123,7 @@ pub fn draw(f: &mut Frame, app: &App) {
     f.render_widget(Paragraph::new(footer_lines), footer);
     if matches!(app.mode, Mode::Home) {
         if let Some(menu) = app.menu() {
-            super::menu::draw(f, &menu, body, ACCENT);
+            super::menu::draw(f, &menu, menu_area, ACCENT);
         }
     }
 }
@@ -611,6 +619,82 @@ fn world_color(c: Option<dwa_idle::spec::Color>) -> Style {
     Style::default().fg(fg)
 }
 
+// ------------------------------------------------------------------ resource bar
+
+fn gauge_color(g: &Gauge) -> Color {
+    world_color(g.color).fg.unwrap_or(Color::White)
+}
+
+/// Blinks for a moment after the value changed.
+fn gauge_lit(app: &App, g: &Gauge) -> bool {
+    app.gauge_changed.get(&g.label).is_some_and(|t| {
+        let ms = t.elapsed().as_millis();
+        ms < 1500 && (ms / 250) % 2 == 0
+    })
+}
+
+/// The entries that fit in `max_rows` rows of `w` columns, and how many were hidden. Entries
+/// keep their order; when they don't fit, the highest priority number goes first (the later one
+/// on a tie), and a `+N` entry says how many are hidden.
+fn fit(widths: &[usize], priorities: &[u8], w: usize, max_rows: usize, plus_w: impl Fn(usize) -> usize) -> (Vec<Vec<usize>>, usize) {
+    let mut shown: Vec<usize> = (0..widths.len()).collect();
+    loop {
+        let hidden = widths.len() - shown.len();
+        let mut items: Vec<(Option<usize>, usize)> = shown.iter().map(|&i| (Some(i), widths[i])).collect();
+        if hidden > 0 {
+            items.push((None, plus_w(hidden)));
+        }
+        let mut rows: Vec<Vec<(Option<usize>, usize)>> = vec![vec![]];
+        let mut used = 0;
+        for it in items {
+            if used > 0 && used + 1 + it.1 > w {
+                rows.push(vec![]);
+                used = 0;
+            }
+            used += if used > 0 { 1 } else { 0 } + it.1;
+            rows.last_mut().expect("never empty").push(it);
+        }
+        if rows.len() <= max_rows || shown.is_empty() {
+            let rows = rows.into_iter().map(|r| r.into_iter().map(|(i, _)| i.unwrap_or(usize::MAX)).collect()).collect();
+            return (rows, hidden);
+        }
+        let drop = shown.iter().enumerate().max_by_key(|(pos, &i)| (priorities[i], *pos)).map(|(pos, _)| pos).expect("not empty");
+        shown.remove(drop);
+    }
+}
+
+/// The resource bar: `[wood 3] [stone 0] [+2]`, each entry in its indicator's color, its
+/// background lit while its value changes. At most `max_rows` lines.
+fn bar(app: &App, gauges: &[Gauge], w: usize, max_rows: usize) -> Vec<Line<'static>> {
+    if gauges.is_empty() {
+        return vec![];
+    }
+    let widths: Vec<usize> = gauges.iter().map(|g| g.label.chars().count() + g.value.chars().count() + 3).collect();
+    let prios: Vec<u8> = gauges.iter().map(|g| g.priority).collect();
+    let (rows, hidden) = fit(&widths, &prios, w, max_rows, |n| format!("[+{n}]").len());
+    rows.into_iter()
+        .map(|row| {
+            let mut spans = Vec::new();
+            for (n, i) in row.into_iter().enumerate() {
+                if n > 0 {
+                    spans.push(Span::raw(" "));
+                }
+                match gauges.get(i) {
+                    Some(g) => {
+                        let c = gauge_color(g);
+                        let style = if gauge_lit(app, g) { Style::default().fg(Color::Black).bg(c) } else { Style::default().fg(c) };
+                        spans.push(Span::styled(format!("[{} ", g.label), style));
+                        spans.push(Span::styled(g.value.clone(), style.bold()));
+                        spans.push(Span::styled("]", style));
+                    }
+                    None => spans.push(Span::styled(format!("[+{hidden}]"), dim())),
+                }
+            }
+            Line::from(spans)
+        })
+        .collect()
+}
+
 /// The session block: 6 rows while a session runs, nothing otherwise.
 fn session_height(app: &App) -> u16 {
     if app.active().is_some() {
@@ -627,10 +711,12 @@ fn calm(app: &App) -> bool {
     })
 }
 
-fn draw_world(f: &mut Frame, app: &App, area: Rect) {
+/// Draws the world panel; returns how many rows its title and stats line take.
+fn draw_world(f: &mut Frame, app: &App, area: Rect) -> u16 {
     if area.height == 0 {
-        return;
+        return 0;
     }
+    let mut top_rows = 1;
     let w = area.width as usize;
     let mut lines = Vec::new();
     let status = if app.keeper_busy { "keeper at work…" } else { "" };
@@ -667,13 +753,39 @@ fn draw_world(f: &mut Frame, app: &App, area: Rect) {
                 }
                 rows.push(Line::from(spans));
             }
-            // Short on rows: the HUD goes first, then the top of the scene (the ground stays).
+            // Stats on a line above the scene, resources on a line under it, then the world's
+            // message and extra status lines. Short on rows, they give way in this order: text
+            // lines, the message, the bars' second lines, the top of the scene, the stats line.
+            let (resources, stats): (Vec<Gauge>, Vec<Gauge>) = indicators(spec, &world.state).into_iter().partition(|g| g.resource);
+            let mut texts = hud_text(spec, &world.state);
+            let mut msg = message(&world.state, app.svc.now());
+            let max_rows = if app.view == View::World { 2 } else { 1 };
             let budget = (area.height as usize).saturating_sub(1);
-            let huds = hud(spec, &world.state, app.svc.now());
-            let hud_n = huds.len().min(budget.saturating_sub(rows.len()));
-            let skip = rows.len().saturating_sub(budget);
+            let mut above = bar(app, &stats, w, max_rows);
+            let mut below = bar(app, &resources, w, max_rows);
+            let need = |above: &[Line], below: &[Line], msg: &Option<String>, texts: &[String]| {
+                above.len() + rows.len() + below.len() + usize::from(msg.is_some()) + texts.len()
+            };
+            while need(&above, &below, &msg, &texts) > budget && !texts.is_empty() {
+                texts.pop();
+            }
+            if need(&above, &below, &msg, &texts) > budget {
+                msg = None;
+            }
+            if need(&above, &below, &msg, &texts) > budget {
+                above = bar(app, &stats, w, 1);
+                below = bar(app, &resources, w, 1);
+            }
+            if above.len() + below.len() >= budget {
+                above.clear();
+            }
+            let skip = rows.len().saturating_sub(budget.saturating_sub(above.len() + below.len()));
+            top_rows += above.len() as u16;
+            lines.extend(above);
             lines.extend(rows.into_iter().skip(skip));
-            lines.extend(huds.into_iter().take(hud_n).map(|h| Line::styled(h, dim())));
+            lines.extend(below);
+            lines.extend(msg.map(|m| Line::styled(m, Style::default().fg(WARN))));
+            lines.extend(texts.into_iter().map(|h| Line::styled(h, dim())));
         }
         None => {
             lines.push(Line::styled("No world yet.", dim()));
@@ -684,5 +796,6 @@ fn draw_world(f: &mut Frame, app: &App, area: Rect) {
     }
     lines.truncate(area.height as usize);
     f.render_widget(Paragraph::new(lines), area);
+    top_rows.min(area.height)
 }
 

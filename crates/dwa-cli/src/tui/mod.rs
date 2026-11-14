@@ -262,6 +262,61 @@ mod tests {
     }
 
     #[test]
+    fn resource_bar_boxes_overflow_and_blink() {
+        let c = clock();
+        let svc = service(&c);
+        svc.add_domain("work", StrategyKind::Free).unwrap();
+        let game = dwa_idle::store::Game::open_in_memory().unwrap();
+        let mut spec = dwa_idle::seeds::aquarium();
+        // A fourth indicator, the least important.
+        spec.indicators.push(dwa_idle::spec::Indicator { label: "focus".into(), value: "{focus}m".into(), color: None, priority: 9 });
+        game.genesis(spec, "app", "x", svc.now()).unwrap();
+        let mut app = app::App::new(svc, Some(game));
+        key(&mut app, KeyCode::Char('g'));
+
+        // Stats (fish, focus) on a line above the scene, resources (pearls, food: the controls
+        // spend them) on a line under it.
+        let line_of = |screen: &str, needle: &str| screen.lines().position(|l| l.contains(needle)).unwrap_or(usize::MAX);
+        let wide = render_at(&app, 60, 30);
+        println!("{wide}\n");
+        let (stats, ground, res) = (line_of(&wide, "[fish 3] [focus 0m]"), line_of(&wide, "__/"), line_of(&wide, "[pearls 0] [food 2]"));
+        assert!(stats < ground && ground < res && res != usize::MAX, "stats {stats}, ground {ground}, resources {res}");
+
+        // Start mode: the floating menu starts under the stats line, so it stays readable.
+        key(&mut app, KeyCode::Esc);
+        let home = render(&app);
+        println!("{home}\n");
+        assert!(line_of(&home, "[fish 3] [focus 0m]") < line_of(&home, "start in"));
+        assert!(home.contains("[pearls 0] [food 2]"));
+
+        // Narrow: each line hides its highest priority number first, `[+N]` counts them.
+        let narrow = render_at(&app, 20, 30);
+        println!("{narrow}\n");
+        assert!(narrow.contains("[fish 3] [+1]"));
+        assert!(narrow.contains("[pearls 0] [+1]"));
+        // In world mode the lines wrap before hiding anything.
+        key(&mut app, KeyCode::Char('g'));
+        let world = render_at(&app, 20, 30);
+        println!("{world}\n");
+        assert!(world.contains("[focus 0m]") && world.contains("[food 2]"));
+        assert!(!world.contains("[+"));
+        key(&mut app, KeyCode::Esc);
+
+        // A short pane: the scene is cropped from the top, both lines stay.
+        let short = render_at(&app, 44, 12);
+        println!("{short}\n");
+        assert!(short.contains("[fish 3] [focus 0m]") && short.contains("[pearls 0] [food 2]"));
+
+        // Feeding spends food: its box blinks for a moment.
+        c.advance(5);
+        app.refresh();
+        key(&mut app, KeyCode::Char('g'));
+        key(&mut app, KeyCode::Char('1'));
+        assert!(app.gauge_changed.contains_key("food"));
+        assert!(!app.gauge_changed.contains_key("pearls"));
+    }
+
+    #[test]
     fn projects_and_tasks() {
         let c = clock();
         let svc = service(&c);
