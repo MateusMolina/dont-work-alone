@@ -3,6 +3,7 @@
 mod cmd;
 mod idle;
 mod notify;
+mod paths;
 mod status;
 mod style;
 mod tui;
@@ -132,12 +133,9 @@ pub enum Cmd {
     Where,
 }
 
+/// The user data; the idle world and the ticket board sit next to it (see `paths`).
 pub fn db_path() -> Result<PathBuf> {
-    if let Some(p) = std::env::var_os("DWA_DB") {
-        return Ok(PathBuf::from(p));
-    }
-    let dirs = directories::ProjectDirs::from("", "", "dont-work-alone").context("can't find a home directory")?;
-    Ok(dirs.data_dir().join(if test_mode() { "dwa-test.db" } else { "dwa.db" }))
+    Ok(paths::location()?.db)
 }
 
 /// The ticket board lives in its own file: app feedback is not user data.
@@ -149,13 +147,13 @@ fn tickets_path(svc: &Svc) -> Result<PathBuf> {
     if let Some(p) = svc.setting(dwa_core::service::keys::TICKETS_PATH)? {
         return Ok(PathBuf::from(p));
     }
-    // Next to the data, under the same name in test mode: test feedback is real feedback.
-    let db = db_path()?;
-    Ok(db.with_file_name("tickets.db"))
+    Ok(paths::location()?.tickets())
 }
 
 pub fn open() -> Result<Svc> {
-    let path = db_path()?;
+    let loc = paths::location()?;
+    loc.check()?;
+    let path = loc.db;
     let store = SqliteStore::open(&path).with_context(|| format!("opening {}", path.display()))?;
     let mut svc = Service::new(store, Box::new(SystemClock));
     if test_mode() {
@@ -175,6 +173,16 @@ fn main() {
     let cli = Cli::parse();
     if cli.test {
         let _ = TEST_MODE.set(true);
+    }
+    // `data_dir` lives outside the data, so it can be changed even when the data folder is missing.
+    if let Some(Cmd::Config(c)) = &cli.command {
+        if let Some(result) = cmd::data_dir_config(c) {
+            if let Err(e) = result {
+                eprintln!("dwa: {e:#}");
+                std::process::exit(1);
+            }
+            return;
+        }
     }
     let result = open().and_then(|svc| match cli.command {
         None | Some(Cmd::Tui) => tui::run(svc),

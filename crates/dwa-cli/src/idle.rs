@@ -74,7 +74,7 @@ pub fn game_path() -> Result<PathBuf> {
     if let Some(p) = std::env::var_os("DWA_IDLE") {
         return Ok(PathBuf::from(p));
     }
-    Ok(crate::db_path()?.with_file_name(if crate::test_mode() { "idle-test.db" } else { "idle.db" }))
+    Ok(crate::paths::location()?.idle())
 }
 
 pub fn open_game() -> Result<Game> {

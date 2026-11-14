@@ -151,6 +151,65 @@ pub enum ConfigCmd {
     Unset { key: String },
 }
 
+/// `dwa config get|set|unset data_dir`: kept in this machine's config file, not in the data,
+/// and handled before the data is opened. `None` for any other key.
+pub fn data_dir_config(c: &ConfigCmd) -> Option<Result<()>> {
+    use crate::paths::{self, DATA_DIR_KEY};
+    let is_key = |k: &str| k == DATA_DIR_KEY;
+    let run = || -> Result<()> {
+        let file = paths::config_file()?;
+        let env_note = || {
+            if std::env::var_os("DWA_DB").is_some_and(|v| !v.is_empty()) {
+                println!("{}", yellow("note: DWA_DB is set, and takes precedence over data_dir"));
+            }
+        };
+        match c {
+            ConfigCmd::Get { .. } => {
+                match paths::read_value(&file, DATA_DIR_KEY)? {
+                    Some(v) => println!("{v}"),
+                    None => println!("- {}", dim(&format!("(default: {})", paths::default_dir()?.display()))),
+                }
+                env_note();
+            }
+            ConfigCmd::Set { value, .. } => {
+                let dir = std::path::PathBuf::from(value);
+                if !dir.is_absolute() {
+                    bail!("data_dir must be an absolute path, e.g. D:\\dwa or /Volumes/DWA/dwa");
+                }
+                if !dir.is_dir() {
+                    bail!(
+                        "{} doesn't exist: create it first (dwa never creates a data folder you chose, \
+                         so an unplugged drive can't leave you on a fresh empty database)",
+                        dir.display()
+                    );
+                }
+                let before = paths::location()?;
+                paths::write_value(&file, DATA_DIR_KEY, Some(value))?;
+                println!("data folder {} {}", dir.display(), dim(&format!("(in {})", file.display())));
+                let old_db = before.dir().join("dwa.db");
+                if before.dir() != dir.as_path() && old_db.exists() && !dir.join("dwa.db").exists() {
+                    println!(
+                        "your data is still in {}: quit every dwa pane, then copy dwa.db, idle.db and tickets.db over",
+                        before.dir().display()
+                    );
+                }
+                env_note();
+            }
+            ConfigCmd::Unset { .. } => {
+                paths::write_value(&file, DATA_DIR_KEY, None)?;
+                println!("data folder {} {}", paths::default_dir()?.display(), dim("(default)"));
+                env_note();
+            }
+        }
+        Ok(())
+    };
+    let key = match c {
+        ConfigCmd::Get { key } => key.as_deref()?,
+        ConfigCmd::Set { key, .. } | ConfigCmd::Unset { key } => key.as_str(),
+    };
+    is_key(key).then(run)
+}
+
 fn parse_strategy(name: &str, target: Option<&str>) -> Result<StrategyKind> {
     let t = target.map(parse_fs).transpose()?;
     Ok(StrategyKind::parse(name, t)?)
@@ -282,6 +341,12 @@ pub fn run(svc: &Svc, cmd: Cmd) -> Result<()> {
                     };
                     println!("{k:<15} {value:<10} {}", dim(&format!("{note} · {}", keys::describe(k))));
                 }
+                if key.is_none() {
+                    let file = crate::paths::config_file()?;
+                    let value = crate::paths::read_value(&file, crate::paths::DATA_DIR_KEY)?.unwrap_or_else(|| "-".into());
+                    let what = format!("(default: the per-OS data folder) · folder for dwa.db, idle.db, tickets.db; kept in {}", file.display());
+                    println!("{:<15} {value:<10} {}", crate::paths::DATA_DIR_KEY, dim(&what));
+                }
             }
             ConfigCmd::Set { key, value } => svc.set_setting(&key, Some(&value))?,
             ConfigCmd::Unset { key } => svc.set_setting(&key, None)?,
@@ -326,7 +391,8 @@ pub fn run(svc: &Svc, cmd: Cmd) -> Result<()> {
             if crate::test_mode() {
                 println!("{}", dim(&format!("test mode: separate data, phases {}x shorter", crate::TEST_SCALE)));
             }
-            println!("your data   {}", crate::db_path()?.display());
+            let loc = crate::paths::location()?;
+            println!("your data   {} {}", loc.db.display(), dim(&format!("({})", loc.source.describe())));
             match svc.ticket_board() {
                 Ok(b) => println!("tickets     {}", b.location()),
                 Err(_) => println!("tickets     (not connected)"),

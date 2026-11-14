@@ -10,7 +10,11 @@ cargo install --path crates/dwa-cli --locked   # installs `dwa` into ~/.cargo/bi
 cargo test
 ```
 
-Data is stored in a single SQLite file (`dwa where` prints its path; `DWA_DB` overrides it).
+Data is stored in a single SQLite file (`dwa where` prints its path), with the idle world and the ticket
+board next to it. To keep it elsewhere, e.g. on a USB drive you carry between machines, set the folder
+for this machine: `dwa config set data_dir /Volumes/DWA/dwa` (it goes in a small `dwa.conf` outside the
+data). A folder you chose is never created, so with the drive unplugged `dwa` stops instead of starting
+on an empty database. `DWA_DB` (a file) overrides both.
 
 ### Test mode
 

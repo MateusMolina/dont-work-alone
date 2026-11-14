@@ -23,7 +23,10 @@ a Steam/Godot frontend through a C ABI, and the CLI ships as one static binary p
 [:req {#req-data-location}]
     All data lives in one SQLite file `dwa.db` in the per-OS data directory
     (XDG on linux, `~/Library/Application Support` on mac, `%APPDATA%` on win).
-    `DWA_DB` overrides the path.
+    The idle world and the ticket board sit in the same folder. `data_dir` in a per-machine `dwa.conf`
+    (outside the data, since settings live in `dwa.db`; `DWA_CONFIG` overrides its path) moves the folder,
+    and `DWA_DB` overrides the file. A folder chosen either way must exist: it is never created, so an
+    unplugged drive can't start a fresh, diverging database. Test mode names follow (`dwa-test.db`).
 
 ## Key design decisions
 
