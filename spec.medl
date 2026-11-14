@@ -1,0 +1,105 @@
+# Don't Work alone
+
+Helps the user to focus and do meaninful work using some gamification aspects.
+
+It is strongly couple with my philosophy of how work should be organized.
+
+[:def {#fs :short "FS"}] Focus Session
+    A _focus session_ is composed of the ordered tuple:
+    1 _Focus Unit_{#fu :short "FU"}: (default) 45 min
+    1 _Short Break_{#sb :short "Short Break"}: (default) 5 min
+    1 @fu 
+    1 _Long Break_{#lb :short "Long Break"}: (default 25 min)
+    
+    Therefore, a @fs takes 2 hours by default. 
+
+The app shall help the user realize @fs|pl.
+
+The user does a @fs in a _domain_{#domain}, optionally for a specific _project_{#project}.
+A @project has typically a end date, whereas a @domain don't (maybe when we retire).
+
+[:uc {#uc-worker}]
+    A _worker_ normally has some hours to work every day.
+    Tracking hours is, however, not efficient and easy to miss tracking.
+    The _worker_ may instead for his work @domain specify a goal everyday.
+    Like 4 @fs per day in the work @domain
+
+    Changing this goal should be as flexible as possible, since work life is sometimes unpredictable:
+    meetings, trainings and overall less time to focus-- sometimes more.
+
+    Also when they are in meetings they don't want to be bothered with sounds/popup notifications that the practice is over.
+    Think about the annoying teams notifications.
+    However, constantly changing _another_ app to "don't disturb" is also not ideal.
+    The app should account for this _by design_.
+
+[:uc {#uc-hobbyist}]
+    A _hobbyist_ just want some practice time for his hobby (playing the guitar).
+    He might have multiple hobbies: guitar, painting, singing, or anything.
+    
+    Depending on how systematic they are, they would just want to track all over a hobby @domain.
+
+    Sometimes it is hard: he just wants to dedicate some time for them.
+    Or some kind of push for him to do it.
+
+    Goal setting here typically does not work like for @uc-worker.
+    And probably new strategies are needed that account for:
+    - A busy and impredictable life: the chaos of modern life
+    - doesn't make them feel bad, they not focused enough on it.
+    - but stays with them and help them get up to speed!
+        Think. There are some hobbies they might not have practice in months, years!  
+
+## How this could this work
+
+Pick a _strategy_{#strategy} for each @domain with sane defaults.
+We can override for @project|pl.
+
+Each @fs has a _goal_{#goal} the user can input or leave empty before beginning.
+
+_More complicated workflows that may not be needed for many @domain|pl._
+When the user starts typing the @goal, it can relate it to any element using "@" operation: 
+e.g. to a @project or to a _task_{#task} in the @project (options should auto. appear following @intuitive-ordering).
+
+[:def {#intuitive-ordering}] Intuitive Ordering
+    For a list of options of some entity X, _intuitive ordering_ is:
+    1. If more specific context for X is available, then filter the options by the specific context.
+    2. Ordered by the most recent X the user focused on
+
+The user may mention other @project|pl or @task|pl in the @goal. In that case, the first ones mentioned are the specifiers for the @goal.
+
+Let us call this richer format of text input, _focus markdown_{#focus-md}.
+Tags are also support "#tag".
+
+### During @fs
+
+User can add _log entries_{#log-entry} via shortcuts.
+
+### After the @fs is over
+
+After the @fs is over, then the user can _report_{#report} thoughts about the @fs.
+For example, if the @task is done or not.
+If it is too big. Idk. anything.
+
+Logs support @focus-md.
+
+## AI capabilities
+
+The user can plug in an agent (like through claude cli).
+
+Maybe the user is not even sure what the @task is about and defined it wrongly, too big, to small or anything.
+So an agent can be in the @report loop.
+It shouldn't answer overly verbose.
+A typical answer would involve a decision list from (1 to 4, where less is more) (1., 2., 3., 4.) with single or multiple options possible.
+The user can then answer 12 for decisions (1 and 2) or 1-4/all/* (for all) or  
+The agent should be able to trigger the actions of these decisions: recognized actions should be colored in another color, so the user knows the agent will do it autonomously if he decides it should do it.
+Some possible actions e.g.: split task in... and ...; change task title to ...
+
+_Autotagging._ The agent can autotag a report as well.
+This way the user can identify trends. 
+I am not sure how this could look like; but I think the idea is neat. 
+
+## Non Functional Reqs.
+
+[:req {#req-platform}]
+    The app shall separate the core logic from of its frontends.
+
+Justification for @req-platform is that it is assumed the user would have the app in the phone, in steam, in a cli... 

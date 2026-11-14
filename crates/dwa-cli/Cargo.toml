@@ -1,0 +1,27 @@
+[package]
+name = "dwa-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "dwa"
+path = "src/main.rs"
+
+[features]
+default = ["os-notify"]
+os-notify = ["dep:notify-rust"]
+
+[dependencies]
+dwa-core.workspace = true
+dwa-store.workspace = true
+dwa-agent-claude.workspace = true
+dwa-tickets = { workspace = true, features = ["sqlite"] }
+dwa-idle = { workspace = true, features = ["sqlite"] }
+clap.workspace = true
+ratatui.workspace = true
+anyhow.workspace = true
+directories.workspace = true
+chrono.workspace = true
+serde_json.workspace = true
+notify-rust = { workspace = true, optional = true }

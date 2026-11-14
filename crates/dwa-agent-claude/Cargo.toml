@@ -1,0 +1,10 @@
+[package]
+name = "dwa-agent-claude"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+dwa-core.workspace = true
+serde_json.workspace = true
+uuid.workspace = true

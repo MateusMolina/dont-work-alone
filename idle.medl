@@ -1,0 +1,126 @@
+# Don't Work Alone: Idle World
+
+An ASCII-only idle game that lives next to the timer during a @fs (see `spec.medl`, `plan.medl`).
+The user never specifies the game: they pick a _seed_{#seed} theme (an aquarium, a garden, …) and an
+agent, the _keeper_{#keeper}, builds and evolves a _world_{#world} from it.
+
+The @world grows from focus, not from waiting. It is not the point of the app. It is company during
+the work: calm, never demanding, never punishing.
+
+## Concepts
+
+[:def {#world-spec :short "world spec"}] World spec
+    A @world is pure data, written entirely by the @keeper (or by hand):
+    - size (`width` × `height` cells, a scene that is stretched to the pane: @wide-panes; at most 120×40) and an ASCII `background`;
+    - _sprites_{#sprite}: ASCII frames, an animation speed (`fps`), optional left-facing frames and a color;
+    - _kinds_{#kind}: what things are: a @sprite, a _motion_{#motion}, a depth (`z`) and an optional maximum;
+    - _paths_{#path}: named waypoint lists that motions can follow;
+    - _vars_{#var}: named integer counters (pearls, seeds, light…);
+    - `start`: the entities that exist when the @world is created;
+    - _rules_{#rule}: `on` a trigger, `when` conditions hold, with a `chance`, `then` effects;
+    - _controls_{#control}: keys the user presses to act on the @world, with costs and cooldowns;
+    - `hud`: status lines with `{var}`, `{count:kind}`, `{focus}` and `{entities}` placeholders.
+
+    Nothing about the content is fixed by the app: the @keeper invents the creatures, art, animations,
+    paths, rules and controls. The app only fixes the _format_ and its limits (@req-idle-safety).
+
+[:def {#wide-panes}] Wide panes
+    The @keeper designs one scene (32–48 columns); the app stretches it to the pane width.
+    Background rows repeat horizontally (the @keeper makes them tile seamlessly), x positions
+    (start, spawns, paths) scale to the width with sprites kept inside, and motions use the whole width.
+    Sprites keep their size and the simulation is unchanged: only rendering depends on the width.
+    A wide pane is roomier, not more detailed, so the @keeper never has to draw for a worst-case width.
+
+[:def {#motion-types}] Motions
+    `still`, `bounce {vx, vy}` (reflects off the edges), `drift {vx, vy}` (wraps around),
+    `wander {speed}` (smooth random walk), `path {path, speed}` (loops along a @path),
+    `bob {amp, period}` (floats up and down). Positions are computed from time, so animation needs no saved state.
+
+[:def {#triggers}] Triggers
+    `world_created`, `session_started`, `fu_completed {min_minutes}`, `break_started`,
+    `session_finished`, `report_written`, `focus_minutes {every}` (each time total focus crosses a multiple).
+    Each can be limited to a `domain`. There is no trigger for time passing without focus.
+
+[:def {#effects}] Effects
+    `spawn {kind, at?, count}`, `remove {kind, count}`, `morph {from, to, count}` (e.g. egg → fish),
+    `add {var, amount}`, `set {var, value}`, `say {text, secs}` (a message under the @world).
+    Conditions are small comparisons: `pearls >= 10`, `count(fish) < 5`, `focus > 600`.
+
+## How it plays
+
+[:def {#world-state}] World state
+    The @world-spec says what can exist; the state says what exists now: entities (kind, spawn position,
+    birth time, seed), @var values, total focus minutes, cooldowns, the current message.
+
+    State is a deterministic fold, like the session timer:
+    `state = fold(snapshot of the current version, activity feed + control presses since then)`.
+    Randomness comes from a seeded generator, so every pane and every replay shows the same world.
+
+[:def {#activity-feed}] Activity feed
+    The core publishes what happened, as a stable, serializable feed: `session_started`, `fu_completed`
+    (with minutes), `break_started`, `session_finished` (with completed @fu|pl), `report_written`, each
+    with time and @domain. The idle crate never depends on the core. The frontend translates the feed
+    into game events. Other plugins can read the same feed.
+
+[:uc {#uc-idle-player}]
+    During a @fs the @world sits under the timer and moves slowly. During a @fu it animates at 1 frame
+    per second, so it is company, not a distraction. During breaks it moves at full speed.
+    Completing a @fu earns things (by the @world's own @rule|pl), so the @world grows with the work.
+
+    The user interacts in two ways:
+    - _controls_: `g` focuses the @world, then the @control keys act on it (feed the fish, plant a seed);
+    - _suggestions_{#suggestion}: lines starting with `~` in a @report (or `dwa idle suggest`) go to
+      the @keeper, not to the coach: `~ could there be a turtle?`
+
+## The keeper
+
+[:def {#genesis}] Genesis
+    The first time, the user picks a @seed (or describes one). The @keeper takes a while to set the @world
+    up: background, 4–10 animated @sprite|pl, @kind|pl and motions, `start` entities, @rule|pl,
+    @control|pl and HUD.
+
+[:def {#tending}] Tending
+    After each report (if `dwa idle keeper auto`, the default), the @keeper takes over from there. It gets
+    the current @world-spec, a rendered frame (so it can see its @world), @var values and entity counts,
+    a summary of recent focus, control usage and pending @suggestion|pl. It returns an evolved
+    @world-spec: keep what exists, add something small, honour suggestions where it can, and explain the
+    change in one sentence shown to the user.
+
+    The @keeper is a separate agent role with its own conversation. It never sees report text and never
+    adds decisions to the report loop, which stays about getting things done.
+
+[:req {#req-idle-safety}]
+    The @keeper writes data, never code. A @world-spec is accepted only if:
+    1. it is ASCII-only (printable characters 32–126) and every reference resolves (sprites, kinds,
+       paths, vars, control keys);
+    2. it is within budgets: size, sprites, frames, kinds, rules, controls, effects per rule, entities;
+    3. a _dry run_{#dry-run} succeeds: a simulated week of typical focus (and every control pressed)
+       stays within budgets, and the @world renders at every step.
+    Rejected specs go back to the @keeper with the list of errors (up to 3 attempts).
+
+    Each accepted @world-spec is a new _version_{#version} with a state snapshot.
+    `dwa idle history` lists versions; `dwa idle undo` returns to the previous one.
+    The @world has its own store (`idle.db`), apart from user data and tickets.
+
+## Seeds
+
+The app suggests @seed|pl as short themes; they are prompts, not content:
+aquarium, garden, night sky, ant farm, space station, or anything the user describes.
+An offline aquarium is built in, so the game works without an agent.
+
+## Surface
+
+```
+dwa idle new [theme] [--offline]   genesis (keeper builds the world)
+dwa idle show | watch              one frame / animate in the terminal
+dwa idle press <key>               use a control
+dwa idle suggest "text"            a suggestion for the keeper
+dwa idle tend                      let the keeper evolve the world now
+dwa idle history | undo            versions
+dwa idle spec [--file f.json]      print the spec / install one written by hand
+dwa idle seeds                     seed themes
+dwa idle keeper auto|off           tend after every report or only on demand
+```
+
+In the TUI the @world sits under the session. `g` focuses it: @control keys act, `~` writes a
+@suggestion, `Esc` leaves. Without a @world, `g` then `1`–`5` starts @genesis with a @seed.

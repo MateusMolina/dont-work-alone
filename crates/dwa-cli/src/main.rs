@@ -1,0 +1,161 @@
+//! `dwa`: the CLI/TUI frontend of Don't Work Alone.
+
+mod cmd;
+mod idle;
+mod notify;
+mod status;
+mod style;
+mod tui;
+
+use anyhow::{Context, Result};
+use clap::{Parser, Subcommand};
+use dwa_core::service::Service;
+use dwa_core::time::SystemClock;
+use dwa_store::SqliteStore;
+use std::path::PathBuf;
+
+pub type Svc = Service<SqliteStore>;
+
+#[derive(Parser)]
+#[command(name = "dwa", version, about = "Don't Work Alone: focus sessions for meaningful work", long_about = None)]
+pub struct Cli {
+    #[command(subcommand)]
+    command: Option<Cmd>,
+}
+
+#[derive(Subcommand)]
+pub enum Cmd {
+    /// Open the TUI (default)
+    Tui,
+    /// Start a focus session: `dwa start [domain] ["goal with @project/task #tag"]`
+    Start {
+        /// Domain name, then the goal (focus markdown)
+        words: Vec<String>,
+    },
+    /// Pause the running session
+    Pause,
+    /// Resume a paused session
+    Resume,
+    /// End the current phase and start the next one
+    #[command(visible_aliases = ["advance", "skip"])]
+    Next,
+    /// Stop the session early
+    Stop,
+    /// Add minutes to the current phase
+    Extend {
+        #[arg(default_value_t = 5)]
+        minutes: u32,
+    },
+    /// Add a log entry to the running (or last) session
+    Log { text: Vec<String> },
+    /// Write a report on the last session, then talk it through with the agent
+    Report {
+        text: Vec<String>,
+        /// Report on this session id instead of the last one
+        #[arg(long)]
+        session: Option<i64>,
+        /// Don't run the agent loop
+        #[arg(long)]
+        no_agent: bool,
+    },
+    /// Show or change today's target for a domain (in focus sessions; `reset` for default)
+    Goal {
+        domain: String,
+        /// `3`, `3.5`, `+1`, `-0.5` or `reset`
+        #[arg(allow_hyphen_values = true)]
+        value: Option<String>,
+    },
+    /// One-line status, e.g. for the tmux status bar
+    Status {
+        #[arg(long, short, default_value = "plain")]
+        format: status::Format,
+    },
+    /// Quiet mode: no bells or OS notifications for a while (`90m`, `1h`, `off`)
+    Quiet { duration: Option<String> },
+    /// Today's progress per domain
+    Today,
+    /// Manage domains
+    #[command(subcommand)]
+    Domain(cmd::DomainCmd),
+    /// Manage projects
+    #[command(subcommand)]
+    Project(cmd::ProjectCmd),
+    /// Manage tasks
+    #[command(subcommand)]
+    Task(cmd::TaskCmd),
+    /// Tag trends (from you and the agent)
+    Tags {
+        #[arg(long, default_value_t = 30)]
+        days: i64,
+    },
+    /// Trend notes logged by the coach (and you). `--json` hands them to other agents
+    Trends {
+        #[command(subcommand)]
+        action: Option<cmd::TrendsCmd>,
+        /// Only this domain (plus notes for all domains)
+        #[arg(long)]
+        domain: Option<String>,
+        #[arg(long, short = 'n', default_value_t = 20)]
+        limit: usize,
+        #[arg(long)]
+        json: bool,
+    },
+    /// The ASCII idle world that grows from your focus
+    #[command(subcommand)]
+    Idle(idle::IdleCmd),
+    /// Tickets about the app (features, bugs, friction), raised by the coach or you
+    #[command(subcommand)]
+    Ticket(cmd::TicketCmd),
+    /// Read or change settings (`dwa config get` lists them with defaults)
+    #[command(subcommand)]
+    Config(cmd::ConfigCmd),
+    /// Print where your data and the ticket board are stored
+    Where,
+}
+
+pub fn db_path() -> Result<PathBuf> {
+    if let Some(p) = std::env::var_os("DWA_DB") {
+        return Ok(PathBuf::from(p));
+    }
+    let dirs = directories::ProjectDirs::from("", "", "dont-work-alone").context("can't find a home directory")?;
+    Ok(dirs.data_dir().join("dwa.db"))
+}
+
+/// The ticket board lives in its own file: app feedback is not user data.
+/// `DWA_TICKETS` > `tickets.path` setting > `tickets.db` next to the user data.
+fn tickets_path(svc: &Svc) -> Result<PathBuf> {
+    if let Some(p) = std::env::var_os("DWA_TICKETS") {
+        return Ok(PathBuf::from(p));
+    }
+    if let Some(p) = svc.setting(dwa_core::service::keys::TICKETS_PATH)? {
+        return Ok(PathBuf::from(p));
+    }
+    let db = db_path()?;
+    Ok(db.with_file_name("tickets.db"))
+}
+
+pub fn open() -> Result<Svc> {
+    let path = db_path()?;
+    let store = SqliteStore::open(&path).with_context(|| format!("opening {}", path.display()))?;
+    let svc = Service::new(store, Box::new(SystemClock));
+    let tickets = tickets_path(&svc)?;
+    match dwa_tickets::sqlite::SqliteBoard::open(&tickets) {
+        Ok(board) => Ok(svc.with_tickets(Box::new(board))),
+        Err(e) => {
+            eprintln!("dwa: ticket board unavailable ({e}); continuing without it");
+            Ok(svc)
+        }
+    }
+}
+
+fn main() {
+    let cli = Cli::parse();
+    let result = open().and_then(|svc| match cli.command {
+        None | Some(Cmd::Tui) => tui::run(svc),
+        Some(c) => cmd::run(&svc, c),
+    });
+    if let Err(e) = result {
+        eprintln!("dwa: {e:#}");
+        std::process::exit(1);
+    }
+}

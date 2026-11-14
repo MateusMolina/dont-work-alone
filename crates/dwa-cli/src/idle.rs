@@ -1,0 +1,411 @@
+//! The idle world in the CLI: commands, the activity feed → game events bridge, and the
+//! keeper (which runs as a detached background process so nothing waits for it).
+
+use crate::style::{bold, dim, red};
+use crate::Svc;
+use anyhow::{anyhow, bail, Result};
+use clap::Subcommand;
+use dwa_agent_claude::ClaudeCli;
+use dwa_core::agent::{AgentBackend, AgentRequest};
+use dwa_core::service::{keys, ActivityKind};
+use dwa_idle::keeper::{self, JsonAgent, KeeperRequest};
+use dwa_idle::render::{hud, legend, render_wide, Frame};
+use dwa_idle::seeds::{self, SEEDS};
+use dwa_idle::sim::{EventKind, GameEvent, Outcome};
+use dwa_idle::spec::{Color, WorldSpec};
+use dwa_idle::store::{Game, World};
+use std::path::PathBuf;
+
+#[derive(Subcommand)]
+pub enum IdleCmd {
+    /// Grow a new world from a seed theme (`dwa idle seeds`) or your own description
+    New {
+        theme: Vec<String>,
+        /// Use the built-in aquarium instead of asking the keeper
+        #[arg(long)]
+        offline: bool,
+        /// Model for the keeper (default: agent.model)
+        #[arg(long)]
+        model: Option<String>,
+        /// Run in the background (used by the TUI)
+        #[arg(long, hide = true)]
+        quiet: bool,
+    },
+    /// Print the world once
+    Show,
+    /// Watch the world move (control keys act, q quits)
+    Watch,
+    /// Use a control
+    Press { key: String },
+    /// A suggestion for the keeper
+    Suggest { text: Vec<String> },
+    /// Let the keeper evolve the world now
+    Tend {
+        #[arg(long)]
+        model: Option<String>,
+        #[arg(long, hide = true)]
+        quiet: bool,
+    },
+    /// World versions
+    History,
+    /// Go back to the previous version
+    Undo,
+    /// Print the world spec as JSON, or install one from a file
+    Spec {
+        #[arg(long)]
+        file: Option<PathBuf>,
+    },
+    /// Seed themes
+    Seeds,
+    /// `auto`: the keeper tends the world after every report; `off`: only on `dwa idle tend`
+    Keeper { mode: Option<String> },
+}
+
+pub fn game_path() -> Result<PathBuf> {
+    if let Some(p) = std::env::var_os("DWA_IDLE") {
+        return Ok(PathBuf::from(p));
+    }
+    Ok(crate::db_path()?.with_file_name("idle.db"))
+}
+
+pub fn open_game() -> Result<Game> {
+    Game::open(&game_path()?).map_err(|e| anyhow!(e))
+}
+
+/// The app's activity feed as game events.
+pub fn activity(svc: &Svc, since: i64) -> Vec<GameEvent> {
+    svc.activity_since(since)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|a| {
+            let domain = a.domain;
+            let kind = match a.kind {
+                ActivityKind::SessionStarted => EventKind::SessionStarted { domain },
+                ActivityKind::FuCompleted { minutes } => EventKind::FuCompleted { domain, minutes },
+                ActivityKind::BreakStarted => EventKind::BreakStarted { domain },
+                ActivityKind::SessionFinished { focus_units } => EventKind::SessionFinished { domain, focus_units },
+                ActivityKind::ReportWritten => EventKind::ReportWritten { domain },
+            };
+            GameEvent { at: a.at, kind }
+        })
+        .collect()
+}
+
+/// Activity since the current world version (what the fold needs).
+pub fn world_activity(svc: &Svc, game: &Game) -> Vec<GameEvent> {
+    let since = game.latest().ok().flatten().map_or(svc.now(), |v| v.at);
+    activity(svc, since)
+}
+
+pub fn world(svc: &Svc, game: &Game) -> Result<Option<World>> {
+    game.world(&world_activity(svc, game), svc.now()).map_err(|e| anyhow!(e))
+}
+
+/// A short summary of recent focus for the keeper (no report text: that stays with the coach).
+fn recent_summary(svc: &Svc) -> String {
+    let now = svc.now();
+    let week = activity(svc, now - 7 * 86_400);
+    let fus: Vec<&GameEvent> = week.iter().filter(|e| matches!(e.kind, EventKind::FuCompleted { .. })).collect();
+    let today_start = svc.today().start;
+    let today = fus.iter().filter(|e| e.at >= today_start).count();
+    let mut days: Vec<String> = fus.iter().map(|e| svc.day_key(e.at)).collect();
+    days.dedup();
+    let last = fus.last().map(|e| format!("; last focus unit {} min ago", (now - e.at) / 60)).unwrap_or_default();
+    format!("{today} focus units today; {} in the last 7 days over {} days{last}", fus.len(), days.len())
+}
+
+struct KeeperAgent(ClaudeCli);
+
+impl JsonAgent for KeeperAgent {
+    fn ask(&self, conversation: Option<&str>, system: &str, message: &str, schema: &serde_json::Value) -> Result<(String, serde_json::Value), String> {
+        let req = AgentRequest { conversation: conversation.map(str::to_string), system: system.into(), message: message.into() };
+        self.0.turn_json(&req, schema).map_err(|e| e.to_string())
+    }
+}
+
+fn agent(svc: &Svc, model: Option<String>) -> KeeperAgent {
+    KeeperAgent(ClaudeCli::new(
+        svc.setting(keys::AGENT_COMMAND).ok().flatten(),
+        model.or_else(|| svc.setting(keys::AGENT_MODEL).ok().flatten()),
+    ))
+}
+
+/// Runs the keeper in this process; records the outcome in the idle store.
+fn run_keeper(svc: &Svc, game: &Game, req: KeeperRequest, model: Option<String>, quiet: bool) -> Result<()> {
+    if !game.claim_keeper(svc.now()).map_err(|e| anyhow!(e))? {
+        bail!("the keeper is already at work");
+    }
+    if !quiet {
+        eprintln!("{}", dim("The keeper is at work. This can take a minute or two…"));
+    }
+    let result = keeper::run(&agent(svc, model), &req);
+    match result {
+        Ok(r) => {
+            let v = game.apply_keeper(&r, &world_activity(svc, game), svc.now()).map_err(|e| anyhow!(e));
+            match v {
+                Ok(v) => {
+                    let _ = game.release_keeper(Ok(&r.note));
+                    if !quiet {
+                        println!("{} {}", bold(&format!("v{}", v.id)), r.note);
+                        if r.attempts > 1 {
+                            println!("{}", dim(&format!("(accepted after {} attempts)", r.attempts)));
+                        }
+                    }
+                    Ok(())
+                }
+                Err(e) => {
+                    let _ = game.release_keeper(Err(&e.to_string()));
+                    Err(e)
+                }
+            }
+        }
+        Err(e) => {
+            let _ = game.release_keeper(Err(&e));
+            Err(anyhow!(e))
+        }
+    }
+}
+
+/// Starts `dwa <args>` detached, so it outlives this process and never blocks it.
+pub fn spawn_detached(args: &[&str]) -> Result<()> {
+    let exe = std::env::current_exe()?;
+    let mut cmd = std::process::Command::new(exe);
+    cmd.args(args).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const DETACHED_PROCESS: u32 = 0x0000_0008;
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+        cmd.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
+    }
+    cmd.spawn()?;
+    Ok(())
+}
+
+/// After a report: tend the world in the background if the keeper is on auto.
+pub fn tend_after_report(svc: &Svc) -> Option<&'static str> {
+    tend_after_report_with(&open_game().ok()?, svc)
+}
+
+pub fn tend_after_report_with(game: &Game, svc: &Svc) -> Option<&'static str> {
+    if !game.keeper_auto() || !svc.agent_enabled() || game.latest().ok().flatten().is_none() || game.keeper_busy(svc.now()) {
+        return None;
+    }
+    spawn_detached(&["idle", "tend", "--quiet"]).ok().map(|_| "the keeper is tending your world in the background")
+}
+
+/// Saves `~` suggestions from a report; returns the report text without them.
+pub fn take_suggestions(svc: &Svc, text: &str) -> (String, usize) {
+    match open_game() {
+        Ok(game) => save_suggestions(&game, svc, text),
+        Err(_) => (dwa_idle::split_suggestions(text).0, 0),
+    }
+}
+
+pub fn save_suggestions(game: &Game, svc: &Svc, text: &str) -> (String, usize) {
+    let (report, suggestions) = dwa_idle::split_suggestions(text);
+    let saved = suggestions.iter().filter(|s| game.suggest(s, svc.now()).is_ok()).count();
+    (report, saved)
+}
+
+/// Now in fractional seconds, for smooth animation.
+pub fn now_secs() -> f64 {
+    now_f64()
+}
+
+fn ansi(c: Option<Color>) -> &'static str {
+    match c {
+        Some(Color::Red) => "31",
+        Some(Color::Green) => "32",
+        Some(Color::Yellow) => "33",
+        Some(Color::Blue) => "34",
+        Some(Color::Magenta) => "35",
+        Some(Color::Cyan) => "36",
+        Some(Color::White) => "37",
+        Some(Color::Gray) => "90",
+        None => "0",
+    }
+}
+
+fn frame_text(frame: &Frame, color: bool) -> Vec<String> {
+    (0..frame.height)
+        .map(|y| {
+            if !color {
+                return frame.row(y).iter().map(|c| c.ch).collect();
+            }
+            let mut s = String::new();
+            let mut cur: Option<Option<Color>> = None;
+            for c in frame.row(y) {
+                if cur != Some(c.color) {
+                    s.push_str(&format!("\x1b[{}m", ansi(c.color)));
+                    cur = Some(c.color);
+                }
+                s.push(c.ch);
+            }
+            s.push_str("\x1b[0m");
+            s
+        })
+        .collect()
+}
+
+fn now_f64() -> f64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64())
+}
+
+fn world_lines(svc: &Svc, game: &Game, w: &World, color: bool) -> Vec<String> {
+    let now = svc.now();
+    let spec: &WorldSpec = w.spec();
+    let mut out = vec![bold(&spec.name)];
+    // Fill the terminal width (the scene tiles); fall back to the spec's width when not a terminal.
+    let width = ratatui::crossterm::terminal::size().map_or(usize::from(spec.width), |(c, _)| usize::from(c).max(8));
+    out.extend(frame_text(&render_wide(spec, &w.state, now_f64(), width), color));
+    out.extend(hud(spec, &w.state, now).into_iter().map(|h| dim(&h)));
+    let controls: Vec<String> = legend(spec, &w.state, now)
+        .into_iter()
+        .map(|(k, label, ok)| {
+            let s = format!("[{k}] {label}");
+            if ok {
+                s
+            } else {
+                dim(&s)
+            }
+        })
+        .collect();
+    if !controls.is_empty() {
+        out.push(controls.join("  "));
+    }
+    if game.keeper_busy(now) {
+        out.push(dim("the keeper is at work…"));
+    } else if let Ok(Some(err)) = game.setting("keeper_error") {
+        out.push(red(&format!("keeper: {err}")));
+    }
+    out
+}
+
+fn watch(svc: &Svc, game: &Game) -> Result<()> {
+    use ratatui::crossterm::event::{self, Event, KeyCode, KeyEventKind};
+    use ratatui::crossterm::{cursor, execute, terminal};
+    use std::io::Write;
+    let mut out = std::io::stdout();
+    terminal::enable_raw_mode()?;
+    execute!(out, terminal::EnterAlternateScreen, cursor::Hide)?;
+    let mut msg = String::new();
+    let result = (|| -> Result<()> {
+        loop {
+            let lines = match world(svc, game)? {
+                Some(w) => world_lines(svc, game, &w, true),
+                None => vec!["No world yet: `dwa idle new aquarium`".into()],
+            };
+            execute!(out, cursor::MoveTo(0, 0), terminal::Clear(terminal::ClearType::All))?;
+            for l in lines.iter().chain(std::iter::once(&msg)).chain(std::iter::once(&dim("q quits"))) {
+                write!(out, "{l}\r\n")?;
+            }
+            out.flush()?;
+            if event::poll(std::time::Duration::from_millis(250))? {
+                if let Event::Key(k) = event::read()? {
+                    if k.kind != KeyEventKind::Press {
+                        continue;
+                    }
+                    match k.code {
+                        KeyCode::Char('q') | KeyCode::Esc => return Ok(()),
+                        KeyCode::Char(c) => {
+                            msg = match game.press(&c.to_string(), &world_activity(svc, game), svc.now()) {
+                                Ok(Outcome::Done(l)) => l,
+                                Ok(Outcome::Denied(m)) => m,
+                                Err(e) => e,
+                            };
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+    })();
+    execute!(out, cursor::Show, terminal::LeaveAlternateScreen)?;
+    terminal::disable_raw_mode()?;
+    result
+}
+
+pub fn run(svc: &Svc, cmd: IdleCmd) -> Result<()> {
+    let game = open_game()?;
+    let color = crate::style::color();
+    match cmd {
+        IdleCmd::New { theme, offline, model, quiet } => {
+            let theme = if theme.is_empty() { "aquarium".to_string() } else { theme.join(" ") };
+            if offline {
+                let v = game.genesis(seeds::aquarium(), "app", "the built-in aquarium", svc.now()).map_err(|e| anyhow!(e))?;
+                println!("{} the built-in aquarium. `dwa idle watch` to look at it.", bold(&format!("v{}", v.id)));
+            } else {
+                if game.latest().map_err(|e| anyhow!(e))?.is_some() && !quiet {
+                    println!("{}", dim("Your current world stays in `dwa idle history`."));
+                }
+                run_keeper(svc, &game, game.genesis_request(&theme, svc.now()), model, quiet)?;
+            }
+        }
+        IdleCmd::Show => match world(svc, &game)? {
+            Some(w) => world_lines(svc, &game, &w, color).iter().for_each(|l| println!("{l}")),
+            None => println!("No world yet. `dwa idle new aquarium` (or `--offline` for the built-in one)."),
+        },
+        IdleCmd::Watch => watch(svc, &game)?,
+        IdleCmd::Press { key } => match game.press(&key, &world_activity(svc, &game), svc.now()).map_err(|e| anyhow!(e))? {
+            Outcome::Done(label) => println!("{label}"),
+            Outcome::Denied(m) => bail!(m),
+        },
+        IdleCmd::Suggest { text } => {
+            let id = game.suggest(&text.join(" "), svc.now()).map_err(|e| anyhow!(e))?;
+            println!("suggestion {id} saved; the keeper sees it next time it tends the world");
+        }
+        IdleCmd::Tend { model, quiet } => {
+            let req = game
+                .tend_request(&world_activity(svc, &game), &recent_summary(svc), svc.now())
+                .map_err(|e| anyhow!(e))?
+                .ok_or_else(|| anyhow!("no world yet: `dwa idle new aquarium`"))?;
+            run_keeper(svc, &game, req, model, quiet)?;
+        }
+        IdleCmd::History => {
+            for (id, at, author, note) in game.history(30).map_err(|e| anyhow!(e))? {
+                println!("{} {}  {}", bold(&format!("v{id:<3}")), dim(&format!("{} {} {author:<7}", svc.day_key(at), svc.fmt_time(at))), note);
+            }
+        }
+        IdleCmd::Undo => {
+            let v = game.undo(&world_activity(svc, &game), svc.now()).map_err(|e| anyhow!(e))?;
+            println!("{} {}", bold(&format!("v{}", v.id)), v.note);
+        }
+        IdleCmd::Spec { file } => match file {
+            None => {
+                let v = game.latest().map_err(|e| anyhow!(e))?.ok_or_else(|| anyhow!("no world yet"))?;
+                println!("{}", serde_json::to_string_pretty(&v.spec)?);
+            }
+            Some(path) => {
+                let json: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path)?)?;
+                let spec = WorldSpec::from_json(&json).map_err(|e| anyhow!("invalid spec:\n- {}", e.join("\n- ")))?;
+                let had_world = game.latest().map_err(|e| anyhow!(e))?.is_some();
+                keeper::dry_run(&spec, world(svc, &game)?.as_ref().map(|w| &w.state), svc.now())
+                    .map_err(|e| anyhow!("dry run failed:\n- {}", e.join("\n- ")))?;
+                let note = format!("installed from {}", path.display());
+                let v = if had_world {
+                    game.install(spec, "user", &note, &[], &world_activity(svc, &game), svc.now())
+                } else {
+                    game.genesis(spec, "user", &note, svc.now())
+                }
+                .map_err(|e| anyhow!(e))?;
+                println!("{} {note}", bold(&format!("v{}", v.id)));
+            }
+        },
+        IdleCmd::Seeds => {
+            for s in SEEDS {
+                println!("{:<14} {}", bold(s.name), dim(s.prompt));
+            }
+            println!("{}", dim("…or describe your own: dwa idle new a tiny volcano island"));
+        }
+        IdleCmd::Keeper { mode } => match mode.as_deref() {
+            None => println!("keeper: {}", if game.keeper_auto() { "auto" } else { "off" }),
+            Some(m @ ("auto" | "off")) => {
+                game.set_setting("keeper", m).map_err(|e| anyhow!(e))?;
+                println!("keeper: {m}");
+            }
+            Some(other) => bail!("expected auto or off, got '{other}'"),
+        },
+    }
+    Ok(())
+}
