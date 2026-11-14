@@ -1,7 +1,7 @@
 //! App-development feedback, kept apart from user data.
 //!
 //! Tickets are suggestions about the app itself (features, bugs, friction), raised by the
-//! coach from a conversation or by the user. They belong to the people developing the app,
+//! coach from a conversation, by the idle world's keeper, or by the user. They belong to the people developing the app,
 //! not to the user, so they live behind their own port, [`TicketBoard`], and never
 //! reference user records (no report, session or task ids).
 //!
@@ -78,10 +78,13 @@ str_enum!(Status { Open => "open", Closed => "closed" });
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Source {
+    /// The coach, from a conversation about a report.
     Agent,
     User,
+    /// The idle world's keeper, when it wants something the world format can't express.
+    Keeper,
 }
-str_enum!(Source { Agent => "agent", User => "user" });
+str_enum!(Source { Agent => "agent", User => "user", Keeper => "keeper" });
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Ticket {
@@ -155,7 +158,7 @@ pub fn find_duplicate<'a>(open: &'a [Ticket], title: &str) -> Option<&'a Ticket>
 
 /// JSON Schema of the wire types, for a central board to validate against.
 pub fn schema() -> serde_json::Value {
-    let source = serde_json::json!({ "type": "string", "enum": ["agent", "user"] });
+    let source = serde_json::json!({ "type": "string", "enum": ["agent", "user", "keeper"] });
     let vote = serde_json::json!({
         "type": "object",
         "properties": {

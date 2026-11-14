@@ -2,6 +2,7 @@
 
 mod app;
 mod input;
+mod menu;
 mod onboard;
 mod ui;
 
@@ -41,9 +42,14 @@ mod tests {
     use ratatui::backend::TestBackend;
     use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     use ratatui::Terminal;
+    use std::sync::Arc;
 
     fn render(app: &app::App) -> String {
-        let mut t = Terminal::new(TestBackend::new(36, 26)).unwrap();
+        render_at(app, 36, 26)
+    }
+
+    fn render_at(app: &app::App, w: u16, h: u16) -> String {
+        let mut t = Terminal::new(TestBackend::new(w, h)).unwrap();
         t.draw(|f| ui::draw(f, app)).unwrap();
         let buf = t.backend().buffer().clone();
         (0..buf.area.height)
@@ -56,117 +62,156 @@ mod tests {
         app.on_key(KeyEvent::new(c, KeyModifiers::NONE));
     }
 
-    #[test]
-    fn narrow_pane_flow() {
-        let svc = Service::new(dwa_store::SqliteStore::open_in_memory().unwrap(), Box::new(FixedClock::new(1_800_000_000)));
-        svc.add_domain("work", StrategyKind::DailyTarget { target_fu: 8 }).unwrap();
-        svc.add_domain("guitar", StrategyKind::comeback()).unwrap();
-        svc.add_project("work", "dwa", None, None).unwrap();
-        svc.add_task("dwa", "Timer core").unwrap();
-        let mut app = app::App::new(svc, Some(dwa_idle::store::Game::open_in_memory().unwrap()));
-
-        let home = render(&app);
-        println!("{home}\n");
-        assert!(home.contains("No session running"));
-        assert!(home.contains("› work"));
-
-        // Start with autocomplete: "@d" + Tab -> "@dwa ".
-        key(&mut app, KeyCode::Char('s'));
-        for c in "fix @d".chars() {
-            key(&mut app, KeyCode::Char(c));
-        }
-        let editing = render(&app);
-        println!("{editing}\n");
-        assert!(editing.contains("@dwa"));
-        key(&mut app, KeyCode::Tab);
-        key(&mut app, KeyCode::Char('/'));
-        let editing = render(&app);
-        println!("{editing}\n");
-        assert!(editing.contains("@dwa/timer-core"));
-        key(&mut app, KeyCode::Tab);
-        key(&mut app, KeyCode::Enter);
-
-        let running = render(&app);
-        println!("{running}\n");
-        assert!(running.contains("FOCUS 1/2"));
-        assert!(running.contains("45:00 left"));
-        assert!(running.contains("fix @dwa/timer-core"));
-
-        // Stopping while watching opens the report editor.
-        key(&mut app, KeyCode::Char('x'));
-        key(&mut app, KeyCode::Char('x'));
-        app.refresh();
-        let report = render(&app);
-        println!("{report}\n");
-        assert!(report.contains("REPORT"));
-        assert!(report.contains("report on last session"));
-
-        // Esc closes it; help is reachable from home.
-        key(&mut app, KeyCode::Esc);
-        key(&mut app, KeyCode::Char('?'));
-        let help = render(&app);
-        println!("{help}");
-        assert!(help.contains("keep talking"));
-    }
-
     fn typ(app: &mut app::App, s: &str) {
         for c in s.chars() {
             key(app, KeyCode::Char(c));
         }
     }
 
+    fn service(clock: &Arc<FixedClock>) -> Svc {
+        Service::new(dwa_store::SqliteStore::open_in_memory().unwrap(), Box::new(clock.clone()))
+    }
+
+    fn clock() -> Arc<FixedClock> {
+        Arc::new(FixedClock::new(1_800_000_000))
+    }
+
+    fn flash(app: &app::App) -> String {
+        app.flash.as_ref().map(|f| f.text.clone()).unwrap_or_default()
+    }
+
+    #[test]
+    fn start_menu_session_and_report() {
+        let c = clock();
+        let svc = service(&c);
+        svc.add_domain("work", StrategyKind::DailyTarget { target_fu: 8 }).unwrap();
+        svc.add_domain("guitar", StrategyKind::comeback()).unwrap();
+        svc.add_project("work", "dwa", None, None).unwrap();
+        svc.add_task("dwa", "Timer core").unwrap();
+        let mut app = app::App::new(svc, Some(dwa_idle::store::Game::open_in_memory().unwrap()));
+
+        // The app opens in start mode: the domains float at the top right, the day's
+        // progress under each one; the main menu is at the bottom.
+        let home = render(&app);
+        println!("{home}\n");
+        assert!(home.contains("start in"));
+        assert!(home.contains("1  work"));
+        assert!(home.contains("○○ ○○ ○○ ○○"), "8 FU = 4 FS, under the domain");
+        assert!(home.contains("2  guitar"));
+        assert!(home.contains("s start"));
+        assert!(home.contains("p projects"));
+
+        // ↓ selects, the number picks. Start with autocomplete: "@d" + Tab -> "@dwa ".
+        key(&mut app, KeyCode::Down);
+        assert_eq!(app.selected, 1);
+        key(&mut app, KeyCode::Char('1'));
+        typ(&mut app, "fix @d");
+        assert!(render(&app).contains("@dwa"));
+        key(&mut app, KeyCode::Tab);
+        key(&mut app, KeyCode::Char('/'));
+        assert!(render(&app).contains("@dwa/timer-core"));
+        key(&mut app, KeyCode::Tab);
+        key(&mut app, KeyCode::Enter);
+
+        // Session mode: no floating menu, the session's keys in the main menu.
+        let running = render(&app);
+        println!("{running}\n");
+        assert!(running.contains("FOCUS 1/2"));
+        assert!(running.contains("45:00 left"));
+        assert!(running.contains("fix @dwa/timer-core"));
+        assert!(running.contains("today ○○ ○○ ○○ ○○"));
+        assert!(!running.contains("start in"));
+        assert!(running.contains("s session"));
+        assert!(running.contains("␣ pause"));
+        assert!(running.contains("x stop"));
+
+        // Stopping while watching opens the report editor, which says which session it's about.
+        c.advance(600);
+        key(&mut app, KeyCode::Char('x'));
+        key(&mut app, KeyCode::Char('x'));
+        app.refresh();
+        let report = render(&app);
+        println!("{report}\n");
+        assert!(report.contains("REPORT · work · @dwa ·"));
+        assert!(report.contains("today"));
+
+        // Esc leaves it for later: the main menu offers it with the same label.
+        key(&mut app, KeyCode::Esc);
+        let later = render(&app);
+        println!("{later}\n");
+        assert!(later.contains("r report work · @dwa"));
+        key(&mut app, KeyCode::Char('?'));
+        assert!(render(&app).contains("keep talking"));
+    }
+
+    #[test]
+    fn short_panes_and_nudges() {
+        let c = clock();
+        let svc = service(&c);
+        svc.add_domain("work", StrategyKind::DailyTarget { target_fu: 6 }).unwrap();
+        svc.add_domain("guitar", StrategyKind::comeback()).unwrap();
+        svc.add_domain("writing", StrategyKind::DailyTarget { target_fu: 3 }).unwrap();
+        let game = dwa_idle::store::Game::open_in_memory().unwrap();
+        game.genesis(dwa_idle::seeds::aquarium(), "app", "x", svc.now()).unwrap();
+        let mut app = app::App::new(svc, Some(game));
+        let tall = render(&app);
+        println!("{tall}\n");
+        assert!(tall.contains("○○ ○○ ○○"), "6 FU = 3 FS, grouped in pairs");
+        assert!(tall.contains("○○ ○"), "3 FU = 1.5 FS");
+        assert!(tall.contains("3 FS today"), "the selected domain's nudge");
+        assert!(tall.contains("AQUARIUM"), "the world under the menu");
+
+        // A short pane: every domain stays, the nudge gives way.
+        let short = render_at(&app, 36, 14);
+        println!("{short}");
+        for d in ["work", "guitar", "writing"] {
+            assert!(short.contains(d), "{d} is visible");
+        }
+        assert!(!short.contains("3 FS today"));
+        key(&mut app, KeyCode::Up);
+        assert_eq!(app.selected, 2, "↑ wraps around");
+    }
+
     #[test]
     fn first_run_onboarding() {
-        let svc = Service::new(dwa_store::SqliteStore::open_in_memory().unwrap(), Box::new(FixedClock::new(1_800_000_000)));
-        let mut app = app::App::new(svc, Some(dwa_idle::store::Game::open_in_memory().unwrap()));
-        let welcome = render(&app);
-        println!("{welcome}\n");
-        assert!(welcome.contains("WELCOME"));
+        let c = clock();
+        let mut app = app::App::new(service(&c), Some(dwa_idle::store::Game::open_in_memory().unwrap()));
+        assert!(render(&app).contains("WELCOME"));
 
-        // First domain: work, daily target of 3 sessions.
         typ(&mut app, "Work");
         key(&mut app, KeyCode::Enter);
-        let strategy = render(&app);
-        println!("{strategy}\n");
-        assert!(strategy.contains("HOW SHOULD WORK WORK?"));
+        assert!(render(&app).contains("HOW SHOULD WORK WORK?"));
         key(&mut app, KeyCode::Char('1'));
         key(&mut app, KeyCode::Backspace);
         typ(&mut app, "3");
         key(&mut app, KeyCode::Enter);
-        let more = render(&app);
-        println!("{more}\n");
-        assert!(more.contains("+ work added (3 FS a day)"));
+        assert!(render(&app).contains("+ work added (3 FS a day)"));
 
-        // A second one: guitar, comeback.
         key(&mut app, KeyCode::Char('y'));
         typ(&mut app, "guitar");
         key(&mut app, KeyCode::Enter);
         key(&mut app, KeyCode::Char('2'));
         key(&mut app, KeyCode::Char('n'));
-        let world = render(&app);
-        println!("{world}\n");
-        assert!(world.contains("ONE MORE THING"));
+        assert!(render(&app).contains("ONE MORE THING"));
 
-        // 0: the built-in aquarium, then home.
         key(&mut app, KeyCode::Char('0'));
         let home = render(&app);
         println!("{home}");
         assert!(home.contains("AQUARIUM"));
-        assert!(home.contains("› work"));
+        assert!(home.contains("1  work"));
         assert_eq!(app.svc.domains().unwrap().len(), 2);
     }
 
     #[test]
     fn delete_domain_asks_first() {
-        let svc = Service::new(dwa_store::SqliteStore::open_in_memory().unwrap(), Box::new(FixedClock::new(1_800_000_000)));
+        let c = clock();
+        let svc = service(&c);
         svc.add_domain("work", StrategyKind::Free).unwrap();
         svc.add_domain("old", StrategyKind::Free).unwrap();
         let mut app = app::App::new(svc, None);
         key(&mut app, KeyCode::Down);
         key(&mut app, KeyCode::Char('D'));
-        let confirm = render(&app);
-        println!("{confirm}");
-        assert!(confirm.contains("Delete old with 0 session(s)"));
+        assert!(render(&app).contains("Delete old with 0 session(s)"));
         key(&mut app, KeyCode::Char('n'));
         assert_eq!(app.svc.domains().unwrap().len(), 2, "any other key keeps it");
         key(&mut app, KeyCode::Char('D'));
@@ -175,47 +220,214 @@ mod tests {
     }
 
     #[test]
-    fn world_panel_and_controls() {
-        let svc = Service::new(dwa_store::SqliteStore::open_in_memory().unwrap(), Box::new(FixedClock::new(1_800_000_000)));
+    fn world_mode_lists_controls_and_suggestions() {
+        let c = clock();
+        let svc = service(&c);
         svc.add_domain("work", StrategyKind::Free).unwrap();
-        let game = dwa_idle::store::Game::open_in_memory().unwrap();
-        let mut app = app::App::new(svc, Some(game));
-        let empty = render(&app);
-        println!("{empty}\n");
-        assert!(empty.contains("No world yet."));
+        let mut app = app::App::new(svc, Some(dwa_idle::store::Game::open_in_memory().unwrap()));
+        assert!(render(&app).contains("No world yet."));
 
-        // g, then 0: the offline aquarium.
+        // g: without a world the floating menu lists seeds; 0 is the offline aquarium.
         key(&mut app, KeyCode::Char('g'));
+        let seeds = render(&app);
+        println!("{seeds}\n");
+        assert!(seeds.contains("grow a world"));
+        assert!(seeds.contains("0  aquarium"));
+        assert!(seeds.contains("g world"), "the current mode is highlighted in the main menu");
         key(&mut app, KeyCode::Char('0'));
+
+        // Now the controls, numbered; the suggestion is the last item.
         let world = render(&app);
         println!("{world}\n");
-        assert!(world.contains("AQUARIUM"));
-        assert!(world.contains("~~~~~~~~"));
-        assert!(world.contains("pearls 0  food 2  fish 3"));
-        assert!(world.contains("b bubbles"), "world mode shows the controls");
-
-        // Controls act; costs are enforced.
-        key(&mut app, KeyCode::Char('b'));
-        assert!(app.flash.as_ref().is_some_and(|f| f.text == "bubbles" && !f.error));
-        key(&mut app, KeyCode::Char('p'));
+        assert!(world.contains("controls"));
+        assert!(world.contains("1  feed"));
+        assert!(world.contains("suggest something"));
+        let menu = app.menu().unwrap();
+        let plant = menu.items.iter().position(|i| i.label.starts_with("plant weed")).unwrap();
+        assert!(menu.items[plant].dim, "can't afford it yet");
+        let bubbles = menu.items.iter().position(|i| i.label == "bubbles").unwrap();
+        key(&mut app, KeyCode::Char(char::from_digit(bubbles as u32 + 1, 10).unwrap()));
+        assert_eq!(flash(&app), "bubbles");
+        key(&mut app, KeyCode::Char(char::from_digit(plant as u32 + 1, 10).unwrap()));
         assert!(app.flash.as_ref().is_some_and(|f| f.error && f.text.contains("needs 2 pearls")));
 
-        // ~ writes a suggestion for the keeper.
-        key(&mut app, KeyCode::Char('~'));
-        for c in "a turtle".chars() {
-            key(&mut app, KeyCode::Char(c));
-        }
+        let last = menu.items.len() as u32;
+        key(&mut app, KeyCode::Char(char::from_digit(last, 10).unwrap()));
+        typ(&mut app, "a turtle");
         key(&mut app, KeyCode::Enter);
         assert_eq!(app.game.as_ref().unwrap().pending_suggestions().unwrap().len(), 1);
+        assert_eq!(app.view, app::View::World, "back in world mode after the editor");
         key(&mut app, KeyCode::Esc);
-        assert!(!app.world_mode);
+        assert_eq!(app.view, app::View::Main);
+    }
+
+    #[test]
+    fn projects_and_tasks() {
+        let c = clock();
+        let svc = service(&c);
+        svc.add_domain("work", StrategyKind::Free).unwrap();
+        svc.add_domain("guitar", StrategyKind::Free).unwrap();
+        let mut app = app::App::new(svc, None);
+        key(&mut app, KeyCode::Char('p'));
+        let empty = render(&app);
+        println!("{empty}\n");
+        assert!(empty.contains("no projects yet"));
+        assert!(empty.contains("n new"));
+
+        // n: a new project; Tab picks its domain.
+        key(&mut app, KeyCode::Char('n'));
+        key(&mut app, KeyCode::Tab);
+        assert!(render(&app).contains("NEW PROJECT · guitar"));
+        typ(&mut app, "Scales");
+        key(&mut app, KeyCode::Enter);
+        let list = render(&app);
+        println!("{list}\n");
+        assert!(list.contains("1  @scales"));
+        assert!(list.contains("guitar"));
+
+        // r: rename (prefilled).
+        key(&mut app, KeyCode::Char('r'));
+        assert!(render(&app).contains("› scales"));
+        typ(&mut app, "-and-arpeggios");
+        key(&mut app, KeyCode::Enter);
+        assert!(render(&app).contains("@scales-and-arpeggios"));
+
+        // t (or the number): its tasks. n adds, c finishes (done ones go last), d deletes.
+        key(&mut app, KeyCode::Char('t'));
+        key(&mut app, KeyCode::Char('n'));
+        typ(&mut app, "C major");
+        key(&mut app, KeyCode::Enter);
+        key(&mut app, KeyCode::Char('n'));
+        typ(&mut app, "G major");
+        key(&mut app, KeyCode::Enter);
+        key(&mut app, KeyCode::Char('c'));
+        let tasks = render(&app);
+        println!("{tasks}\n");
+        assert!(tasks.contains("1  G major"));
+        assert!(tasks.lines().any(|l| l.contains("2  C major") && l.contains("done ✓")));
+        key(&mut app, KeyCode::Char('d'));
+        key(&mut app, KeyCode::Char('y'));
+        assert_eq!(app.menu().unwrap().items.len(), 1);
+
+        // Picking a task starts a session on it.
+        key(&mut app, KeyCode::Char('1'));
+        let goal = render(&app);
+        println!("{goal}\n");
+        assert!(goal.contains("GOAL · guitar"));
+        assert!(goal.contains("@scales-and-arpeggios/c-major"));
+        key(&mut app, KeyCode::Esc);
+
+        // Esc goes up a level; d deletes the project (its history stays).
+        key(&mut app, KeyCode::Esc);
+        assert_eq!(app.view, app::View::Projects);
+        key(&mut app, KeyCode::Char('d'));
+        assert!(render(&app).contains("history"));
+        key(&mut app, KeyCode::Char('y'));
+        assert!(render(&app).contains("no projects yet"));
+    }
+
+    #[test]
+    fn file_a_ticket_from_the_tui() {
+        let c = clock();
+        let svc = service(&c).with_tickets(Box::new(dwa_tickets::sqlite::SqliteBoard::open_in_memory().unwrap()));
+        svc.add_domain("work", StrategyKind::Free).unwrap();
+        let mut app = app::App::new(svc, None);
+        key(&mut app, KeyCode::Char('t'));
+        key(&mut app, KeyCode::Tab); // feature -> bug
+        typ(&mut app, "Timer drifts after sleep");
+        assert!(render(&app).contains("TICKET · bug"));
+        key(&mut app, KeyCode::Enter);
+        typ(&mut app, "lost 3 minutes");
+        assert!(render(&app).contains("Timer drifts after sleep"), "the title stays visible");
+        key(&mut app, KeyCode::Enter);
+        assert!(flash(&app).contains("ticket 1 raised"));
+        let t = &app.svc.tickets(false).unwrap()[0];
+        assert_eq!((t.kind, t.title.as_str(), t.body.as_str(), t.source), (dwa_tickets::Kind::Bug, "Timer drifts after sleep", "lost 3 minutes", dwa_tickets::Source::User));
+
+        // The same title again is a vote; an empty title cancels.
+        key(&mut app, KeyCode::Char('t'));
+        typ(&mut app, "timer drifts after sleep!");
+        key(&mut app, KeyCode::Enter);
+        key(&mut app, KeyCode::Enter);
+        assert!(flash(&app).contains("already open: voted (2 votes)"));
+        key(&mut app, KeyCode::Char('t'));
+        key(&mut app, KeyCode::Enter);
+        assert!(matches!(app.mode, app::Mode::Home));
+        assert_eq!(app.svc.tickets(false).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn ticket_key_without_a_board() {
+        let c = clock();
+        let mut app = app::App::new(service(&c), None);
+        app.mode = app::Mode::Home;
+        key(&mut app, KeyCode::Char('t'));
+        assert!(matches!(app.mode, app::Mode::Home));
+        assert!(app.flash.as_ref().is_some_and(|f| f.error && f.text.contains("no ticket board")));
+    }
+
+    #[test]
+    fn phase_end_splash_in_test_mode() {
+        let c = clock();
+        let svc = service(&c).with_time_scale(60);
+        svc.add_domain("work", StrategyKind::DailyTarget { target_fu: 4 }).unwrap();
+        let mut app = app::App::new(svc, None);
+        key(&mut app, KeyCode::Enter);
+        key(&mut app, KeyCode::Enter);
+        let running = render(&app);
+        println!("{running}\n");
+        assert!(running.contains("TEST"), "test mode is visible");
+        assert!(running.contains("00:45 left"), "45 minutes last 45 seconds");
+
+        // The focus unit ends: a full-screen card with the overrun clock.
+        c.advance(47);
+        app.tick();
+        assert!(matches!(app.mode, app::Mode::Splash));
+        let splash = render(&app);
+        println!("{splash}\n");
+        assert!(splash.contains("FOCUS UNIT"));
+        assert!(splash.contains("next: short break"));
+        assert!(splash.contains("█"), "the overrun clock in block digits");
+
+        // Any key goes back; the splash doesn't come back for the same end.
+        key(&mut app, KeyCode::Char('j'));
+        assert!(matches!(app.mode, app::Mode::Home));
+        app.refresh();
+        assert!(matches!(app.mode, app::Mode::Home));
+        assert!(render(&app).contains("done +00:02"));
+
+        // +5 minutes is 5 seconds; its end is a new splash. `n` on it starts the next phase.
+        key(&mut app, KeyCode::Char('e'));
+        c.advance(6);
+        app.tick();
+        assert!(matches!(app.mode, app::Mode::Splash));
+        key(&mut app, KeyCode::Char('n'));
+        assert!(matches!(app.mode, app::Mode::Home));
+        assert!(render(&app).contains("SHORT BREAK"));
+
+        // `n` in another pane clears the splash.
+        c.advance(6);
+        app.tick();
+        assert!(matches!(app.mode, app::Mode::Splash));
+        app.svc.advance().unwrap(); // short break -> focus 2
+        app.refresh();
+        assert!(matches!(app.mode, app::Mode::Home));
+
+        // The last phase ending is the end of the focus session.
+        app.svc.advance().unwrap(); // focus 2 -> long break
+        c.advance(30);
+        app.refresh();
+        let fs = render(&app);
+        println!("{fs}");
+        assert!(fs.contains("FOCUS SESSION"));
+        assert!(fs.contains("time for the report"));
     }
 
     #[test]
     fn coach_view_shows_decisions_and_chat_hint() {
         use dwa_core::agent::{Action, AgentReply, Decision};
-        let svc = Service::new(dwa_store::SqliteStore::open_in_memory().unwrap(), Box::new(FixedClock::new(1_800_000_000)));
-        let mut app = app::App::new(svc, None);
+        let c = clock();
+        let mut app = app::App::new(service(&c), None);
         let reply = AgentReply {
             message: "Timer core is too big. Split it so each session has one finish line.".into(),
             decisions: vec![

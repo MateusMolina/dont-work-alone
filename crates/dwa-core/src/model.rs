@@ -64,11 +64,12 @@ impl Plan {
         self.phases
             .iter()
             .map(|p| {
-                let m = p.secs / 60;
+                // Under a minute only in test mode.
+                let m = if p.secs < 60 { format!("{}s", p.secs) } else { format!("{}m", p.secs / 60) };
                 match p.kind {
-                    PhaseKind::Focus => format!("{m}m focus"),
-                    PhaseKind::ShortBreak => format!("{m}m break"),
-                    PhaseKind::LongBreak => format!("{m}m long break"),
+                    PhaseKind::Focus => format!("{m} focus"),
+                    PhaseKind::ShortBreak => format!("{m} break"),
+                    PhaseKind::LongBreak => format!("{m} long break"),
                 }
             })
             .collect::<Vec<_>>()

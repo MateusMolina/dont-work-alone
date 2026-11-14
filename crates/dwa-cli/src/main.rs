@@ -13,12 +13,28 @@ use dwa_core::service::Service;
 use dwa_core::time::SystemClock;
 use dwa_store::SqliteStore;
 use std::path::PathBuf;
+use std::sync::OnceLock;
 
 pub type Svc = Service<SqliteStore>;
+
+/// Set by `--test`; inherited by the background keeper.
+pub const TEST_ENV: &str = "DWA_TEST";
+/// In test mode a minute of the plan lasts a second.
+pub const TEST_SCALE: u32 = 60;
+static TEST_MODE: OnceLock<bool> = OnceLock::new();
+
+/// Test mode: separate data (`dwa-test.db`, `idle-test.db`) and phases 60x shorter.
+/// The ticket board stays the real one, so feedback from testing isn't lost.
+pub fn test_mode() -> bool {
+    *TEST_MODE.get_or_init(|| std::env::var_os(TEST_ENV).is_some_and(|v| !v.is_empty() && v != "0"))
+}
 
 #[derive(Parser)]
 #[command(name = "dwa", version, about = "Don't Work Alone: focus sessions for meaningful work", long_about = None)]
 pub struct Cli {
+    /// Test mode: separate test data, and every minute of a phase lasts a second (also: DWA_TEST=1)
+    #[arg(long, global = true)]
+    test: bool,
     #[command(subcommand)]
     command: Option<Cmd>,
 }
@@ -118,7 +134,7 @@ pub fn db_path() -> Result<PathBuf> {
         return Ok(PathBuf::from(p));
     }
     let dirs = directories::ProjectDirs::from("", "", "dont-work-alone").context("can't find a home directory")?;
-    Ok(dirs.data_dir().join("dwa.db"))
+    Ok(dirs.data_dir().join(if test_mode() { "dwa-test.db" } else { "dwa.db" }))
 }
 
 /// The ticket board lives in its own file: app feedback is not user data.
@@ -130,6 +146,7 @@ fn tickets_path(svc: &Svc) -> Result<PathBuf> {
     if let Some(p) = svc.setting(dwa_core::service::keys::TICKETS_PATH)? {
         return Ok(PathBuf::from(p));
     }
+    // Next to the data, under the same name in test mode: test feedback is real feedback.
     let db = db_path()?;
     Ok(db.with_file_name("tickets.db"))
 }
@@ -137,7 +154,10 @@ fn tickets_path(svc: &Svc) -> Result<PathBuf> {
 pub fn open() -> Result<Svc> {
     let path = db_path()?;
     let store = SqliteStore::open(&path).with_context(|| format!("opening {}", path.display()))?;
-    let svc = Service::new(store, Box::new(SystemClock));
+    let mut svc = Service::new(store, Box::new(SystemClock));
+    if test_mode() {
+        svc = svc.with_time_scale(TEST_SCALE);
+    }
     let tickets = tickets_path(&svc)?;
     match dwa_tickets::sqlite::SqliteBoard::open(&tickets) {
         Ok(board) => Ok(svc.with_tickets(Box::new(board))),
@@ -150,6 +170,9 @@ pub fn open() -> Result<Svc> {
 
 fn main() {
     let cli = Cli::parse();
+    if cli.test {
+        let _ = TEST_MODE.set(true);
+    }
     let result = open().and_then(|svc| match cli.command {
         None | Some(Cmd::Tui) => tui::run(svc),
         Some(c) => cmd::run(&svc, c),

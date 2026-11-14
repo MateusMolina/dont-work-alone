@@ -123,7 +123,7 @@ impl App {
                     match started {
                         Ok(m) => {
                             self.finish_onboarding(&ob);
-                            self.info(format!("{m} · s starts a focus session"));
+                            self.info(format!("{m} · pick a domain to start"));
                             return;
                         }
                         Err(e) => ob.error = Some(e),
@@ -153,7 +153,7 @@ impl App {
         self.mode = Mode::Home;
         self.refresh();
         match ob.created.first() {
-            Some(first) => self.info(format!("All set. s starts a focus session in {first}.")),
+            Some(first) => self.info(format!("All set. Enter starts a focus session in {first}.")),
             None => self.info("Add a domain any time: dwa domain add work"),
         }
     }

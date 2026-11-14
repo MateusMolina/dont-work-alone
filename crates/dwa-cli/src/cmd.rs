@@ -311,6 +311,9 @@ pub fn run(svc: &Svc, cmd: Cmd) -> Result<()> {
         Cmd::Ticket(c) => ticket(svc, c)?,
         Cmd::Idle(c) => crate::idle::run(svc, c)?,
         Cmd::Where => {
+            if crate::test_mode() {
+                println!("{}", dim(&format!("test mode: separate data, phases {}x shorter", crate::TEST_SCALE)));
+            }
             println!("your data   {}", crate::db_path()?.display());
             match svc.ticket_board() {
                 Ok(b) => println!("tickets     {}", b.location()),

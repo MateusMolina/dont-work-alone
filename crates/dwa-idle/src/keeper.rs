@@ -7,6 +7,8 @@ use crate::spec::{limits, Spawn, WorldSpec};
 use serde_json::{json, Value};
 
 pub const MAX_ATTEMPTS: usize = 3;
+/// Tickets the keeper may file in one reply.
+pub const MAX_TICKETS: usize = 2;
 
 /// An agent that answers with JSON matching a schema, in a conversation.
 pub trait JsonAgent: Send + Sync {
@@ -16,11 +18,12 @@ pub trait JsonAgent: Send + Sync {
 
 pub const SYSTEM_PROMPT: &str = r#"You are the keeper of a small ASCII world inside "Don't Work Alone", a focus app. The world sits next to the user's focus timer and grows from their focus. It is company during work: calm, beautiful, never demanding, never punishing. You design everything: art, creatures, animations, paths, rules, controls. The app only fixes the format below.
 
-Reply with JSON: {"note": "...", "spec": {...}, "spawn_now": [...], "addressed": [...]}.
+Reply with JSON: {"note": "...", "spec": {...}, "spawn_now": [...], "addressed": [...], "tickets": [...]}.
 - note: ONE short sentence for the user about what you made or changed.
 - spec: the COMPLETE world spec (always the whole thing, not a diff).
 - spawn_now: entities to add right now when tending, e.g. [{"kind": "turtle", "count": 1}]; usually [].
 - addressed: ids of user suggestions you acted on.
+- tickets: requests to the app's developer, usually []. See TICKETS.
 
 WORLD SPEC FORMAT (JSON; unknown fields are rejected):
 {
@@ -67,7 +70,10 @@ DESIGN PRINCIPLES
 - Give the user 2-5 controls that spend what focus earns, and a HUD that shows it.
 - Genesis: build a complete, alive world: background, 5-10 sprites, kinds with varied motions, start entities, rules for growth with surprises at milestones (focus_minutes every 90/180/600...), controls, HUD.
 - Tending: take over from the current world. Keep existing names, kinds and vars (renaming loses state). Add something small and delightful that fits recent focus: a new creature, a milestone rule, a control, a decoration, a seasonal touch. Act on the user's suggestions when they fit; mention it in the note.
-- If the app rejects your spec it sends the errors; fix them and resend the complete JSON."#;
+- If the app rejects your spec it sends the errors; fix them and resend the complete JSON.
+
+TICKETS
+The world format above is all the app can do today. When you come across something you can't build with it but that would make the world nicer (a user suggestion it can't express, or an idea of your own: sound, mouse clicks, per-character colors, a new motion, trigger or effect...), you may file a ticket for the app's developer: {"kind": "feature" | "bug" | "friction", "title": "short, names the capability", "body": "what you wanted to build and what the format would need"}. At most 2 per reply, and only for real gaps: build what you can with the format first. The message lists the open tickets; filing one with the same title as an open ticket counts as a vote for it, so reuse its title when it covers your need. Tickets go to a shared board: describe the capability, never the user or their work. If the message says the ticket board is not connected, send []."#;
 
 pub fn reply_schema() -> Value {
     json!({
@@ -76,9 +82,21 @@ pub fn reply_schema() -> Value {
             "note": { "type": "string" },
             "spec": { "type": "object" },
             "spawn_now": { "type": "array", "items": { "type": "object" } },
-            "addressed": { "type": "array", "items": { "type": "integer" } }
+            "addressed": { "type": "array", "items": { "type": "integer" } },
+            "tickets": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "kind": { "type": "string", "enum": ["feature", "bug", "friction"] },
+                        "title": { "type": "string" },
+                        "body": { "type": "string" }
+                    },
+                    "required": ["kind", "title", "body"]
+                }
+            }
         },
-        "required": ["note", "spec", "spawn_now", "addressed"]
+        "required": ["note", "spec", "spawn_now", "addressed", "tickets"]
     })
 }
 
@@ -91,12 +109,22 @@ pub struct KeeperRequest {
     pub now: Ts,
 }
 
+/// A request to the app's developer: something the keeper wanted but the world format
+/// can't express. The app files it on its ticket board (kind: feature, bug or friction).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeeperTicket {
+    pub kind: String,
+    pub title: String,
+    pub body: String,
+}
+
 #[derive(Clone, Debug)]
 pub struct KeeperResult {
     pub spec: WorldSpec,
     pub note: String,
     pub spawn_now: Vec<Spawn>,
     pub addressed: Vec<i64>,
+    pub tickets: Vec<KeeperTicket>,
     pub attempts: usize,
     pub conversation: String,
     pub dry_run: DryRun,
@@ -222,6 +250,23 @@ pub fn dry_run(spec: &WorldSpec, from: Option<&State>, now: Ts) -> Result<DryRun
 /// spec, note, spawn_now, addressed, dry run
 type Parsed = (WorldSpec, String, Vec<Spawn>, Vec<i64>, DryRun);
 
+/// Tickets are a side channel: malformed ones are dropped, never a reason to reject a world.
+fn parse_tickets(v: &Value) -> Vec<KeeperTicket> {
+    let field = |t: &Value, k: &str, max: usize| -> String {
+        t.get(k).and_then(Value::as_str).unwrap_or("").trim().chars().take(max).collect()
+    };
+    v.get("tickets")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .map(|t| KeeperTicket { kind: field(t, "kind", 16), title: field(t, "title", 120), body: field(t, "body", 2000) })
+                .filter(|t| !t.title.is_empty())
+                .take(MAX_TICKETS)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 fn parse(v: &Value, current: Option<&State>, now: Ts) -> Result<Parsed, Vec<String>> {
     let spec = WorldSpec::from_json(v.get("spec").unwrap_or(&Value::Null))?;
     let note: String = v.get("note").and_then(Value::as_str).unwrap_or("").chars().take(200).collect();
@@ -260,6 +305,7 @@ pub fn run(agent: &dyn JsonAgent, req: &KeeperRequest) -> Result<KeeperResult, S
                     note,
                     spawn_now,
                     addressed,
+                    tickets: parse_tickets(&value),
                     attempts: attempt,
                     conversation: conv,
                     dry_run,
@@ -313,6 +359,26 @@ mod tests {
         assert_eq!(r.attempts, 2);
         assert_eq!(r.addressed, vec![3]);
         assert_eq!(r.note, "A calm tank.");
+        assert!(r.tickets.is_empty(), "tickets are optional");
+    }
+
+    #[test]
+    fn tickets_ride_along_with_the_world() {
+        let good = serde_json::to_value(crate::seeds::aquarium()).unwrap();
+        let agent = Scripted(Mutex::new(vec![json!({
+            "note": "A calm tank.", "spec": good, "spawn_now": [], "addressed": [],
+            "tickets": [
+                {"kind": "feature", "title": " Sound effects ", "body": "bubbles could pop"},
+                {"kind": "feature", "title": "", "body": "no title: dropped"},
+                {"kind": "feature", "title": "Mouse clicks", "body": ""},
+                {"kind": "feature", "title": "Third one", "body": "over the limit"}
+            ]
+        })]));
+        let req = KeeperRequest { message: "m".into(), current: None, now: 0 };
+        let r = run(&agent, &req).unwrap();
+        let titles: Vec<&str> = r.tickets.iter().map(|t| t.title.as_str()).collect();
+        assert_eq!(titles, vec!["Sound effects", "Mouse clicks"]);
+        assert_eq!(r.tickets[0].body, "bubbles could pop");
     }
 
     #[test]

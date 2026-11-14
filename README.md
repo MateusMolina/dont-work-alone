@@ -12,6 +12,18 @@ cargo test
 
 Data is stored in a single SQLite file (`dwa where` prints its path; `DWA_DB` overrides it).
 
+### Test mode
+
+`dwa --test` (or `DWA_TEST=1`) works on separate data (`dwa-test.db`, `idle-test.db`) and makes every
+phase 60x shorter: a minute becomes a second, so a 45-minute focus unit takes 45 seconds and `e` adds
+5 seconds. The header shows a `TEST` badge. The ticket board stays the real one, so feedback filed
+while testing isn't lost.
+
+```sh
+dwa --test                     # the TUI on test data
+dwa --test domain add work --strategy daily --target 2
+```
+
 ## Quick start
 
 The first time you run `dwa`, a short setup creates your first domain(s) and offers an idle world.
@@ -34,14 +46,38 @@ dwa                                    # the TUI
 
 ## The TUI
 
-| key | | key | |
-|---|---|---|---|
-| `s` | start | `l` | log entry |
-| `space` | pause / resume | `r` | report |
-| `n` | next phase | `+` `-` | today's target ±1 FU |
-| `x x` | stop | `z` | quiet mode 1h |
-| `e` | +5 minutes | `?` | help |
-| `g` | focus the idle world | `D` | delete the selected domain (asks) |
+Two menus:
+
+- **The main menu**, at the bottom: modes and fixed actions, picked with **letters**. The current
+  mode is highlighted.
+- **The floating menu**, at the top right (over the idle world): the current mode's variable
+  options, picked with **numbers**, or `↑↓` and `Enter`.
+
+| mode | floating menu | main menu (besides `s` `g` `p` `t` `z` `?`) |
+|---|---|---|
+| `s` start (where the app opens) | domains to start in, today's progress under each | `r` report, `+` `-` target, `D` delete domain, `q` quit |
+| `s` session (while one runs) | none | `space` pause, `n` next, `x x` stop, `e` +5 min, `l` log |
+| `g` world | the world's controls, then "suggest something…" (no world: the seeds) | `Esc` back |
+| `p` projects | projects | `n` new (`Tab` picks the domain), `d` delete, `r` rename, `t` tasks |
+| tasks (`t` or a number in projects) | the project's tasks; picking one starts a session on it | `n` new, `d` delete, `r` rename, `c` done/undone, `Esc` back |
+
+`t` files a ticket about the app (in projects, `t` opens the tasks), `z` toggles quiet mode for an
+hour, `?` shows help.
+
+Today's progress is drawn as circles grouped by focus session: `●● ●○ ○○` is 1.5 of 3 sessions done,
+and past the target `+N` appears. The selected domain's nudge shows at the bottom of the menu when
+there is room. During a session, the same circles appear under the goal.
+
+`r` reports on the last session: how it went, in a sentence or two, after which the coach talks it
+through with you. It opens by itself when a session ends while you watch; `r` (shown with the
+session's domain and time, e.g. `r report work · today 14:32`) is for later. Deleting a project
+removes it from the lists only: its sessions, reports and tasks stay in your history, and adding a
+project with the same name brings it back. Deleting a task drops it.
+
+When a phase ends, the pane turns into a full-screen card: what just ended (focus unit, short
+break, long break or the whole focus session), how long ago in big digits, and what comes next.
+`n` starts the next phase right away; any other key just goes back. It never covers an editor you are typing in: it
+waits until you close it.
 
 In the goal, log and report editors, `@` and `#` autocomplete projects, tasks and tags
 (`Tab` accepts). The most recently focused items come first.
@@ -84,6 +120,13 @@ reports, tasks or projects. Point the board elsewhere, e.g. a shared folder, wit
 `dwa config set tickets.path <file>` or `DWA_TICKETS`. A central board would be another
 `TicketBoard` implementation (`crates/dwa-tickets`); `dwa ticket schema` prints the wire format.
 
+In the TUI, `t` files one yourself: a title (`Tab` cycles feature/bug/friction), then optional
+details. A title that matches an open ticket counts as a vote for it.
+
+The idle world's keeper files tickets too, when it wants something the world format can't express
+(sound, mouse clicks, a new kind of motion…). It sees the open tickets, so it votes instead of
+duplicating them; its tickets show `keeper` as their source.
+
 ```sh
 dwa ticket list                 # open tickets, most voted first
 dwa ticket show 3               # body, votes with reasons, the report that raised it
@@ -115,8 +158,9 @@ dwa idle spec > world.json      # edit by hand, then: dwa idle spec --file world
 dwa idle keeper off             # only tend on demand
 ```
 
-In the TUI: `g` focuses the world (its control keys act, `~` writes a suggestion, `Esc` leaves).
-Without a world, `g` then `1`-`5` grows one, `0` installs the offline aquarium.
+In the TUI, `g` lists the world's controls in the floating menu (numbered; the last item writes a
+suggestion for the keeper). Without a world it lists the seeds: `1`-`5` asks the keeper for one,
+`0` installs the offline aquarium.
 Every world the keeper writes is checked (ASCII only, references, budgets) and survives a simulated
 week before it is accepted; the world lives in its own `idle.db`.
 

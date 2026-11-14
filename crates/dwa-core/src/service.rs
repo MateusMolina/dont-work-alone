@@ -152,6 +152,8 @@ pub struct Service<S: Store> {
     store: S,
     clock: Box<dyn Clock>,
     tickets: Option<Box<dyn TicketBoard>>,
+    /// Test mode: real seconds per planned second (60 turns a minute into a second).
+    time_scale: u32,
 }
 
 /// Version of the app, recorded on tickets.
@@ -159,7 +161,27 @@ pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 impl<S: Store> Service<S> {
     pub fn new(store: S, clock: Box<dyn Clock>) -> Self {
-        Service { store, clock, tickets: None }
+        Service { store, clock, tickets: None, time_scale: 1 }
+    }
+
+    /// Test mode: every phase (and every extension) lasts `scale` times shorter, so a
+    /// 45-minute focus unit takes 45 seconds with a scale of 60.
+    pub fn with_time_scale(mut self, scale: u32) -> Self {
+        self.time_scale = scale.max(1);
+        self
+    }
+
+    /// 1 normally; larger in test mode.
+    pub fn time_scale(&self) -> u32 {
+        self.time_scale
+    }
+
+    fn scaled(&self, secs: u32) -> u32 {
+        if self.time_scale == 1 || secs == 0 {
+            secs
+        } else {
+            (secs / self.time_scale).max(1)
+        }
     }
 
     pub fn store(&self) -> &S {
@@ -348,8 +370,15 @@ impl<S: Store> Service<S> {
         if slug.is_empty() {
             return Err(Error::invalid("project slug can't be empty"));
         }
-        if self.find_project(&slug)?.is_some() {
-            return Err(Error::invalid(format!("project '@{slug}' already exists")));
+        if let Some(mut old) = self.find_project(&slug)? {
+            if !old.archived {
+                return Err(Error::invalid(format!("project '@{slug}' already exists")));
+            }
+            // A deleted project comes back (its history was kept).
+            old.archived = false;
+            old.domain_id = d.id;
+            self.store.update_project(&old)?;
+            return Ok(old);
         }
         if let Some(e) = end_date {
             chrono::NaiveDate::parse_from_str(e, "%Y-%m-%d")
@@ -387,6 +416,34 @@ impl<S: Store> Service<S> {
 
     pub fn update_project(&self, p: &Project) -> Result<()> {
         self.store.update_project(p)
+    }
+
+    /// Renames a project (its slug and display name).
+    pub fn rename_project(&self, slug: &str, new: &str) -> Result<Project> {
+        let mut p = self.project(slug)?;
+        let new_slug = focusmd::slugify(new);
+        if new_slug.is_empty() {
+            return Err(Error::invalid("project slug can't be empty"));
+        }
+        if !new_slug.eq_ignore_ascii_case(&p.slug) && self.find_project(&new_slug)?.is_some() {
+            return Err(Error::invalid(format!("project '@{new_slug}' already exists")));
+        }
+        p.name = focusmd::unslug(&new_slug);
+        p.slug = new_slug;
+        self.store.update_project(&p)?;
+        Ok(p)
+    }
+
+    /// Removes a project from every list. Its sessions, reports and tasks stay in the history
+    /// (the stats keep counting them), and adding a project with the same name brings it back.
+    pub fn delete_project(&self, slug: &str) -> Result<Project> {
+        let mut p = self.project(slug)?;
+        if self.active()?.is_some_and(|a| a.session.project_id == Some(p.id)) {
+            return Err(Error::invalid(format!("a session is running in @{}. Stop it first", p.slug)));
+        }
+        p.archived = true;
+        self.store.update_project(&p)?;
+        Ok(p)
     }
 
     fn unique_task_slug(&self, project_id: Id, title: &str, except: Option<Id>) -> Result<String> {
@@ -743,7 +800,7 @@ impl<S: Store> Service<S> {
             project_id: project.as_ref().map(|p| p.id),
             task_id: if project.is_some() { resolved.task_id } else { None },
             goal: goal.trim().to_string(),
-            plan: today.plan,
+            plan: Plan { phases: today.plan.phases.iter().map(|p| PhaseSpec { secs: self.scaled(p.secs), ..*p }).collect() },
             created_at: self.now(),
         };
         s.id = self.store.insert_session(&s)?;
@@ -802,7 +859,7 @@ impl<S: Store> Service<S> {
         if secs == 0 {
             return Err(Error::invalid("extend by at least one minute"));
         }
-        self.push(&v, EventKind::Extend { secs })
+        self.push(&v, EventKind::Extend { secs: self.scaled(secs) })
     }
 
     /// Call periodically from a frontend. Returns how to announce a phase that just ended;
@@ -1374,7 +1431,7 @@ impl<S: Store> Service<S> {
                 match p.kind {
                     PhaseKind::Focus => {
                         if let Some(at) = p.reached_at {
-                            push(at, ActivityKind::FuCompleted { minutes: p.planned / 60 });
+                            push(at, ActivityKind::FuCompleted { minutes: p.planned.saturating_mul(self.time_scale) / 60 });
                         }
                     }
                     PhaseKind::ShortBreak | PhaseKind::LongBreak => push(p.started_at, ActivityKind::BreakStarted),

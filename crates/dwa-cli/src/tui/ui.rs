@@ -1,10 +1,11 @@
 //! Rendering. Designed for a narrow vertical tmux pane (30-40 columns): one column,
 //! everything stacked.
 
-use super::app::{AgentView, App, Editor, Item, Mode, Purpose};
+use super::app::{AgentView, App, Editor, Item, Mode, Purpose, View};
 use dwa_core::focusmd::{self, SpanKind};
 use dwa_core::model::{fmt_fs, PhaseKind};
 use dwa_core::service::SessionView;
+use dwa_core::strategy::Today;
 use dwa_core::time::fmt_clock;
 use dwa_core::timer::Status;
 use ratatui::layout::{Constraint, Layout, Position, Rect};
@@ -12,7 +13,7 @@ use ratatui::style::{Color, Modifier, Style, Stylize};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{LineGauge, Paragraph, Wrap};
 use ratatui::Frame;
-use dwa_idle::render::{hud, legend, render_wide};
+use dwa_idle::render::{hud, render_wide};
 use std::time::Instant;
 
 const ACCENT: Color = Color::Green;
@@ -74,36 +75,49 @@ fn focus_md(text: &str) -> Line<'static> {
 }
 
 pub fn draw(f: &mut Frame, app: &App) {
+    if matches!(app.mode, Mode::Splash) {
+        draw_splash(f, app);
+        return;
+    }
     let area = f.area().inner(ratatui::layout::Margin { horizontal: 1, vertical: 0 });
+    let footer_lines = footer_lines(app, area.width as usize);
     let [header, body, footer] =
-        Layout::vertical([Constraint::Length(2), Constraint::Min(4), Constraint::Length(footer_height(app))]).areas(area);
+        Layout::vertical([Constraint::Length(2), Constraint::Min(4), Constraint::Length(footer_lines.len() as u16)]).areas(area);
     draw_header(f, app, header);
     match &app.mode {
         Mode::Home => {
+            // The session (if any) on top, the world under it; the view's options float over both.
             let sh = session_height(app);
-            let wh = world_height(app, body.height.saturating_sub(sh));
-            let [s, wa, t] =
-                Layout::vertical([Constraint::Length(sh), Constraint::Length(wh), Constraint::Min(2)]).areas(body);
-            draw_session(f, app, s);
+            let [s, wa] = Layout::vertical([Constraint::Length(sh), Constraint::Min(0)]).areas(body);
+            if sh > 0 {
+                draw_session(f, app, s);
+            }
             draw_world(f, app, wa);
-            draw_today(f, app, t);
         }
         Mode::Help => draw_help(f, body),
         Mode::Edit(ed) => {
-            let [s, e] = Layout::vertical([Constraint::Length(6), Constraint::Min(3)]).areas(body);
+            let sh = session_height(app);
+            let [s, e] = Layout::vertical([Constraint::Length(if sh > 0 { sh + 1 } else { 0 }), Constraint::Min(3)]).areas(body);
             draw_session(f, app, s);
             draw_editor(f, ed, e);
         }
         Mode::Agent(view) => draw_agent(f, view, body),
         Mode::Onboard(ob) => super::onboard::draw(f, app, ob, body),
-        Mode::ConfirmDelete { message, .. } => {
-            let [s, c] = Layout::vertical([Constraint::Length(session_height(app)), Constraint::Min(3)]).areas(body);
+        Mode::Splash => {}
+        Mode::Confirm { message, .. } => {
+            let sh = session_height(app);
+            let [s, c] = Layout::vertical([Constraint::Length(if sh > 0 { sh + 1 } else { 0 }), Constraint::Min(3)]).areas(body);
             draw_session(f, app, s);
             let lines = wrap(message, c.width as usize, Style::default().fg(Color::Red).bold());
             f.render_widget(Paragraph::new(lines), c);
         }
     }
-    draw_footer(f, app, footer);
+    f.render_widget(Paragraph::new(footer_lines), footer);
+    if matches!(app.mode, Mode::Home) {
+        if let Some(menu) = app.menu() {
+            super::menu::draw(f, &menu, body, ACCENT);
+        }
+    }
 }
 
 fn draw_header(f: &mut Frame, app: &App, area: Rect) {
@@ -115,20 +129,27 @@ fn draw_header(f: &mut Frame, app: &App, area: Rect) {
         }
         right.push_str(&ov.day.date.format("%a %d %b").to_string());
     }
-    let room = (area.width as usize).saturating_sub(right.chars().count() + 1);
+    let test = app.svc.time_scale() > 1;
+    let badge = if test { " TEST " } else { "" };
+    let room = (area.width as usize).saturating_sub(right.chars().count() + badge.len() + 1);
     let name = if room >= 18 { "DON'T WORK ALONE" } else { "DWA" };
     let title = if alert {
         Span::styled(format!(" {name} "), Style::default().fg(Color::Black).bg(WARN).bold())
     } else {
         Span::styled(name, Style::default().bold())
     };
+    let mut spans = vec![title];
+    if test {
+        spans.push(Span::raw(" "));
+        spans.push(Span::styled(badge, Style::default().fg(Color::Black).bg(Color::Magenta).bold()));
+    }
     let row = Rect { height: 1, ..area };
-    f.render_widget(Paragraph::new(Line::from(title)), row);
+    f.render_widget(Paragraph::new(Line::from(spans)), row);
     f.render_widget(Paragraph::new(Line::styled(right, dim())).right_aligned(), row);
     f.render_widget(Paragraph::new(Line::styled("─".repeat(area.width as usize), dim())), Rect { y: area.y + 1, height: 1, ..area });
 }
 
-fn session_lines(v: &SessionView) -> (Vec<Line<'static>>, Option<(f64, Color)>) {
+fn session_lines(v: &SessionView, today: Option<&Today>) -> (Vec<Line<'static>>, Option<(f64, Color)>) {
     let Some(p) = v.state.current() else { return (vec![], None) };
     let color = match (v.state.status, p.kind) {
         (Status::Overrun, _) => WARN,
@@ -165,116 +186,114 @@ fn session_lines(v: &SessionView) -> (Vec<Line<'static>>, Option<(f64, Color)>) 
         Line::raw(""),
         if v.session.goal.is_empty() { Line::styled("(no goal)", dim()) } else { focus_md(&v.session.goal) },
     ];
+    let today = today.map(|t| {
+        let mut spans = vec![Span::styled("today ", dim())];
+        spans.extend(progress_line(t).spans);
+        Line::from(spans)
+    });
+    let lines = lines.into_iter().chain(today).collect();
     let ratio = (p.active as f64 / f64::from(p.planned.max(1))).clamp(0.0, 1.0);
     (lines, Some((ratio, color)))
 }
 
 fn draw_session(f: &mut Frame, app: &App, area: Rect) {
     let Some(ov) = &app.ov else { return };
-    match &ov.active {
-        Some(v) => {
-            let (lines, gauge) = session_lines(v);
-            f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), area);
-            if let Some((ratio, color)) = gauge {
-                let g = LineGauge::default()
-                    .filled_style(Style::default().fg(color))
-                    .unfilled_style(dim())
-                    .label("")
-                    .ratio(ratio);
-                f.render_widget(g, Rect { y: area.y + 2, height: 1, ..area });
-            }
+    let Some(v) = &ov.active else { return };
+    let today = ov.rows.iter().find(|r| r.domain.id == v.domain.id && r.project.is_none()).map(|r| &r.today);
+    let (lines, gauge) = session_lines(v, today);
+    f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), area);
+    if let Some((ratio, color)) = gauge {
+        let g = LineGauge::default()
+            .filled_style(Style::default().fg(color))
+            .unfilled_style(dim())
+            .label("")
+            .ratio(ratio);
+        f.render_widget(g, Rect { y: area.y + 2, height: 1, ..area });
+    }
+}
+
+/// `1.5/4 FS`, or `1.5 FS` without a target.
+pub fn progress_text(t: &Today) -> String {
+    match t.target_fu {
+        Some(target) => format!("{}/{} FS", fmt_fs(t.done_fu), fmt_fs(target)),
+        None => format!("{} FS", fmt_fs(t.done_fu)),
+    }
+}
+
+/// Focus units as circles grouped by focus session (2 FU): `●● ●○ ○○` is 1.5 of 3 FS.
+/// Beyond the target: `+N`. Without a target only what was done shows. None when it gets
+/// too long to read at a glance.
+fn fs_dots(t: &Today) -> Option<Vec<Span<'static>>> {
+    let n = t.target_fu.unwrap_or(t.done_fu);
+    if n == 0 {
+        return Some(vec![Span::styled("·", dim())]);
+    }
+    if n > 16 {
+        return None;
+    }
+    let filled = if t.target_reached() { Style::default().fg(ACCENT).bold() } else { Style::default().fg(ACCENT) };
+    let mut spans = Vec::new();
+    for i in 0..n {
+        if i > 0 && i % 2 == 0 {
+            spans.push(Span::raw(" "));
         }
+        spans.push(if i < t.done_fu { Span::styled("●", filled) } else { Span::styled("○", dim()) });
+    }
+    if let Some(target) = t.target_fu.filter(|&target| t.done_fu > target) {
+        spans.push(Span::styled(format!(" +{}", t.done_fu - target), filled));
+    }
+    Some(spans)
+}
+
+/// The day's progress as one line: the circles, or `1/3 FS` when they would be too long.
+pub fn progress_line(t: &Today) -> Line<'static> {
+    match fs_dots(t) {
+        Some(spans) => Line::from(spans),
         None => {
-            let domain = ov.rows.get(app.selected).map(|r| r.domain.name.clone()).unwrap_or_default();
-            let mut lines = vec![Line::styled("No session running", dim())];
-            if !domain.is_empty() {
-                lines.push(Line::from(vec![Span::styled("s", Style::default().bold()), Span::raw(format!("  start in {domain}"))]));
-            }
-            if app.report_due.is_some() {
-                lines.push(Line::from(vec![
-                    Span::styled("r", Style::default().bold()),
-                    Span::styled("  report on last session ✎", Style::default().fg(WARN)),
-                ]));
-            }
-            f.render_widget(Paragraph::new(lines), area);
+            let style = if t.target_reached() { Style::default().fg(ACCENT).bold() } else { Style::default() };
+            Line::styled(progress_text(t), style)
         }
     }
-}
-
-fn dots(done: u32, target: u32) -> Option<String> {
-    (target > 0 && target <= 16).then(|| {
-        let filled = done.min(target) as usize;
-        let mut s = "●".repeat(filled) + &"○".repeat(target as usize - filled);
-        if done > target {
-            s.push_str(&format!("+{}", done - target));
-        }
-        s
-    })
-}
-
-fn draw_today(f: &mut Frame, app: &App, area: Rect) {
-    let Some(ov) = &app.ov else { return };
-    let w = area.width as usize;
-    let mut lines = vec![Line::styled("TODAY", dim().add_modifier(Modifier::BOLD))];
-    if ov.rows.is_empty() {
-        lines.extend(wrap("No domains yet. In a shell: dwa domain add work --strategy daily --target 4", w, dim()));
-    }
-    for (i, r) in ov.rows.iter().enumerate() {
-        let sel = i == app.selected;
-        let name = match &r.project {
-            Some(p) => format!("  @{}", p.slug),
-            None => r.domain.name.clone(),
-        };
-        let progress = match r.today.target_fu {
-            Some(t) => format!("{}/{} FS", fmt_fs(r.today.done_fu), fmt_fs(t)),
-            None => format!("{} FS", fmt_fs(r.today.done_fu)),
-        };
-        let marker = if sel { "› " } else { "  " };
-        let pad = w.saturating_sub(marker.chars().count() + name.chars().count() + progress.chars().count()).max(1);
-        let pstyle = if r.today.target_reached() { Style::default().fg(ACCENT).bold() } else { Style::default() };
-        lines.push(Line::from(vec![
-            Span::styled(marker, Style::default().fg(ACCENT)),
-            Span::styled(name, if sel { Style::default().bold() } else { Style::default() }),
-            Span::raw(" ".repeat(pad)),
-            Span::styled(progress, pstyle),
-        ]));
-        if let Some(d) = r.today.target_fu.and_then(|t| dots(r.today.done_fu, t)) {
-            lines.push(Line::from(vec![Span::raw("  "), Span::styled(d, Style::default().fg(ACCENT))]));
-        }
-        if !r.today.nudge.is_empty() {
-            for l in wrap(&r.today.nudge, w.saturating_sub(2), dim().add_modifier(Modifier::ITALIC)) {
-                let mut spans = vec![Span::raw("  ")];
-                spans.extend(l.spans);
-                lines.push(Line::from(spans));
-            }
-        }
-    }
-    f.render_widget(Paragraph::new(lines), Rect { y: area.y + 1, height: area.height.saturating_sub(1), ..area });
 }
 
 fn draw_editor(f: &mut Frame, ed: &Editor, area: Rect) {
     let title = match &ed.purpose {
         Purpose::Start { domain } => format!("GOAL · {domain}"),
         Purpose::Log => "LOG ENTRY".into(),
-        Purpose::Report { .. } => "REPORT · how did it go?".into(),
+        Purpose::Report { label, .. } => format!("REPORT · {label}"),
         Purpose::Suggest => "SUGGESTION · for the keeper".into(),
+        Purpose::TicketTitle { kind } | Purpose::TicketBody { kind, .. } => format!("TICKET · {kind}"),
+        Purpose::NewProject { domain } => format!("NEW PROJECT · {domain}"),
+        Purpose::RenameProject { slug } => format!("RENAME @{slug}"),
+        Purpose::NewTask { project } => format!("NEW TASK · @{project}"),
+        Purpose::RenameTask { .. } => "RENAME TASK".into(),
     };
     let hint = match &ed.purpose {
         Purpose::Start { .. } => "optional · @project/task · #tag",
         Purpose::Log => "@mention · #tag",
-        Purpose::Report { .. } => "done? too big? · ~ line: idea for the world",
+        Purpose::Report { .. } => "how did it go? · ~ idea for the world",
         Purpose::Suggest => "what should the world have or do?",
+        Purpose::TicketTitle { .. } => "short title · tab: kind",
+        Purpose::TicketBody { .. } => "details? what happened, what helps",
+        Purpose::NewProject { .. } => "name · tab: domain",
+        Purpose::RenameProject { .. } | Purpose::RenameTask { .. } => "new name",
+        Purpose::NewTask { .. } => "what needs doing?",
     };
     let w = area.width.max(4) as usize - 2;
     let (ranges, (cx, cy)) = ed.input.layout(w);
     let mut lines = vec![Line::styled(title, Style::default().fg(ACCENT).bold()), Line::styled(hint, dim())];
+    let mut input_top = area.y + 2;
+    if let Purpose::TicketBody { title, .. } = &ed.purpose {
+        let t = wrap(title, w + 2, Style::default().bold());
+        input_top += t.len() as u16;
+        lines.extend(t);
+    }
     for (i, r) in ranges.iter().enumerate() {
         let prefix = if i == 0 { "› " } else { "  " };
         let mut spans = vec![Span::styled(prefix, Style::default().fg(ACCENT))];
         spans.extend(focus_md(&ed.input.text[r.clone()]).spans);
         lines.push(Line::from(spans));
     }
-    let input_top = area.y + 2;
     for (i, c) in ed.candidates.iter().enumerate() {
         let sel = i == ed.sel;
         let style = if sel { Style::default().fg(Color::Black).bg(MENTION) } else { Style::default().fg(MENTION) };
@@ -367,27 +386,27 @@ fn draw_agent(f: &mut Frame, view: &AgentView, area: Rect) {
 
 fn draw_help(f: &mut Frame, area: Rect) {
     let rows = [
-        ("s", "start a session"),
-        ("space", "pause / resume"),
-        ("n", "next phase (ends overrun)"),
-        ("x x", "stop the session"),
-        ("e", "add 5 minutes"),
-        ("l", "log entry"),
-        ("r", "report on last session"),
-        ("↑ ↓", "select domain"),
-        ("+ -", "today's target ±1 FU"),
+        ("main menu", ""),
+        ("s", "start / the running session"),
+        ("g", "idle world and its controls"),
+        ("p", "projects: n new d delete r rename"),
+        ("", "t tasks: n d r · c done"),
+        ("t", "ticket about the app"),
         ("z", "quiet mode 1h on/off"),
-        ("q", "quit"),
-        ("", ""),
+        ("r", "report on last session"),
+        ("+ - D", "target ±1 FU · delete domain"),
+        ("? q", "help · quit"),
+        ("session", ""),
+        ("␣ n", "pause · next phase"),
+        ("x x e", "stop · add 5 minutes"),
+        ("l", "log entry"),
+        ("floating menu", ""),
+        ("1-9 ↑↓", "pick · move (enter picks)"),
         ("editor", ""),
-        ("@ #", "mention / tag"),
-        ("tab", "accept completion"),
-        ("", ""),
+        ("@ # tab", "mention, tag, complete"),
         ("coach", ""),
-        ("12", "accept decisions 1 and 2"),
-        ("1-4 all", "accept several / all"),
-        ("text", "keep talking"),
-        ("enter", "finish (empty)"),
+        ("12 1-4", "accept decisions (or all)"),
+        ("text", "keep talking · enter ends"),
     ];
     let lines: Vec<Line> = rows
         .iter()
@@ -402,51 +421,176 @@ fn draw_help(f: &mut Frame, area: Rect) {
     f.render_widget(Paragraph::new(lines), area);
 }
 
-/// World mode needs room for the controls legend.
-fn footer_height(app: &App) -> u16 {
-    if app.world_mode && matches!(app.mode, Mode::Home) {
-        5
+/// The main menu: static options and modes, by letter. The current mode is highlighted.
+fn main_menu(app: &App) -> Vec<(String, String, bool)> {
+    let active = app.active();
+    let it = |k: &str, label: &str| (k.to_string(), label.to_string(), false);
+    let mut items = vec![(
+        "s".to_string(),
+        if active.is_some() { "session" } else { "start" }.to_string(),
+        app.view == View::Main,
+    )];
+    if app.game.is_some() {
+        items.push(("g".into(), "world".into(), app.view == View::World));
+    }
+    items.push(("p".into(), "projects".into(), matches!(app.view, View::Projects | View::Tasks { .. })));
+    match app.view {
+        View::Main => match active {
+            Some(v) => {
+                let paused = v.state.status == Status::Paused;
+                items.extend([it("␣", if paused { "resume" } else { "pause" }), it("n", "next"), it("x", "stop"), it("e", "+5m"), it("l", "log")]);
+            }
+            None => {
+                if let Some(v) = &app.report_due {
+                    items.push(it("r", &format!("report {}", app.session_label(v))));
+                }
+                items.push(it("±", "target"));
+            }
+        },
+        View::World => {}
+        View::Projects => items.extend([it("n", "new"), it("d", "delete"), it("r", "rename"), it("t", "tasks")]),
+        View::Tasks { .. } => items.extend([it("n", "new"), it("d", "delete"), it("r", "rename"), it("c", "done")]),
+    }
+    if !matches!(app.view, View::Projects | View::Tasks { .. }) {
+        items.push(it("t", "ticket"));
+    }
+    let quiet = app.ov.as_ref().is_some_and(|o| o.quiet_until.is_some());
+    items.push(it("z", if quiet { "quiet off" } else { "quiet" }));
+    items.push(it("?", "help"));
+    if app.view == View::Main {
+        items.push(it("q", "quit"));
     } else {
-        3
+        items.push(it("esc", "back"));
+    }
+    items
+}
+
+/// Lays out `key label` pairs over as many lines as needed.
+fn menu_bar(items: &[(String, String, bool)], w: usize) -> Vec<Line<'static>> {
+    let mut lines = Vec::new();
+    let mut cur: Vec<Span<'static>> = Vec::new();
+    let mut used = 0;
+    for (k, label, current) in items {
+        let n = k.chars().count() + 1 + label.chars().count();
+        if used > 0 && used + 2 + n > w {
+            lines.push(Line::from(std::mem::take(&mut cur)));
+            used = 0;
+        }
+        if used > 0 {
+            cur.push(Span::raw("  "));
+            used += 2;
+        }
+        if *current {
+            let style = Style::default().fg(Color::Black).bg(ACCENT).bold();
+            cur.push(Span::styled(format!("{k} {label}"), style));
+        } else {
+            cur.push(Span::styled(k.clone(), Style::default().fg(ACCENT).bold()));
+            cur.push(Span::styled(format!(" {label}"), dim()));
+        }
+        used += n;
+    }
+    if !cur.is_empty() {
+        lines.push(Line::from(cur));
+    }
+    lines
+}
+
+fn footer_lines(app: &App, w: usize) -> Vec<Line<'static>> {
+    let hint = |s: &str| wrap(s, w, dim());
+    let mut lines = vec![Line::styled("─".repeat(w), dim())];
+    if let Some(fl) = &app.flash {
+        let style = Style::default().fg(if fl.error { Color::Red } else { ACCENT });
+        lines.extend(wrap(&fl.text, w, style).into_iter().take(2));
+    }
+    let body = match &app.mode {
+        Mode::Home => menu_bar(&main_menu(app), w),
+        Mode::Help => hint("any key to go back"),
+        Mode::Onboard(ob) => hint(super::onboard::hints(ob)),
+        Mode::Confirm { .. } => hint("y yes · any other key cancels"),
+        Mode::Splash => vec![],
+        Mode::Edit(ed) if !ed.candidates.is_empty() => hint("tab accept · ↑↓ choose · esc close"),
+        Mode::Edit(ed) => match &ed.purpose {
+            Purpose::TicketTitle { .. } => hint("enter next · tab kind · esc cancel"),
+            Purpose::TicketBody { .. } => hint("enter file · tab kind · esc cancel"),
+            Purpose::NewProject { .. } => hint("enter save · tab domain · esc cancel"),
+            _ => hint("enter save · esc cancel"),
+        },
+        Mode::Agent(v) if v.pending.is_some() => hint("waiting for the coach… · esc close"),
+        Mode::Agent(v) => hint(&crate::cmd::answer_hint(v.reply.as_ref().map_or(0, |r| r.decisions.len()))),
+    };
+    lines.extend(body.into_iter().take(4));
+    lines
+}
+
+// ------------------------------------------------------------------ phase-end splash
+
+/// 3x5 block digits for the overrun clock.
+fn glyph(c: char) -> [&'static str; 5] {
+    match c {
+        '0' => ["███", "█ █", "█ █", "█ █", "███"],
+        '1' => ["  █", "  █", "  █", "  █", "  █"],
+        '2' => ["███", "  █", "███", "█  ", "███"],
+        '3' => ["███", "  █", "███", "  █", "███"],
+        '4' => ["█ █", "█ █", "███", "  █", "  █"],
+        '5' => ["███", "█  ", "███", "  █", "███"],
+        '6' => ["███", "█  ", "███", "█ █", "███"],
+        '7' => ["███", "  █", "  █", "  █", "  █"],
+        '8' => ["███", "█ █", "███", "█ █", "███"],
+        '9' => ["███", "█ █", "███", "  █", "███"],
+        ':' => [" ", "█", " ", "█", " "],
+        '+' => ["   ", " █ ", "███", " █ ", "   "],
+        _ => ["   "; 5],
     }
 }
 
-fn draw_footer(f: &mut Frame, app: &App, area: Rect) {
-    let w = area.width as usize;
-    let hints = match &app.mode {
-        Mode::Home if app.world_mode => world_hints(app),
-        Mode::Home => {
-            let active = app.ov.as_ref().is_some_and(|o| o.active.is_some());
-            if active {
-                "␣ pause  n next  x stop  e +5m  l log  g world  z quiet  ? help"
-            } else {
-                "s start  r report  ↑↓ select  ± goal  g world  z quiet  ? help  q quit"
-            }
-            .to_string()
-        }
-        Mode::Help => "any key to go back".into(),
-        Mode::Onboard(ob) => super::onboard::hints(ob).into(),
-        Mode::ConfirmDelete { .. } => "y delete · any other key cancels".into(),
-        Mode::Edit(ed) if !ed.candidates.is_empty() => "tab accept · ↑↓ choose · esc close".into(),
-        Mode::Edit(_) => "enter save · esc cancel".into(),
-        Mode::Agent(v) if v.pending.is_some() => "waiting for the coach… · esc close".into(),
-        Mode::Agent(v) => crate::cmd::answer_hint(v.reply.as_ref().map_or(0, |r| r.decisions.len())),
+/// `text` in block digits, or None if it doesn't fit in `width`.
+fn big(text: &str, width: usize) -> Option<Vec<String>> {
+    let rows: Vec<String> =
+        (0..5).map(|r| text.chars().map(|c| glyph(c)[r]).collect::<Vec<_>>().join(" ")).collect();
+    (rows[0].chars().count() <= width).then_some(rows)
+}
+
+/// What just ended: shown alone on a colored screen with the time since, until any key.
+fn draw_splash(f: &mut Frame, app: &App) {
+    let area = f.area();
+    let Some(v) = app.ov.as_ref().and_then(|o| o.active.as_ref()) else { return };
+    let Some(p) = v.state.current() else { return };
+    let last = v.state.phase + 1 >= v.session.plan.phases.len();
+    let (what, bg) = match p.kind {
+        _ if last => ("FOCUS SESSION", Color::Yellow),
+        PhaseKind::Focus => ("FOCUS UNIT", ACCENT),
+        PhaseKind::ShortBreak => ("SHORT BREAK", BREAK),
+        PhaseKind::LongBreak => ("LONG BREAK", BREAK),
     };
-    let mut lines = vec![Line::styled("─".repeat(w), dim())];
-    match &app.flash {
-        // In world mode the controls stay visible under the message.
-        Some(fl) if app.world_mode && matches!(app.mode, Mode::Home) => {
-            let style = Style::default().fg(if fl.error { Color::Red } else { ACCENT });
-            lines.extend(wrap(&fl.text, w, style).into_iter().take(1));
-            lines.extend(wrap(&hints, w, dim()).into_iter().take(3));
-        }
-        Some(fl) => {
-            let style = Style::default().fg(if fl.error { Color::Red } else { ACCENT });
-            lines.extend(wrap(&fl.text, w, style).into_iter().take(2));
-        }
-        None => lines.extend(wrap(&hints, w, dim()).into_iter().take(if app.world_mode { 4 } else { 2 })),
+    let base = Style::default().fg(Color::Black).bg(bg);
+    f.render_widget(ratatui::widgets::Block::default().style(base), area);
+
+    let w = area.width.saturating_sub(2) as usize;
+    let clock = format!("+{}", fmt_clock(-p.remaining()));
+    let next = match v.session.plan.phases.get(v.state.phase + 1).map(|s| s.kind) {
+        Some(PhaseKind::Focus) => "next: focus".to_string(),
+        Some(PhaseKind::ShortBreak) => "next: short break".to_string(),
+        Some(PhaseKind::LongBreak) => "next: long break".to_string(),
+        None => "time for the report".to_string(),
+    };
+    let mut lines = vec![Line::styled(what, base.bold()), Line::styled("DONE", base.bold()), Line::raw("")];
+    match big(&clock, w) {
+        Some(rows) => lines.extend(rows.into_iter().map(|r| Line::styled(r, base.bold()))),
+        None => lines.push(Line::styled(clock, base.bold())),
     }
-    f.render_widget(Paragraph::new(lines), area);
+    lines.push(Line::styled("over", base));
+    lines.push(Line::raw(""));
+    let mut where_ = v.domain.name.clone();
+    if let Some(pr) = &v.project {
+        where_.push_str(&format!(" · @{}", pr.slug));
+    }
+    lines.push(Line::styled(where_, base));
+    lines.push(Line::styled(next, base));
+    let h = lines.len() as u16;
+    let body = Rect { y: area.y + area.height.saturating_sub(h + 2) / 2, height: h.min(area.height), ..area };
+    f.render_widget(Paragraph::new(lines).centered(), body);
+    let hint = Rect { y: area.y + area.height.saturating_sub(1), height: 1.min(area.height), ..area };
+    f.render_widget(Paragraph::new(Line::styled("n: next · any key: back", base)).centered(), hint);
 }
 
 // ------------------------------------------------------------------ idle world
@@ -467,24 +611,12 @@ fn world_color(c: Option<dwa_idle::spec::Color>) -> Style {
     Style::default().fg(fg)
 }
 
-/// Rows for the world panel: title, the world, HUD; capped so the rest still fits.
-fn world_height(app: &App, body: u16) -> u16 {
-    if app.game.is_none() {
-        return 0;
-    }
-    let want = match &app.world {
-        Some(w) => 1 + w.spec().height + w.spec().hud.len() as u16 + 1,
-        None => 5,
-    };
-    want.min(body.saturating_sub(3)).max(if body > 6 { 3 } else { 0 })
-}
-
-/// The session block: 5 rows while a session runs, 3 otherwise.
+/// The session block: 6 rows while a session runs, nothing otherwise.
 fn session_height(app: &App) -> u16 {
-    if app.ov.as_ref().is_some_and(|o| o.active.is_some()) {
-        5
+    if app.active().is_some() {
+        6
     } else {
-        3
+        0
     }
 }
 
@@ -501,16 +633,10 @@ fn draw_world(f: &mut Frame, app: &App, area: Rect) {
     }
     let w = area.width as usize;
     let mut lines = Vec::new();
-    let status = if app.keeper_busy {
-        "keeper at work…"
-    } else if app.world_mode {
-        "esc back"
-    } else {
-        "g world"
-    };
+    let status = if app.keeper_busy { "keeper at work…" } else { "" };
     let name = app.world.as_ref().map_or("WORLD".to_string(), |wd| wd.spec().name.to_uppercase());
     let pad = w.saturating_sub(name.chars().count() + status.chars().count()).max(1);
-    let title_style = if app.world_mode { Style::default().fg(ACCENT).bold() } else { dim().add_modifier(Modifier::BOLD) };
+    let title_style = if app.view == View::World { Style::default().fg(ACCENT).bold() } else { dim().add_modifier(Modifier::BOLD) };
     lines.push(Line::from(vec![
         Span::styled(name, title_style),
         Span::raw(" ".repeat(pad)),
@@ -524,6 +650,7 @@ fn draw_world(f: &mut Frame, app: &App, area: Rect) {
                 now = now.floor();
             }
             let frame = render_wide(spec, &world.state, now, w);
+            let mut rows = Vec::new();
             for y in 0..frame.height {
                 let mut spans: Vec<Span> = Vec::new();
                 let mut run = String::new();
@@ -538,35 +665,24 @@ fn draw_world(f: &mut Frame, app: &App, area: Rect) {
                 if !run.is_empty() {
                     spans.push(Span::styled(run, world_color(cur.flatten())));
                 }
-                lines.push(Line::from(spans));
+                rows.push(Line::from(spans));
             }
-            for h in hud(spec, &world.state, app.svc.now()) {
-                lines.push(Line::styled(h, dim()));
-            }
+            // Short on rows: the HUD goes first, then the top of the scene (the ground stays).
+            let budget = (area.height as usize).saturating_sub(1);
+            let huds = hud(spec, &world.state, app.svc.now());
+            let hud_n = huds.len().min(budget.saturating_sub(rows.len()));
+            let skip = rows.len().saturating_sub(budget);
+            lines.extend(rows.into_iter().skip(skip));
+            lines.extend(huds.into_iter().take(hud_n).map(|h| Line::styled(h, dim())));
         }
         None => {
             lines.push(Line::styled("No world yet.", dim()));
-            let seeds: Vec<String> =
-                dwa_idle::seeds::SEEDS.iter().enumerate().map(|(i, s)| format!("{} {}", i + 1, s.name)).collect();
-            let text = format!("g, then: {} · 0 offline aquarium", seeds.join(" · "));
-            lines.extend(wrap(&text, w, dim()));
+            if app.view != View::World {
+                lines.extend(wrap("g: grow one from a seed", w, dim()));
+            }
         }
     }
     lines.truncate(area.height as usize);
     f.render_widget(Paragraph::new(lines), area);
 }
 
-fn world_hints(app: &App) -> String {
-    match &app.world {
-        Some(w) => {
-            let mut parts: Vec<String> = legend(w.spec(), &w.state, app.svc.now())
-                .into_iter()
-                .map(|(k, label, ok)| if ok { format!("{k} {label}") } else { format!("({k} {label})") })
-                .collect();
-            parts.push("~ suggest".into());
-            parts.push("esc back".into());
-            parts.join("  ")
-        }
-        None => "1-5 grow a world · 0 offline aquarium · esc back".into(),
-    }
-}

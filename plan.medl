@@ -41,6 +41,17 @@ a Steam/Godot frontend through a C ABI, and the CLI ships as one static binary p
     Phases never auto-advance. When a phase's time is up, the session enters _overrun_
     (`FOCUS done · +03:12`) and waits for the user to acknowledge it (`advance`).
     The overrun time is recorded honestly.
+    In the TUI, the moment a phase ends the pane becomes a full-screen card in the phase's color: what
+    ended (focus unit, short break, long break, or the focus session when it was the last phase), the
+    overrun clock in large digits and what comes next. `n` acknowledges it and starts the next phase;
+    any other key returns to the normal screen. It is
+    shown once per phase end (an extension makes a new end), never over an open editor, and goes away
+    by itself when the phase is acknowledged elsewhere.
+
+[:def {#test-mode}] Test mode
+    `dwa --test` (or `DWA_TEST=1`) uses separate data files (`dwa-test.db`, `idle-test.db`) and a
+    time scale of 60 in the core: phase lengths and extensions are divided by it when a session starts,
+    so a minute lasts a second. The ticket board stays the real one: feedback from testing is real feedback.
 
 [:def {#notify-policy :short "notify policy"}] Notification policy
     Per @domain: `visual` (default) < `bell` < `os`.
@@ -171,6 +182,8 @@ This is the default @strategy for a new @domain, because it is the gentle one.
       conversation can vote for a ticket only once.
     - `dwa ticket list [--json]`, `show`, `add`, `vote`, `close`, `reopen`.
       `--json` includes bodies and vote reasons, ready to hand to a coding agent.
+    - In the TUI, `t` raises one: a title (`Tab` cycles the kind), then optional details.
+    - The idle world's keeper raises them too (source `keeper`), see idle.medl.
 
 [:def {#autotag-trends}] Trends
     `dwa tags` lists tag counts (user and agent) for a recent period;
@@ -198,6 +211,16 @@ dwa config get|set|unset <key> [v]   get lists every setting with its default
 
 The TUI layout is meant for a narrow vertical tmux pane (30-40 columns): everything stacked in
 one column, nothing that needs full width.
+- Two menus. The _main menu_ at the bottom holds modes and fixed actions, picked with letters; the
+  current mode is highlighted. The _floating menu_ at the top right, over the world, holds the
+  mode's variable options, picked with numbers or ↑↓ + Enter.
+- Modes: `s` start (the default: domains with today's progress as circles grouped by focus session,
+  `●● ●○ ○○`, and the selected one's nudge), or the running session (no floating menu; `space` `n`
+  `x` `e` `l`); `g` world (its controls, then a suggestion; seeds without a world); `p` projects
+  (`n` `d` `r` `t`) and a project's tasks (`n` `d` `r` `c`; picking a task starts a session on it).
+  `t` ticket, `z` quiet, `?` help are always there.
+- The world fills the rest of the pane; when it is short the world drops its HUD, then the top of
+  its scene.
 
 ## Milestones
 

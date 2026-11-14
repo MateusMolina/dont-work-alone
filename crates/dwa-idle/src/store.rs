@@ -376,6 +376,7 @@ mod tests {
             note: "n".into(),
             spawn_now: vec![],
             addressed: vec![id],
+            tickets: vec![],
             attempts: 1,
             conversation: "c".into(),
             dry_run: Default::default(),

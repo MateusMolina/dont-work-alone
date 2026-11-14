@@ -65,7 +65,7 @@ pub fn game_path() -> Result<PathBuf> {
     if let Some(p) = std::env::var_os("DWA_IDLE") {
         return Ok(PathBuf::from(p));
     }
-    Ok(crate::db_path()?.with_file_name("idle.db"))
+    Ok(crate::db_path()?.with_file_name(if crate::test_mode() { "idle-test.db" } else { "idle.db" }))
 }
 
 pub fn open_game() -> Result<Game> {
@@ -130,11 +130,52 @@ fn agent(svc: &Svc, model: Option<String>) -> KeeperAgent {
     ))
 }
 
+/// The open tickets, so the keeper reuses a title (a vote) instead of filing a duplicate.
+fn ticket_context(svc: &Svc) -> String {
+    let Ok(open) = svc.tickets(false) else {
+        return "
+
+Ticket board: not connected (send tickets: []).
+".into();
+    };
+    if open.is_empty() {
+        return "
+
+Open tickets about the app: none yet.
+".into();
+    }
+    let mut s = String::from("
+
+Open tickets about the app (most voted first):
+");
+    for t in open.iter().take(30) {
+        s.push_str(&format!("- [{}] {} · {} vote(s)
+", t.kind, t.title, t.votes));
+    }
+    s
+}
+
+/// Files what the keeper asked the developer for; returns one line per ticket.
+fn file_keeper_tickets(svc: &Svc, tickets: &[keeper::KeeperTicket], conversation: &str) -> Vec<String> {
+    tickets
+        .iter()
+        .map(|t| {
+            let kind = t.kind.parse().unwrap_or(dwa_tickets::Kind::Feature);
+            match svc.raise_ticket(kind, &t.title, &t.body, dwa_tickets::Source::Keeper, Some(conversation.to_string())) {
+                Ok((tk, true)) => format!("raised ticket {}: {}", tk.id, tk.title),
+                Ok((tk, false)) => format!("voted for ticket {}: {} ({} votes)", tk.id, tk.title, tk.votes),
+                Err(e) => format!("ticket \"{}\" not filed: {e}", t.title),
+            }
+        })
+        .collect()
+}
+
 /// Runs the keeper in this process; records the outcome in the idle store.
-fn run_keeper(svc: &Svc, game: &Game, req: KeeperRequest, model: Option<String>, quiet: bool) -> Result<()> {
+fn run_keeper(svc: &Svc, game: &Game, mut req: KeeperRequest, model: Option<String>, quiet: bool) -> Result<()> {
     if !game.claim_keeper(svc.now()).map_err(|e| anyhow!(e))? {
         bail!("the keeper is already at work");
     }
+    req.message.push_str(&ticket_context(svc));
     if !quiet {
         eprintln!("{}", dim("The keeper is at work. This can take a minute or two…"));
     }
@@ -145,7 +186,11 @@ fn run_keeper(svc: &Svc, game: &Game, req: KeeperRequest, model: Option<String>,
             match v {
                 Ok(v) => {
                     let _ = game.release_keeper(Ok(&r.note));
+                    let filed = file_keeper_tickets(svc, &r.tickets, &r.conversation);
                     if !quiet {
+                        for f in &filed {
+                            println!("{}", dim(&format!("keeper: {f}")));
+                        }
                         println!("{} {}", bold(&format!("v{}", v.id)), r.note);
                         if r.attempts > 1 {
                             println!("{}", dim(&format!("(accepted after {} attempts)", r.attempts)));
@@ -171,6 +216,10 @@ pub fn spawn_detached(args: &[&str]) -> Result<()> {
     let exe = std::env::current_exe()?;
     let mut cmd = std::process::Command::new(exe);
     cmd.args(args).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    if crate::test_mode() {
+        // The background keeper must work on the test world too.
+        cmd.env(crate::TEST_ENV, "1");
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

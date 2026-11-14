@@ -89,6 +89,13 @@ the work: calm, never demanding, never punishing.
     The @keeper is a separate agent role with its own conversation. It never sees report text and never
     adds decisions to the report loop, which stays about getting things done.
 
+    When the @keeper comes across something it can't build with the @world-spec format but that would
+    be nice to have (a @suggestion it can't honour, or an idea of its own), it may add up to 2 tickets
+    to its reply (`tickets: [{kind, title, body}]`). The app files them on the ticket board with source
+    `keeper` once the @world is accepted. The @keeper sees the open tickets, and a title that matches
+    an open one counts as a vote (once per keeper conversation). Malformed tickets are dropped; they
+    never cause a @world to be rejected.
+
 [:req {#req-idle-safety}]
     The @keeper writes data, never code. A @world-spec is accepted only if:
     1. it is ASCII-only (printable characters 32–126) and every reference resolves (sprites, kinds,
@@ -122,5 +129,6 @@ dwa idle seeds                     seed themes
 dwa idle keeper auto|off           tend after every report or only on demand
 ```
 
-In the TUI the @world sits under the session. `g` focuses it: @control keys act, `~` writes a
-@suggestion, `Esc` leaves. Without a @world, `g` then `1`–`5` starts @genesis with a @seed.
+In the TUI the @world sits under the session. `g` lists its @control|pl in the floating menu, by
+number (the TUI numbers them; `dwa idle press` uses the keeper's keys), with a last item that writes a
+@suggestion. Without a @world it lists the @seed|pl: `1`–`5` starts @genesis, `0` the offline aquarium.
