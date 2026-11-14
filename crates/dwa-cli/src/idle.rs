@@ -500,7 +500,9 @@ pub fn run(svc: &Svc, cmd: IdleCmd) -> Result<()> {
                 let v = game.genesis(seeds::aquarium(), "app", "the built-in aquarium", svc.now()).map_err(|e| anyhow!(e))?;
                 println!("{} the built-in aquarium. `dwa idle watch` to look at it.", bold(&format!("v{}", v.id)));
             } else {
-                if game.latest().map_err(|e| anyhow!(e))?.is_some() && !quiet {
+                // Only to say so: a new world never needs the current one (in the background,
+                // a failure here would be lost and the keeper would never start).
+                if !quiet && game.latest().map_err(|e| anyhow!(e))?.is_some() {
                     println!("{}", dim("Your current world stays in `dwa idle history`."));
                 }
                 run_keeper(svc, &game, game.genesis_request(&theme, svc.now()), model, quiet, &format!("building {}", article(&theme)), claimed)?;

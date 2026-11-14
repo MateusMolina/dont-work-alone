@@ -142,9 +142,19 @@ impl Game {
             at: row.1,
             author: row.2,
             note: row.3,
-            spec: serde_json::from_str(&row.4).map_err(e)?,
+            spec: Self::stored_spec(&row.4)?,
             snapshot: serde_json::from_str(&row.5).map_err(e)?,
         })
+    }
+
+    /// A spec as any earlier version stored it. Fields since removed are dropped, so old worlds
+    /// still load: `background` (ASCII rows, replaced by `backgrounds` tiles).
+    fn stored_spec(json: &str) -> Result<WorldSpec> {
+        let mut v: serde_json::Value = serde_json::from_str(json).map_err(e)?;
+        if let Some(o) = v.as_object_mut() {
+            o.remove("background");
+        }
+        serde_json::from_value(v).map_err(e)
     }
 
     pub fn latest(&self) -> Result<Option<Version>> {
@@ -400,6 +410,16 @@ mod tests {
     use super::*;
     use crate::seeds::aquarium;
     use crate::tend::TendReason;
+
+    #[test]
+    fn worlds_stored_with_removed_fields_still_load() {
+        let g = Game::open_in_memory().unwrap();
+        let v = g.install(aquarium(), "app", "x", &[], &[], 1_000).unwrap();
+        let mut old = serde_json::to_value(&v.spec).unwrap();
+        old.as_object_mut().unwrap().insert("background".into(), serde_json::json!(["~~~~"]));
+        g.conn.execute("UPDATE version SET spec = ?1 WHERE id = ?2", params![old.to_string(), v.id]).unwrap();
+        assert_eq!(g.latest().unwrap().unwrap().spec, v.spec);
+    }
 
     fn fu(at: Ts) -> GameEvent {
         GameEvent { at, kind: EventKind::FuCompleted { domain: "work".into(), minutes: 45 } }
