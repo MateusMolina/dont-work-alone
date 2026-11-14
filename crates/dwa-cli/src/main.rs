@@ -184,11 +184,18 @@ fn main() {
             return;
         }
     }
+    // A background keeper (its output goes to a log nobody watches) also records a failure
+    // where the TUI looks for it.
+    let claim = match &cli.command {
+        Some(Cmd::Idle(c)) if idle::claimed(c) => idle::current_claim(),
+        _ => None,
+    };
     let result = open().and_then(|svc| match cli.command {
         None | Some(Cmd::Tui) => tui::run(svc),
         Some(c) => cmd::run(&svc, c),
     });
     if let Err(e) = result {
+        idle::release_failed_claim(claim, &e);
         eprintln!("dwa: {e:#}");
         std::process::exit(1);
     }

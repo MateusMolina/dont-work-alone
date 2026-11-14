@@ -308,11 +308,51 @@ pub fn article(theme: &str) -> String {
     format!("{} {}", if an { "an" } else { "a" }, t.replace('-', " "))
 }
 
-/// Starts `dwa <args>` detached, so it outlives this process and never blocks it.
+/// Whether this process runs a keeper someone else claimed for it (`dwa idle new|tend --claimed`).
+pub fn claimed(cmd: &IdleCmd) -> bool {
+    matches!(cmd, IdleCmd::New { claimed: true, .. } | IdleCmd::Tend { claimed: true, .. })
+}
+
+/// The claim this process was started with (when the keeper was claimed: `keeper_running`).
+/// Read before anything can fail; None if the idle world can't be opened.
+pub fn current_claim() -> Option<String> {
+    // Never create the data folder on the way (see `paths`).
+    crate::paths::location().ok()?.check().ok()?;
+    open_game().ok()?.setting("keeper_running").ok().flatten()
+}
+
+/// A claimed keeper failed before it could say so itself (it couldn't open the data, or
+/// the world): records the error so the TUI shows it instead of "stopped without finishing".
+/// Only while the claim is still `claim`: a keeper that already released it, or a newer
+/// keeper, is left alone.
+pub fn release_failed_claim(claim: Option<String>, err: &anyhow::Error) {
+    let Some(claim) = claim else { return };
+    let Ok(game) = open_game() else { return };
+    if game.setting("keeper_running").ok().flatten().as_ref() == Some(&claim) {
+        let _ = game.release_keeper(Err(&format!("{err:#}")));
+    }
+}
+
+/// Where a background `dwa` writes: a fresh log next to the idle world, with a header line.
+/// Without one (no data folder yet), nowhere.
+fn background_log(args: &[&str]) -> Option<std::fs::File> {
+    use std::io::Write;
+    let path = crate::paths::location().ok()?.keeper_log();
+    let mut f = std::fs::File::create(path).ok()?;
+    let _ = writeln!(f, "{} dwa {}", chrono::Local::now().format("%Y-%m-%d %H:%M:%S"), args.join(" "));
+    Some(f)
+}
+
+/// Starts `dwa <args>` detached, so it outlives this process and never blocks it. What it
+/// prints goes to the keeper log (`dwa where`).
 pub fn spawn_detached(args: &[&str]) -> Result<()> {
+    use std::process::Stdio;
     let exe = std::env::current_exe()?;
     let mut cmd = std::process::Command::new(exe);
-    cmd.args(args).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    let log = background_log(args);
+    let out = log.as_ref().and_then(|f| f.try_clone().ok()).map_or_else(Stdio::null, Stdio::from);
+    let err = log.map_or_else(Stdio::null, Stdio::from);
+    cmd.args(args).stdin(Stdio::null()).stdout(out).stderr(err);
     if crate::test_mode() {
         // The background keeper must work on the test world too.
         cmd.env(crate::TEST_ENV, "1");
@@ -529,13 +569,8 @@ pub fn run(svc: &Svc, cmd: IdleCmd) -> Result<()> {
                 .and_then(|r| r.ok_or_else(|| anyhow!("no world yet: `dwa idle new aquarium`")));
             match req {
                 Ok(req) => run_keeper(svc, &game, req, model, quiet, &tend_task(&reason), claimed)?,
-                Err(e) => {
-                    // Whoever started us claimed the keeper: let go of it, saying why.
-                    if claimed {
-                        let _ = game.release_keeper(Err(&e.to_string()));
-                    }
-                    return Err(e);
-                }
+                // Whoever claimed the keeper for us hears why (see `release_failed_claim`).
+                Err(e) => return Err(e),
             }
         }
         IdleCmd::History => {

@@ -279,7 +279,7 @@ impl App {
         }
         if finished && !installed {
             if died {
-                self.error("the keeper stopped without finishing (g: try again)");
+                self.error("the keeper stopped without finishing (g: try again; `dwa where` shows its log)");
             } else if let Some(err) = failed {
                 self.error(format!("keeper: {err}"));
             }

@@ -54,6 +54,11 @@ impl Location {
         self.dir().join(if self.test { "idle-test.db" } else { "idle.db" })
     }
 
+    /// What the background keeper wrote last time it ran (its errors, a panic).
+    pub fn keeper_log(&self) -> PathBuf {
+        self.dir().join(if self.test { "keeper-test.log" } else { "keeper.log" })
+    }
+
     /// Same name in test mode: test feedback is real feedback.
     pub fn tickets(&self) -> PathBuf {
         self.dir().join("tickets.db")
@@ -186,8 +191,10 @@ mod tests {
     fn default_location_and_test_names() {
         let l = resolve(None, None, PathBuf::from("home"), false);
         assert_eq!((l.db.clone(), l.idle(), l.tickets()), ("home/dwa.db".into(), "home/idle.db".into(), "home/tickets.db".into()));
+        assert_eq!(l.keeper_log(), PathBuf::from("home/keeper.log"));
         let t = resolve(None, None, PathBuf::from("home"), true);
         assert_eq!((t.db.clone(), t.idle(), t.tickets()), ("home/dwa-test.db".into(), "home/idle-test.db".into(), "home/tickets.db".into()));
+        assert_eq!(t.keeper_log(), PathBuf::from("home/keeper-test.log"));
     }
 
     #[test]

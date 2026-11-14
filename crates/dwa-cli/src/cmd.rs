@@ -398,6 +398,7 @@ pub fn run(svc: &Svc, cmd: Cmd) -> Result<()> {
                 Err(_) => println!("tickets     (not connected)"),
             }
             println!("idle world  {}", crate::idle::game_path()?.display());
+            println!("keeper log  {}", loc.keeper_log().display());
         }
     }
     Ok(())

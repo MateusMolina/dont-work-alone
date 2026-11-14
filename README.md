@@ -197,7 +197,7 @@ around them), so a wide pane never shows the same station five times.
 The keeper can take several minutes (a genesis up to ten). While it works, the status bar above the
 main menu shows what it is doing, e.g.
 `⠹ keeper · building a space station · 04:10 · writing the world · 8.1k chars`; if it fails or dies,
-the bar says so.
+the bar says so. What its last run printed is in `keeper.log` next to the idle world (`dwa where`).
 
 ## tmux
 
