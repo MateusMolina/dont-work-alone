@@ -631,7 +631,7 @@ fn report(svc: &Svc, session: Option<Id>, text: &str, no_agent: bool) -> Result<
         coach_loop(svc, r.id)?;
     }
     if let Some(m) = crate::idle::tend_after_report(svc) {
-        println!("{}", dim(m));
+        println!("{}", dim(&m));
     }
     Ok(())
 }

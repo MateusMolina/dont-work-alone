@@ -149,8 +149,11 @@ dwa ticket close 3
 
 An ASCII world sits under the timer and grows from your focus ([`idle.medl`](idle.medl)).
 You don't design it: pick a seed theme and the *keeper* (an agent) builds it, with sprites,
-animations, paths, rules and controls, all as data. After each report the keeper evolves it in the
-background. During a focus unit it moves at 1 frame per second; it never punishes absence.
+animations, paths, rules and controls, all as data. The world grows from your focus through its
+goals; the keeper tends it in the background now and then, when there's a reason (suggestions you
+left, a goal reached, the goal ladder running low, a day's focus), at most every 6 hours unless you
+left a suggestion. It sends small changes, never a rewrite, and can't change the goal you're working
+toward or what your controls cost. During a focus unit it moves at 1 frame per second; it never punishes absence.
 The keeper designs one scene; the app stretches it to the full pane width (the background tiles,
 positions scale), so a wide pane is roomier without asking the keeper for more detail.
 
@@ -161,7 +164,7 @@ dwa idle new --offline          # the built-in aquarium, no agent needed
 dwa idle watch                  # animate in the terminal; control keys act
 dwa idle press w                # use a control
 dwa idle suggest "a snail on the fence"   # or a `~ ...` line in any report
-dwa idle tend                   # evolve now (normally automatic after reports)
+dwa idle tend                   # evolve now (or "tend now" in the TUI's world menu)
 dwa idle history | undo         # versions
 dwa idle spec > world.json      # edit by hand, then: dwa idle spec --file world.json
 dwa idle keeper off             # only tend on demand

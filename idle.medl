@@ -11,8 +11,8 @@ the work: calm, never demanding, never punishing.
 
 [:def {#world-spec :short "world spec"}] World spec
     A @world is pure data, written entirely by the @keeper (or by hand):
-    - size (`width` × `height` cells, a scene that is stretched to the pane: @wide-panes; at most 120×40) and an ASCII `background`,
-      or _background tiles_{#tile} that join edge to edge (@tiles);
+    - size (`width` × `height` cells, a scene that is stretched to the pane: @wide-panes; at most 120×40);
+    - _background tiles_{#tile} that join edge to edge (@tiles);
     - _sprites_{#sprite}: ASCII frames, an animation speed (`fps`), optional left-facing frames and a color;
     - _kinds_{#kind}: what things are: a @sprite, a _motion_{#motion}, a depth (`z`) and an optional maximum;
     - _paths_{#path}: named waypoint lists that motions can follow;
@@ -36,9 +36,6 @@ the work: calm, never demanding, never punishing.
       When a line doesn't fit, entries keep their order and the highest `priority` number (1-9)
       gives way first, with `[+N]` counting the hidden ones. In world mode a line may wrap once
       first; the scene is cropped before the lines go (the stats line last of all).
-      Worlds without indicators get them from HUD lines made only of `label {placeholder}` pairs
-      (a unit glued to the placeholder, like `{focus}m`, stays in the value), prioritized in HUD
-      order within resources and within stats.
     - `hud`: extra status lines of free text with `{var}`, `{count:kind}`, `{focus}`,
       `{entities}` and `{goals}` placeholders.
 
@@ -47,14 +44,14 @@ the work: calm, never demanding, never punishing.
 
 [:def {#wide-panes}] Wide panes
     The @keeper designs one scene (32–48 columns); the app stretches it to the pane width.
-    Background rows repeat horizontally (the @keeper makes them tile seamlessly), x positions
+    Background @tile|pl fill the width (@tiles), x positions
     (start, spawns, paths) scale to the width with sprites kept inside, and motions use the whole width.
     Sprites keep their size and the simulation is unchanged: only rendering depends on the width.
     A wide pane is roomier, not more detailed, so the @keeper never has to draw for a worst-case width.
 
 [:def {#tiles}] Background tiles
-    Instead of one `background` repeated, `backgrounds` lists up to 16 tiles (`{name, rows, left,
-    right, weight, repeat, max, when, color}`), each as wide as its longest row. They are laid side
+    `backgrounds` lists up to 16 tiles (`{name, rows, left, right, weight, repeat, max, when,
+    color}`), each as wide as its longest row (a single scenery tile simply repeats). They are laid side
     by side across the pane, starting at the first tile's `left` edge: a tile may follow another only
     when its `left` edge label equals the other's `right` (grass → shore → sand), picked by `weight`
     among those that fit. The pick is a hash of the @world and the slot (rendezvous hashing), so the
@@ -65,11 +62,10 @@ the work: calm, never demanding, never punishing.
     and fills the width. Every other tile is a _landmark_{#landmark} (a station, a castle, a planet):
     at most `max` of it across the pane (default 1), and scenery follows a landmark whenever scenery
     fits, so landmarks stand apart however wide the pane is. A structure made of parts (dock,
-    modules, dock) chains landmarks through its own edge labels. Validation makes sure the scene can
-    go on across any width: from the end of every tile, tiles without conditions lead back to
-    scenery. Tiles from before scenery existed all count as landmarks; once they are used up, the
-    heaviest tile that fits fills the rest. When tending, the @keeper sees its @world 120 columns
-    wide, so repetition shows.
+    modules, dock, where the modules are scenery for their own edge) chains tiles through its own
+    edge labels. Validation makes sure the scene can go on across any width: the edge it starts at
+    and every tile's right edge have scenery without conditions that continues them. When tending,
+    the @keeper sees its @world 120 columns wide, so repetition shows.
 
 [:def {#progression}] Progression
     A @world has a clear path with some challenge, not lots of stuff from a few focus units. Its
@@ -78,8 +74,8 @@ the work: calm, never demanding, never punishing.
     weeds (weed 4/6)`) are on the @world's title line. Conditions can use `goals` (how many are
     reached) to gate @rule|pl and @tile|pl, and controls unlock with `after_goal` (shown one goal
     ahead, hidden before). Costs that grow with use (`cost_growth`, 1-3) make each next purchase
-    harder. The @keeper's worlds must have goals, and the simulated week (56 focus units) must not
-    reach the last one; hand-made worlds may do without.
+    harder. Every @world has goals (validation), and the simulated week (56 focus units) must not
+    reach the last one (dry run), whoever wrote it.
 
 [:def {#motion-types}] Motions
     `still`, `bounce {vx, vy}` (reflects off the edges), `drift {vx, vy}` (wraps around),
@@ -126,7 +122,7 @@ the work: calm, never demanding, never punishing.
 
 [:def {#genesis}] Genesis
     The first time, the user picks a @seed (or describes one). The @keeper takes a while to set the @world
-    up: background (ideally @tile|pl), 4–10 animated @sprite|pl, @kind|pl and motions, `start`
+    up: background @tile|pl, 4–10 animated @sprite|pl, @kind|pl and motions, `start`
     entities, @rule|pl, @control|pl, @goal|pl and indicators.
 
 [:def {#keeper-progress :short "keeper progress"}] Keeper progress
@@ -140,11 +136,28 @@ the work: calm, never demanding, never punishing.
     failed run shows its error.
 
 [:def {#tending}] Tending
-    After each report (if `dwa idle keeper auto`, the default), the @keeper takes over from there. It gets
-    the current @world-spec, a rendered frame (so it can see its @world), @var values and entity counts,
-    a summary of recent focus, control usage and pending @suggestion|pl. It returns an evolved
-    @world-spec: keep what exists, add something small, honour suggestions where it can, and explain the
-    change in one sentence shown to the user.
+    The @world grows from focus through its @goal|pl; the @keeper doesn't hand out growth after every
+    session. After a report (if `dwa idle keeper auto`, the default) it tends the @world only with a
+    _reason_{#tend-reason}, which it is told ("Why now: ..."):
+    - the user left @suggestion|pl: right away;
+    - otherwise, at least 6 hours after its last run: fewer than 3 goals are left, a goal was
+      reached since it last looked, or there was focus since then (8 focus units, or any focus once
+      a day).
+    On demand: `dwa idle tend`, or "tend now" in the TUI's world menu.
+
+    It gets a rendered frame 120 columns wide (so it can see its @world), @var values and entity
+    counts, the goals, a summary of recent focus, control usage, pending @suggestion|pl, and the
+    current @world-spec listed one part per line with its JSON Pointer (`/sprites/fish {...}`,
+    `/rules/3 {...}`). It replies with _changes_{#tend-changes}, not a new spec: a JSON Patch
+    (RFC 6902 `add`, `replace`, `remove`, at most 40), applied to the current spec, then validated and
+    dry-run like any @world. Changes keep the progression fair (@continuity), and a sentence explains
+    them to the user. Genesis is the only time it writes a whole spec.
+
+[:def {#continuity}] Continuity
+    Tending can't change the @goal|pl already reached or the one being worked toward (later ones may
+    change), the cost, `cost_growth` or `after_goal` of existing @control|pl, remove an unlocked
+    @control, remove a @var (its value would be lost) or a @kind that has entities. A reply that does
+    is sent back with the reasons, like any rejected @world.
 
     The @keeper is a separate agent role with its own conversation. It never sees report text and never
     adds decisions to the report loop, which stays about getting things done.
@@ -186,7 +199,7 @@ dwa idle tend                      let the keeper evolve the world now
 dwa idle history | undo            versions
 dwa idle spec [--file f.json]      print the spec / install one written by hand
 dwa idle seeds                     seed themes
-dwa idle keeper auto|off           tend after every report or only on demand
+dwa idle keeper auto|off           tend after reports when there's a reason, or only on demand
 ```
 
 In the TUI the @world sits under the session. `g` lists its @control|pl in the floating menu, by

@@ -14,6 +14,7 @@ use dwa_idle::seeds::{self, SEEDS};
 use dwa_idle::sim::{EventKind, GameEvent, Outcome};
 use dwa_idle::spec::{Color, WorldSpec};
 use dwa_idle::store::{Game, World};
+use dwa_idle::tend::TendReason;
 use std::path::PathBuf;
 
 #[derive(Subcommand)]
@@ -46,6 +47,9 @@ pub enum IdleCmd {
     Tend {
         #[arg(long)]
         model: Option<String>,
+        /// Why now, told to the keeper (set by the app when it tends on its own)
+        #[arg(long, hide = true, default_value = "manual")]
+        reason: String,
         #[arg(long, hide = true)]
         quiet: bool,
         #[arg(long, hide = true)]
@@ -324,18 +328,33 @@ pub fn spawn_detached(args: &[&str]) -> Result<()> {
     Ok(())
 }
 
-/// After a report: tend the world in the background if the keeper is on auto.
-pub fn tend_after_report(svc: &Svc) -> Option<&'static str> {
+/// What the status bar says the keeper is doing: `tending the world: goal 3 was reached`.
+fn tend_task(reason: &TendReason) -> String {
+    format!("tending the world: {}", reason.describe())
+}
+
+/// After a report: if the keeper is on auto and has a reason to (see `dwa_idle::tend`), tend
+/// the world in the background. Returns what to tell the user.
+pub fn tend_after_report(svc: &Svc) -> Option<String> {
     tend_after_report_with(&open_game().ok()?, svc)
 }
 
-pub fn tend_after_report_with(game: &Game, svc: &Svc) -> Option<&'static str> {
-    if !game.keeper_auto() || !svc.agent_enabled() || game.latest().ok().flatten().is_none() || game.keeper_busy(svc.now()) {
+pub fn tend_after_report_with(game: &Game, svc: &Svc) -> Option<String> {
+    let now = svc.now();
+    if !game.keeper_auto() || !svc.agent_enabled() || game.keeper_busy(now) {
         return None;
     }
-    spawn_keeper(game, svc.now(), &["idle", "tend", "--quiet"], "tending the world")
-        .ok()
-        .map(|_| "the keeper is tending your world in the background")
+    let w = world(svc, game).ok().flatten()?;
+    let last = game.last_tend().ok().flatten().unwrap_or(0);
+    let fu = activity(svc, last + 1).iter().filter(|e| matches!(e.kind, EventKind::FuCompleted { .. })).count();
+    let reason = game.tend_due(&w, fu, now).ok().flatten()?;
+    tend_now(game, svc, &reason).ok()
+}
+
+/// Starts tending in the background for `reason`; returns what to tell the user.
+pub fn tend_now(game: &Game, svc: &Svc, reason: &TendReason) -> Result<String> {
+    spawn_keeper(game, svc.now(), &["idle", "tend", "--quiet", "--reason", &reason.key()], &tend_task(reason))?;
+    Ok(format!("the keeper is tending your world: {}", reason.describe()))
 }
 
 /// Saves `~` suggestions from a report; returns the report text without them.
@@ -500,13 +519,14 @@ pub fn run(svc: &Svc, cmd: IdleCmd) -> Result<()> {
             let id = game.suggest(&text.join(" "), svc.now()).map_err(|e| anyhow!(e))?;
             println!("suggestion {id} saved; the keeper sees it next time it tends the world");
         }
-        IdleCmd::Tend { model, quiet, claimed } => {
+        IdleCmd::Tend { model, reason, quiet, claimed } => {
+            let reason = TendReason::parse(&reason);
             let req = game
-                .tend_request(&world_activity(svc, &game), &recent_summary(svc), svc.now())
+                .tend_request(&world_activity(svc, &game), &recent_summary(svc), &reason, svc.now())
                 .map_err(|e| anyhow!(e))
                 .and_then(|r| r.ok_or_else(|| anyhow!("no world yet: `dwa idle new aquarium`")));
             match req {
-                Ok(req) => run_keeper(svc, &game, req, model, quiet, "tending the world", claimed)?,
+                Ok(req) => run_keeper(svc, &game, req, model, quiet, &tend_task(&reason), claimed)?,
                 Err(e) => {
                     // Whoever started us claimed the keeper: let go of it, saying why.
                     if claimed {

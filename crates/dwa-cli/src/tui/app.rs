@@ -591,7 +591,8 @@ impl App {
                     .map(|(i, (_, label, ok))| MenuItem { dim: !ok, ..MenuItem::new(i, label) })
                     .collect();
                 let n = items.len();
-                items.push(MenuItem::new(n, "suggest something…").detail("keeper"));
+                items.push(MenuItem { dim: self.keeper.is_some(), ..MenuItem::new(n, "tend now").detail("keeper") });
+                items.push(MenuItem::new(n + 1, "suggest something…").detail("keeper"));
                 Some(Menu::new("controls", items, self.list_sel))
             }
             View::Projects => {
@@ -677,6 +678,16 @@ impl App {
                     }
                 }
                 Some(_) if i + 1 == menu.items.len() => self.open_editor(Purpose::Suggest),
+                Some(_) if i + 2 == menu.items.len() => {
+                    let Some(game) = &self.game else { return };
+                    match idle::tend_now(game, &self.svc, &dwa_idle::tend::TendReason::Manual) {
+                        Ok(m) => {
+                            self.keeper = game.keeper_status(self.svc.now()).ok().flatten();
+                            self.info(m);
+                        }
+                        Err(e) => self.error(e),
+                    }
+                }
                 Some(world) => {
                     let Some((key, ..)) = dwa_idle::render::legend(world.spec(), &world.state, self.svc.now()).into_iter().nth(i) else {
                         return;

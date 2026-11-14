@@ -1,6 +1,7 @@
 //! The world's own store (`idle.db`), apart from user data and tickets, and the `Game` facade.
 
-use crate::keeper::{genesis_message, tend_message, KeeperRequest, KeeperResult};
+use crate::keeper::{genesis_message, tend_message, KeeperRequest, KeeperResult, TendContext};
+use crate::tend::{TendInputs, TendReason};
 use crate::sim::{EventKind, GameEvent, Outcome, State, Ts};
 use crate::spec::{Spawn, WorldSpec};
 use rusqlite::{params, Connection, OptionalExtension};
@@ -273,9 +274,11 @@ impl Game {
         KeeperRequest { message: genesis_message(theme), current: None, now }
     }
 
-    /// The tending request, or None if there is no world yet.
-    pub fn tend_request(&self, activity: &[GameEvent], recent: &str, now: Ts) -> Result<Option<KeeperRequest>> {
+    /// The tending request (`reason`: why now, told to the keeper), or None if there is no
+    /// world yet. Remembers how many goals were reached when the keeper looked.
+    pub fn tend_request(&self, activity: &[GameEvent], recent: &str, reason: &TendReason, now: Ts) -> Result<Option<KeeperRequest>> {
         let Some(w) = self.world(activity, now)? else { return Ok(None) };
+        self.set_setting("keeper_goals", &w.state.goals.to_string())?;
         let used = self.control_counts(now - 7 * 86_400)?;
         let used = if used.is_empty() {
             "none".to_string()
@@ -284,8 +287,32 @@ impl Game {
         };
         let history: Vec<String> =
             self.history(6)?.into_iter().map(|(id, _, author, note)| format!("v{id} ({author}): {note}")).collect();
-        let message = tend_message(w.spec(), &w.state, now, recent, &used, &self.pending_suggestions()?, &history);
+        let suggestions = self.pending_suggestions()?;
+        let ctx = TendContext { why: reason.instruction(), recent, controls_used: &used, suggestions: &suggestions, history: &history };
+        let message = tend_message(w.spec(), &w.state, now, &ctx);
         Ok(Some(KeeperRequest { message, current: Some((w.version.spec.clone(), w.state.clone())), now }))
+    }
+
+    /// When the keeper last ran (genesis or tending); before any run, when the world began.
+    pub fn last_tend(&self) -> Result<Option<Ts>> {
+        if let Some(t) = self.setting("keeper_last_run")?.and_then(|v| v.parse().ok()) {
+            return Ok(Some(t));
+        }
+        Ok(self.latest()?.map(|v| v.at))
+    }
+
+    /// Whether the keeper should tend `world` now on its own, and why (see [`crate::tend::due`]).
+    /// `fu_since_last`: focus units since [`Game::last_tend`].
+    pub fn tend_due(&self, world: &World, fu_since_last: usize, now: Ts) -> Result<Option<TendReason>> {
+        let inputs = TendInputs {
+            pending_suggestions: self.pending_suggestions()?.len(),
+            since_last: self.last_tend()?.map(|t| now - t),
+            goals_total: world.spec().goals.len(),
+            goals_reached: world.state.goals,
+            goals_at_last: self.setting("keeper_goals")?.and_then(|v| v.parse().ok()),
+            fu_since_last,
+        };
+        Ok(crate::tend::due(&inputs))
     }
 
     /// Marks the keeper as busy with `task` (`building a garden`). Returns false if another
@@ -297,6 +324,7 @@ impl Game {
         }
         self.conn.execute("DELETE FROM setting WHERE key = 'keeper_error'", []).map_err(e)?;
         self.set_setting("keeper_running", &now.to_string())?;
+        self.set_setting("keeper_last_run", &now.to_string())?;
         self.set_setting("keeper_task", task)?;
         self.keeper_stage("starting", now)?;
         Ok(true)
@@ -316,8 +344,7 @@ impl Game {
     /// The keeper at work, if any: alive means it beat in the last [`KEEPER_TIMEOUT`] seconds.
     pub fn keeper_status(&self, now: Ts) -> Result<Option<KeeperStatus>> {
         let num = |k: &str| -> Result<Option<Ts>> { Ok(self.setting(k)?.and_then(|v| v.parse::<Ts>().ok())) };
-        let Some(started) = num("keeper_running")? else { return Ok(None) };
-        let beat = num("keeper_beat")?.unwrap_or(started);
+        let (Some(started), Some(beat)) = (num("keeper_running")?, num("keeper_beat")?) else { return Ok(None) };
         if now - beat >= KEEPER_TIMEOUT {
             return Ok(None);
         }
@@ -372,6 +399,7 @@ impl Game {
 mod tests {
     use super::*;
     use crate::seeds::aquarium;
+    use crate::tend::TendReason;
 
     fn fu(at: Ts) -> GameEvent {
         GameEvent { at, kind: EventKind::FuCompleted { domain: "work".into(), minutes: 45 } }
@@ -438,7 +466,11 @@ mod tests {
         let g = Game::open_in_memory().unwrap();
         g.install(aquarium(), "app", "x", &[], &[], 100).unwrap();
         let id = g.suggest("a turtle please", 150).unwrap();
-        let req = g.tend_request(&[], "2 FU today", 200).unwrap().unwrap();
+        let w = g.world(&[], 200).unwrap().unwrap();
+        let reason = g.tend_due(&w, 0, 200).unwrap().unwrap();
+        assert_eq!(reason, TendReason::Suggestions(1), "a suggestion doesn't wait");
+        let req = g.tend_request(&[], "2 FU today", &reason, 200).unwrap().unwrap();
+        assert!(req.message.contains("Why now: you left 1 suggestion(s)"));
         assert!(req.message.contains("id 1: a turtle please"));
         assert!(req.message.contains("><>") || req.message.contains("<><"), "the keeper sees a rendered frame");
         let result = crate::keeper::KeeperResult {
@@ -451,8 +483,34 @@ mod tests {
             conversation: "c".into(),
             dry_run: Default::default(),
             genesis: false,
+            changes: 0,
         };
         g.apply_keeper(&result, &[], 300).unwrap();
         assert!(g.pending_suggestions().unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_keeper_tends_with_a_reason_and_a_gap() {
+        let g = Game::open_in_memory().unwrap();
+        g.install(aquarium(), "app", "x", &[], &[], 1_000).unwrap();
+        assert_eq!(g.last_tend().unwrap(), Some(1_000), "the world's beginning, before any run");
+        let w = |at| g.world(&[], at).unwrap().unwrap();
+        // Right after, nothing: the gap. Later, with plenty of focus, the rhythm.
+        assert_eq!(g.tend_due(&w(2_000), 9, 2_000).unwrap(), None);
+        let later = 1_000 + crate::tend::MIN_GAP;
+        assert_eq!(g.tend_due(&w(later), 2, later).unwrap(), None, "a little focus: the goals carry it");
+        assert_eq!(g.tend_due(&w(later), 9, later).unwrap(), Some(TendReason::Rhythm(9)));
+        // A run resets the gap and remembers the goals reached.
+        assert!(g.claim_keeper("tending", later).unwrap());
+        g.tend_request(&[], "", &TendReason::Rhythm(9), later).unwrap();
+        g.release_keeper(Ok("done")).unwrap();
+        assert_eq!(g.last_tend().unwrap(), Some(later));
+        assert_eq!(g.tend_due(&w(later + 60), 9, later + 60).unwrap(), None);
+        g.set_setting("keeper_goals", "0").unwrap();
+        let mut world = w(later * 2);
+        world.state.goals = 2;
+        assert_eq!(g.tend_due(&world, 0, later * 2).unwrap(), Some(TendReason::GoalReached(2)));
+        world.state.goals = 5;
+        assert_eq!(g.tend_due(&world, 0, later * 2).unwrap(), Some(TendReason::LadderLow(2)));
     }
 }

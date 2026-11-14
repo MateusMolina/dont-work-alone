@@ -242,6 +242,7 @@ mod tests {
         assert!(world.contains("controls"));
         assert!(world.contains("1  feed"));
         assert!(world.contains("suggest something"));
+        assert!(world.contains("tend now"), "the keeper on demand, before the suggestion");
         let menu = app.menu().unwrap();
         let plant = menu.items.iter().position(|i| i.label.starts_with("plant weed")).unwrap();
         assert!(menu.items[plant].dim, "can't afford it yet");

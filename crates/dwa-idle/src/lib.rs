@@ -6,10 +6,12 @@
 
 pub mod keeper;
 pub mod motion;
+pub mod patch;
 pub mod render;
 pub mod seeds;
 pub mod sim;
 pub mod spec;
+pub mod tend;
 #[cfg(feature = "sqlite")]
 pub mod store;
 

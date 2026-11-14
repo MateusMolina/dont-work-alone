@@ -47,13 +47,10 @@ pub struct WorldSpec {
     pub description: String,
     pub width: u16,
     pub height: u16,
-    /// Rows of ASCII; shorter rows/fewer rows are padded with spaces.
-    #[serde(default)]
-    pub background: Vec<String>,
     #[serde(default)]
     pub background_color: Option<Color>,
-    /// Background tiles that join edge to edge into a scene that doesn't just repeat (see
-    /// [`Tile`]). When there are any, they replace `background`.
+    /// The background: tiles laid edge to edge across the pane (see [`Tile`]). A single
+    /// scenery tile simply repeats.
     #[serde(default)]
     pub backgrounds: Vec<Tile>,
     #[serde(default)]
@@ -73,7 +70,7 @@ pub struct WorldSpec {
     pub rules: Vec<Rule>,
     #[serde(default)]
     pub controls: Vec<Control>,
-    /// The progression: goals reached one at a time, in order.
+    /// The progression: goals reached one at a time, in order (at least one).
     #[serde(default)]
     pub goals: Vec<Goal>,
     /// `[wood 3]` boxes: resources on a line above the world, stats on a line under it.
@@ -92,7 +89,8 @@ pub struct WorldSpec {
 /// _Scenery_ tiles (`repeat`) may show up any number of times: open sky, grass, sand. Any other
 /// tile is a _landmark_ (a station, a castle, a planet): at most `max` of it across the pane
 /// (default 1), and scenery follows it whenever scenery fits, so landmarks stand apart. The
-/// scene starts at the first tile's `left` edge.
+/// scene starts at the first tile's `left` edge, and every edge has scenery that continues it,
+/// so the scene goes on across any width.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Tile {
@@ -579,12 +577,6 @@ impl Checker<'_> {
         if s.width < 8 || s.width > limits::MAX_W || s.height < 3 || s.height > limits::MAX_H {
             self.err(format!("size: width 8-{} and height 3-{}", limits::MAX_W, limits::MAX_H));
         }
-        if s.background.len() > usize::from(s.height) {
-            self.err("background: more rows than the world height");
-        }
-        for (i, row) in s.background.iter().enumerate() {
-            self.text(&format!("background row {}", i + 1), row, usize::from(s.width));
-        }
         self.tiles();
 
         if s.sprites.len() > limits::MAX_SPRITES {
@@ -744,8 +736,8 @@ impl Checker<'_> {
             self.effects(&w, &c.then);
         }
 
-        if s.goals.len() > limits::MAX_GOALS {
-            self.err(format!("goals: at most {}", limits::MAX_GOALS));
+        if s.goals.is_empty() || s.goals.len() > limits::MAX_GOALS {
+            self.err(format!("goals: a world needs a ladder of goals (1-{}, ideally 6-12)", limits::MAX_GOALS));
         }
         for (i, g) in s.goals.iter().enumerate() {
             let w = format!("goal {}", i + 1);
@@ -825,38 +817,21 @@ impl Checker<'_> {
                 self.cond(&w, c);
             }
         }
-        // Whatever the state, the scene must go on across any width: from the end of every
-        // tile, tiles that are always there must lead back to scenery (a `repeat` tile without
-        // conditions), which can go on forever.
-        if s.backgrounds.is_empty() {
-            return;
-        }
-        let free: Vec<&Tile> = s.backgrounds.iter().filter(|t| t.when.is_empty()).collect();
-        let scenery: Vec<&str> = free.iter().filter(|t| t.repeat).map(|t| t.left.as_str()).collect();
-        if scenery.is_empty() {
-            self.err("backgrounds: needs scenery: a tile with \"repeat\": true and no conditions (sky, grass, sand) that can fill any width");
-            return;
-        }
-        let first = &s.backgrounds[0];
-        if !first.when.is_empty() {
-            self.err("backgrounds: the first tile starts the scene, so it can't have conditions");
+        // Whatever the state, the scene goes on across any width: where it starts (the first
+        // tile's left edge) and after every tile, scenery (a `repeat` tile without conditions)
+        // continues it.
+        let Some(first) = s.backgrounds.first() else { return };
+        let scenery: Vec<&str> = s.backgrounds.iter().filter(|t| t.repeat && t.when.is_empty()).map(|t| t.left.as_str()).collect();
+        if !scenery.contains(&first.left.as_str()) {
+            self.err(format!(
+                "backgrounds: the scene starts at the first tile's left edge \"{}\": add scenery for it (a tile with that left edge, \"repeat\": true and no conditions)",
+                first.left
+            ));
         }
         for t in &s.backgrounds {
-            // Edge labels reachable from this tile's right edge through tiles always there.
-            let mut seen = vec![t.right.as_str()];
-            let mut i = 0;
-            while i < seen.len() {
-                let edge = seen[i];
-                for f in free.iter().filter(|f| f.left == edge) {
-                    if !seen.contains(&f.right.as_str()) {
-                        seen.push(f.right.as_str());
-                    }
-                }
-                i += 1;
-            }
-            if !seen.iter().any(|e| scenery.contains(e)) {
+            if !scenery.contains(&t.right.as_str()) {
                 self.err(format!(
-                    "background tile '{}': after it (edge \"{}\") the scene can't get back to scenery: nothing can follow it for long",
+                    "background tile '{}': no scenery continues its right edge \"{}\" (a tile with that left edge, \"repeat\": true and no conditions)",
                     t.name, t.right
                 ));
             }

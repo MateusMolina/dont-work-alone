@@ -68,9 +68,15 @@ impl Progress {
 
 pub const SYSTEM_PROMPT: &str = r#"You are the keeper of a small ASCII world inside "Don't Work Alone", a focus app. The world sits next to the user's focus timer and grows from their focus. It is company during work: calm, beautiful, never demanding, never punishing. You design everything: art, creatures, animations, paths, rules, controls. The app only fixes the format below.
 
-Reply with JSON: {"note": "...", "spec": {...}, "spawn_now": [...], "addressed": [...], "tickets": [...]}.
+Reply with JSON. Its shape depends on the message:
+- GENESIS: {"note": "...", "spec": {...}, "spawn_now": [], "addressed": [], "tickets": [...]}, with the COMPLETE world spec.
+- TENDING: {"note": "...", "changes": [...], "spawn_now": [...], "addressed": [...], "tickets": [...]}. You change the world; you don't rewrite it. "changes" is a JSON Patch (RFC 6902) against the current spec, which the message lists one part per line with its path (/name, /sprites/fish, /rules/3). Operations:
+    {"op": "add", "path": "/sprites/turtle", "value": {...}}       a new entry in a map (sprites, kinds, paths, vars)
+    {"op": "add", "path": "/rules/-", "value": {...}}              appends to a list ("/goals/-", "/controls/-", "/backgrounds/-"...); "/rules/2" inserts before index 2
+    {"op": "replace", "path": "/kinds/fish/max", "value": 14}      any existing part, however deep
+    {"op": "remove", "path": "/rules/4"}
+  They apply in order (indices shift after an insert or a remove). At most 40; usually a handful.
 - note: ONE short sentence for the user about what you made or changed.
-- spec: the COMPLETE world spec (always the whole thing, not a diff).
 - spawn_now: entities to add right now when tending, e.g. [{"kind": "turtle", "count": 1}]; usually [].
 - addressed: ids of user suggestions you acted on.
 - tickets: requests to the app's developer, usually []. See TICKETS.
@@ -79,7 +85,6 @@ WORLD SPEC FORMAT (JSON; unknown fields are rejected):
 {
   "name": "Tide Pool", "description": "...",
   "width": 40, "height": 10,            // the scene; stretched to the pane width (see WIDE PANES); max 120x40
-  "background": ["row 0", "row 1", ...], // ASCII rows, padded with spaces; at most `height` rows
   "background_color": "blue",            // optional: red green yellow blue magenta cyan white gray
   "backgrounds": [ {"name": "meadow", "rows": ["...", "..."], "left": "grass", "right": "grass", "repeat": true, "weight": 3},
                    {"name": "hills", "rows": [...], "left": "grass", "right": "grass", "repeat": true},
@@ -87,19 +92,18 @@ WORLD SPEC FORMAT (JSON; unknown fields are rejected):
                    {"name": "beach", "rows": [...], "left": "sand", "right": "sand", "repeat": true},
                    {"name": "back", "rows": [...], "left": "sand", "right": "grass"},
                    {"name": "tower", "rows": [...], "left": "grass", "right": "grass", "when": ["goals >= 3"]} ],
-      // optional, replaces "background" so the scene doesn't just repeat: tiles laid side by side
-      // across the pane (which can be 200+ columns), each as wide as its longest row (4-120 columns,
-      // at most `height` rows; max 16 tiles). A tile follows another only when its "left" equals the
-      // other's "right", picked by weight (1-100) among those that fit, the same way every frame. The
-      // scene starts at the FIRST tile's left edge (make it scenery).
+      // the background: tiles laid side by side across the pane (which can be 200+ columns), each as
+      // wide as its longest row (4-120 columns, at most `height` rows; max 16 tiles). A tile follows
+      // another only when its "left" equals the other's "right", picked by weight (1-100) among those
+      // that fit, the same way every frame. The scene starts at the FIRST tile's left edge.
       // SCENERY vs LANDMARKS: "repeat": true marks scenery (sky, stars, grass, sand, water) that may
       // show up any number of times: it fills the width. Every other tile is a landmark (a station, a
       // castle, a planet, a shore): at most "max" of it across the pane (default 1, up to 9), and
       // scenery follows a landmark whenever scenery fits, so landmarks stand apart. Anything there
-      // should be one of goes in a landmark tile or is an entity, never in scenery or in a plain
-      // "background" (which repeats every `width` columns).
-      // "when": the tile shows up only once the conditions hold (the world visibly grows). From the end
-      // of every tile, tiles without "when" must lead back to scenery. Optional "color" instead of
+      // should be one of goes in a landmark tile or is an entity, never in scenery.
+      // "when": the tile shows up only once the conditions hold (the world visibly grows). The edge
+      // the scene starts at and every tile's right edge need scenery (a "repeat" tile without "when")
+      // with that left edge, so the scene can always go on. Optional "color" instead of
       // background_color. Keep row 0 and the ground row continuous across tiles. A multi-part structure
       // (dock, modules, dock) chains landmarks through its own edge labels, ending on a scenery edge.
   "sprites": { "fish": { "frames": [["><>"], ["><>"]], "frames_left": [["<><"]], "fps": 1, "color": "yellow" } },
@@ -151,7 +155,7 @@ WORLD SPEC FORMAT (JSON; unknown fields are rejected):
   "hud": []   // optional extra status lines of free text (at most 4); counters belong in indicators
 }
 
-WIDE PANES: you design ONE scene (width 32-48 is ideal); the app stretches it to the terminal width. Background rows repeat horizontally, so make each row tile seamlessly (its last column must flow into its first); with "backgrounds", tiles are laid side by side instead, so each tile's edges must flow into the tiles that may follow. x positions (start, at, paths) scale proportionally and motions use the whole width; sprites keep their size. Don't draw a frame or border on the left/right edges: it would repeat in the middle.
+WIDE PANES: you design ONE scene (width 32-48 is ideal); the app stretches it to the terminal width. Background tiles are laid side by side to fill it, so each tile's edges must flow into the tiles that may follow (and a scenery tile into itself). x positions (start, at, paths) scale proportionally and motions use the whole width; sprites keep their size. Don't draw a frame or border on the left/right edges of a tile: it would show up in the middle.
 
 LIMITS: printable ASCII only (characters 32-126: no tabs, no unicode, no emoji); names lowercase a-z 0-9 _ -; at most 200 entities alive (use max and ttl_secs).
 
@@ -160,20 +164,40 @@ DESIGN PRINCIPLES
 - Calm motion: few fast things, gentle speeds, low fps. It is watched from the corner of an eye.
 - Make sprites with character: 2-4 animation frames, left-facing frames for things that turn.
 - Give the user 2-5 controls that spend what focus earns, and indicators that show it (3-5 is plenty).
-- PROGRESSION: the world needs a clear path with some challenge, not lots of stuff from a few focus units. Give it a ladder of 6-12 goals: the first reachable in a day or two, each next one needing clearly more, the last ones weeks of focus away. Reward each goal visibly: a new creature, a control unlocked with after_goal, a background tile or rules gated by "goals >= N". Make spending matter: growing costs (cost_growth 1.2-1.6), big things costing more than a session earns, choices between controls. Earnings should stay modest (a focus unit is worth a little). The app simulates a heavy week (56 focus units, every control pressed twice a day) and REJECTS a world whose ladder that week finishes, or a world without goals.
-- Genesis: build a complete, alive world: background (tiles that join, ideally), 5-10 sprites, kinds with varied motions, start entities, rules for growth with surprises at milestones (focus_minutes every 90/180/600...), controls, goals, indicators.
-- Tending: take over from the current world. Keep existing names, kinds, vars and goals already reached (the app keeps the count of reached goals; reordering them confuses it). Add something small and delightful that fits recent focus: a new creature, a milestone rule, a control, a decoration, a seasonal touch. When fewer than 3 goals remain, add harder ones at the end. If the world has no goals yet, give it a ladder that starts from where it is now. Act on the user's suggestions when they fit; mention it in the note.
-- If the app rejects your spec it sends the errors; fix them and resend the complete JSON.
+- PROGRESSION: the world needs a clear path with some challenge, not lots of stuff from a few focus units. Give it a ladder of 6-12 goals: the first reachable in a day or two, each next one needing clearly more, the last ones weeks of focus away. Reward each goal visibly: a new creature, a control unlocked with after_goal, a background tile or rules gated by "goals >= N". Make spending matter: growing costs (cost_growth 1.2-1.6), big things costing more than a session earns, choices between controls. Earnings should stay modest (a focus unit is worth a little). A world without goals is invalid, and the app simulates a heavy week (56 focus units, every control pressed twice a day) and REJECTS a world whose ladder that week finishes.
+- Genesis: build a complete, alive world: background tiles that join, 5-10 sprites, kinds with varied motions, start entities, rules for growth with surprises at milestones (focus_minutes every 90/180/600...), controls, goals, indicators.
+- Tending: the world grows from the user's focus through its goals, so the keeper doesn't hand out growth. You tend only now and then, for a reason the message gives ("Why now"): do that, and keep the changes small. When fewer than 3 goals remain, add harder ones at the end. Act on the user's suggestions when they fit; mention it in the note. The progression stays fair, so the app refuses changes to the goals already reached and to the one being worked toward, to the cost, cost_growth and after_goal of existing controls, removing unlocked controls, removing vars, or removing kinds that have entities. Later goals may change.
+- If the app rejects your reply it sends the errors; fix them and resend: genesis, the complete spec; tending, the complete list of changes against the ORIGINAL spec (not on top of the rejected ones).
 
 TICKETS
 The world format above is all the app can do today. When you come across something you can't build with it but that would make the world nicer (a user suggestion it can't express, or an idea of your own: sound, mouse clicks, per-character colors, a new motion, trigger or effect...), you may file a ticket for the app's developer: {"kind": "feature" | "bug" | "friction", "title": "short, names the capability", "body": "what you wanted to build and what the format would need"}. At most 2 per reply, and only for real gaps: build what you can with the format first. The message lists the open tickets; filing one with the same title as an open ticket counts as a vote for it, so reuse its title when it covers your need. Tickets go to a shared board: describe the capability, never the user or their work. If the message says the ticket board is not connected, send []."#;
 
-pub fn reply_schema() -> Value {
+/// The reply: the complete spec for genesis, changes to it when tending.
+pub fn reply_schema(genesis: bool) -> Value {
+    let (body, body_schema) = if genesis {
+        ("spec", json!({ "type": "object" }))
+    } else {
+        (
+            "changes",
+            json!({
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "op": { "type": "string", "enum": ["add", "replace", "remove"] },
+                        "path": { "type": "string" },
+                        "value": {}
+                    },
+                    "required": ["op", "path"]
+                }
+            }),
+        )
+    };
     json!({
         "type": "object",
         "properties": {
             "note": { "type": "string" },
-            "spec": { "type": "object" },
+            body: body_schema,
             "spawn_now": { "type": "array", "items": { "type": "object" } },
             "addressed": { "type": "array", "items": { "type": "integer" } },
             "tickets": {
@@ -189,7 +213,7 @@ pub fn reply_schema() -> Value {
                 }
             }
         },
-        "required": ["note", "spec", "spawn_now", "addressed", "tickets"]
+        "required": ["note", body, "spawn_now", "addressed", "tickets"]
     })
 }
 
@@ -223,6 +247,8 @@ pub struct KeeperResult {
     pub dry_run: DryRun,
     /// Built from scratch (replaces any current world).
     pub genesis: bool,
+    /// Tending: how many changes it made.
+    pub changes: usize,
 }
 
 pub fn genesis_message(theme: &str) -> String {
@@ -233,13 +259,27 @@ pub fn genesis_message(theme: &str) -> String {
     )
 }
 
-/// The tending message: current spec, a rendered frame, state, recent focus and suggestions.
-pub fn tend_message(spec: &WorldSpec, state: &State, now: Ts, recent: &str, controls_used: &str, suggestions: &[(i64, String)], history: &[String]) -> String {
+/// What a tending looks at besides the world itself.
+#[derive(Clone, Debug, Default)]
+pub struct TendContext<'a> {
+    /// `Why now: ... So: ...` (see [`crate::tend::TendReason::instruction`]).
+    pub why: String,
+    pub recent: &'a str,
+    pub controls_used: &'a str,
+    pub suggestions: &'a [(i64, String)],
+    pub history: &'a [String],
+}
+
+/// The tending message: why now, a rendered frame, state, recent focus, suggestions, and the
+/// current spec listed path by path (for the changes).
+pub fn tend_message(spec: &WorldSpec, state: &State, now: Ts, ctx: &TendContext) -> String {
+    let TendContext { why, recent, controls_used, suggestions, history } = ctx;
     // As wide as a roomy pane, so repeated scenery and landmarks show.
     let frame = crate::render::render_wide(spec, state, now as f64, PREVIEW_WIDTH).lines().join("\n");
     let mut counts: Vec<String> = spec.kinds.keys().map(|k| format!("{k} {}", state.count(k))).collect();
     counts.retain(|c| !c.ends_with(" 0"));
-    let mut m = String::from("TENDING. Take over from the current world and evolve it.\n\n");
+    let mut m = String::from("TENDING. Reply with changes to the current world.\n");
+    m.push_str(&format!("{why}\n\n"));
     m.push_str(&format!("What the world looks like now, in a {PREVIEW_WIDTH}-column pane:\n```\n{frame}\n```\n"));
     for h in hud(spec, state, now) {
         m.push_str(&format!("HUD: {h}\n"));
@@ -255,7 +295,7 @@ pub fn tend_message(spec: &WorldSpec, state: &State, now: Ts, recent: &str, cont
     m.push_str(&format!("Controls used recently: {controls_used}\n"));
     if !history.is_empty() {
         m.push_str("Your earlier changes (newest first):\n");
-        for h in history {
+        for h in history.iter() {
             m.push_str(&format!("- {h}\n"));
         }
     }
@@ -263,14 +303,11 @@ pub fn tend_message(spec: &WorldSpec, state: &State, now: Ts, recent: &str, cont
         m.push_str("User suggestions: none\n");
     } else {
         m.push_str("User suggestions (act on them if they fit; list their ids in addressed):\n");
-        for (id, s) in suggestions {
+        for (id, s) in suggestions.iter() {
             m.push_str(&format!("- id {id}: {s}\n"));
         }
     }
-    m.push_str(&format!(
-        "\nCurrent spec:\n{}\n",
-        serde_json::to_string(spec).unwrap_or_default()
-    ));
+    m.push_str(&format!("\nCurrent spec, one part per line with its path:\n{}", crate::patch::listing(spec)));
     m
 }
 
@@ -287,23 +324,9 @@ pub struct DryRun {
     pub preview: Vec<String>,
 }
 
-/// The heavy week of the dry run must not finish the ladder, and a world needs one (checked on
-/// the keeper's worlds; hand-made ones may do without).
-fn check_progression(spec: &WorldSpec, dry: &DryRun) -> Result<(), Vec<String>> {
-    if spec.goals.is_empty() {
-        return Err(vec!["progression: the world has no goals; add a ladder of 6-12".into()]);
-    }
-    if dry.goals_reached as usize >= spec.goals.len() {
-        return Err(vec![format!(
-            "progression: a simulated heavy week (56 focus units) reaches all {} goals; the last goals must take weeks: raise their targets or add harder ones",
-            spec.goals.len()
-        )]);
-    }
-    Ok(())
-}
-
-/// Simulates a week of typical focus (4 sessions of 2 FU a day, every control pressed
-/// twice a day) and renders along the way. Errors make the keeper try again.
+/// Simulates a heavy week of focus (4 sessions of 2 FU a day, every control pressed twice a
+/// day) and renders along the way. The week must not finish the goal ladder: the last goals
+/// take weeks. Errors make the keeper try again.
 pub fn dry_run(spec: &WorldSpec, from: Option<&State>, now: Ts) -> Result<DryRun, Vec<String>> {
     spec.validate()?;
     let mut state = match from {
@@ -349,6 +372,12 @@ pub fn dry_run(spec: &WorldSpec, from: Option<&State>, now: Ts) -> Result<DryRun
     if from.is_none() && spec.start.is_empty() && !spec.rules.iter().any(|r| matches!(r.on, crate::spec::Trigger::WorldCreated)) {
         errors.push("genesis: the world starts empty; add start entities".into());
     }
+    if state.goals as usize >= spec.goals.len() {
+        errors.push(format!(
+            "progression: a simulated heavy week (56 focus units) reaches all {} goals; the last goals must take weeks: raise their targets or add harder ones",
+            spec.goals.len()
+        ));
+    }
     if !errors.is_empty() {
         errors.dedup();
         return Err(errors);
@@ -365,8 +394,8 @@ pub fn dry_run(spec: &WorldSpec, from: Option<&State>, now: Ts) -> Result<DryRun
     })
 }
 
-/// spec, note, spawn_now, addressed, dry run
-type Parsed = (WorldSpec, String, Vec<Spawn>, Vec<i64>, DryRun);
+/// spec, note, spawn_now, addressed, dry run, changes made
+type Parsed = (WorldSpec, String, Vec<Spawn>, Vec<i64>, DryRun, usize);
 
 /// Tickets are a side channel: malformed ones are dropped, never a reason to reject a world.
 fn parse_tickets(v: &Value) -> Vec<KeeperTicket> {
@@ -385,8 +414,26 @@ fn parse_tickets(v: &Value) -> Vec<KeeperTicket> {
         .unwrap_or_default()
 }
 
-fn parse(v: &Value, current: Option<&State>, now: Ts) -> Result<Parsed, Vec<String>> {
-    let spec = WorldSpec::from_json(v.get("spec").unwrap_or(&Value::Null))?;
+/// The new spec from a reply: genesis sends it whole; tending sends changes, applied to the
+/// current spec, that must keep the progression.
+fn reply_spec(v: &Value, current: Option<&(WorldSpec, State)>) -> Result<(WorldSpec, usize), Vec<String>> {
+    let Some((old, state)) = current else {
+        return Ok((WorldSpec::from_json(v.get("spec").unwrap_or(&Value::Null))?, 0));
+    };
+    let ops = v.get("changes").and_then(Value::as_array).ok_or_else(|| vec!["changes: a list of operations is required when tending".to_string()])?;
+    let mut doc = serde_json::to_value(old).map_err(|e| vec![e.to_string()])?;
+    crate::patch::apply(&mut doc, ops).map_err(|e| vec![e])?;
+    let spec = WorldSpec::from_json(&doc)?;
+    let broken = crate::patch::continuity(old, &spec, state);
+    if !broken.is_empty() {
+        return Err(broken);
+    }
+    Ok((spec, ops.len()))
+}
+
+fn parse(v: &Value, current: Option<&(WorldSpec, State)>, now: Ts) -> Result<Parsed, Vec<String>> {
+    let (spec, changes) = reply_spec(v, current)?;
+    let current = current.map(|(_, s)| s);
     let note: String = v.get("note").and_then(Value::as_str).unwrap_or("").chars().take(200).collect();
     let spawn_now: Vec<Spawn> = match v.get("spawn_now") {
         Some(s) => serde_json::from_value(s.clone()).map_err(|e| vec![format!("spawn_now: {e}")])?,
@@ -403,8 +450,7 @@ fn parse(v: &Value, current: Option<&State>, now: Ts) -> Result<Parsed, Vec<Stri
         .map(|a| a.iter().filter_map(Value::as_i64).collect())
         .unwrap_or_default();
     let dry = dry_run(&spec, current, now)?;
-    check_progression(&spec, &dry)?;
-    Ok((spec, note, spawn_now.into_iter().take(10).collect(), addressed, dry))
+    Ok((spec, note, spawn_now.into_iter().take(10).collect(), addressed, dry, changes))
 }
 
 /// Runs the keeper: asks, validates and dry-runs, and sends errors back (up to 3 attempts).
@@ -414,8 +460,7 @@ pub fn run(agent: &dyn JsonAgent, req: &KeeperRequest) -> Result<KeeperResult, S
 
 /// [`run`], telling `on` where it is.
 pub fn run_with(agent: &dyn JsonAgent, req: &KeeperRequest, on: &mut dyn FnMut(Progress)) -> Result<KeeperResult, String> {
-    let schema = reply_schema();
-    let current_state = req.current.as_ref().map(|(_, s)| s);
+    let schema = reply_schema(req.current.is_none());
     let mut conversation: Option<String> = None;
     let mut message = req.message.clone();
     let mut last_errors = Vec::new();
@@ -426,8 +471,8 @@ pub fn run_with(agent: &dyn JsonAgent, req: &KeeperRequest, on: &mut dyn FnMut(P
         })?;
         conversation = Some(conv.clone());
         on(Progress::Checking { attempt });
-        match parse(&value, current_state, req.now) {
-            Ok((spec, note, spawn_now, addressed, dry_run)) => {
+        match parse(&value, req.current.as_ref(), req.now) {
+            Ok((spec, note, spawn_now, addressed, dry_run, changes)) => {
                 return Ok(KeeperResult {
                     spec,
                     note,
@@ -438,13 +483,16 @@ pub fn run_with(agent: &dyn JsonAgent, req: &KeeperRequest, on: &mut dyn FnMut(P
                     conversation: conv,
                     dry_run,
                     genesis: req.current.is_none(),
+                    changes,
                 });
             }
             Err(errors) => {
-                message = format!(
-                    "The app rejected the spec:\n- {}\nFix these and return the complete JSON again.",
-                    errors.join("\n- ")
-                );
+                let again = if req.current.is_some() {
+                    "Fix these and send the complete list of changes again, against the original spec."
+                } else {
+                    "Fix these and return the complete JSON again."
+                };
+                message = format!("The app rejected your reply:\n- {}\n{again}", errors.join("\n- "));
                 if attempt < MAX_ATTEMPTS {
                     on(Progress::Rejected { attempt, problems: errors.len() });
                 }
@@ -539,10 +587,34 @@ mod tests {
         let agent = Scripted(Mutex::new(vec![reply(&easy), reply(&none), reply(&aquarium)]));
         let r = run(&agent, &KeeperRequest { message: "m".into(), current: None, now: 0 }).unwrap();
         assert_eq!(r.attempts, 3, "too easy, then no goals, then fine");
-        let errors = check_progression(&easy, &dry_run(&easy, None, 0).unwrap()).unwrap_err().join(" ");
+        let errors = dry_run(&easy, None, 0).unwrap_err().join(" ");
         assert!(errors.contains("reaches all 2 goals"), "{errors}");
-        let errors = check_progression(&none, &dry_run(&none, None, 0).unwrap()).unwrap_err().join(" ");
-        assert!(errors.contains("no goals"), "{errors}");
+        let errors = none.validate().unwrap_err().join(" ");
+        assert!(errors.contains("goals: a world needs"), "{errors}");
+    }
+
+    #[test]
+    fn tending_sends_changes_that_keep_the_progression() {
+        let spec = crate::seeds::aquarium();
+        let mut state = State::genesis(&spec, 0, 1);
+        state.goals = 1;
+        let turtle = json!([
+            {"op": "add", "path": "/sprites/turtle", "value": {"frames": [["_@_"]], "color": "green"}},
+            {"op": "add", "path": "/kinds/turtle", "value": {"sprite": "turtle", "max": 1}},
+            {"op": "add", "path": "/goals/-", "value": {"title": "Two hundred hours", "when": ["focus >= 12000"]}}
+        ]);
+        let reply = |changes: Value| json!({"note": "A turtle.", "changes": changes, "spawn_now": [{"kind": "turtle"}], "addressed": [], "tickets": []});
+        // First the keeper makes goal 2 (the one being worked toward) easier: refused.
+        let easier = json!([{"op": "replace", "path": "/goals/1/when/0", "value": "count(weed) >= 4"}]);
+        let agent = Scripted(Mutex::new(vec![reply(easier), reply(turtle)]));
+        let message = tend_message(&spec, &state, 0, &TendContext { why: crate::tend::TendReason::Manual.instruction(), ..Default::default() });
+        assert!(message.contains("Why now: you asked") && message.contains("/goals/1 {"));
+        let r = run(&agent, &KeeperRequest { message, current: Some((spec.clone(), state)), now: 0 }).unwrap();
+        assert_eq!((r.attempts, r.changes, r.genesis), (2, 3, false));
+        assert!(r.spec.kinds.contains_key("turtle"));
+        assert_eq!(r.spec.goals.len(), spec.goals.len() + 1);
+        assert_eq!(r.spec.goals[..spec.goals.len()], spec.goals[..], "the rest as it was");
+        assert!(reply_schema(false)["required"].as_array().unwrap().contains(&json!("changes")));
     }
 
     #[test]

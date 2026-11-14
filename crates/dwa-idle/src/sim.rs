@@ -50,10 +50,8 @@ pub struct State {
     pub cooldowns: BTreeMap<String, Ts>,
     pub created_at: Ts,
     /// How many goals are reached (they are reached in order).
-    #[serde(default)]
     pub goals: u32,
     /// How many times each control was used (costs can grow with use).
-    #[serde(default)]
     pub uses: BTreeMap<String, u32>,
 }
 
@@ -398,11 +396,5 @@ mod tests {
         assert_eq!(paid, vec![2, 3, 4, 5], "2 x 1.3^n, rounded up");
         assert_eq!(s.vars["pearls"], 20 - 14);
         assert_eq!(s.uses["p"], 4);
-        // An old state without the new fields still loads.
-        let mut v = serde_json::to_value(&s).unwrap();
-        v.as_object_mut().unwrap().remove("uses");
-        v.as_object_mut().unwrap().remove("goals");
-        let old: State = serde_json::from_value(v).unwrap();
-        assert_eq!((old.goals, old.uses.len()), (0, 0));
     }
 }

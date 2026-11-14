@@ -51,36 +51,25 @@ pub fn render(spec: &WorldSpec, state: &State, now: f64) -> Frame {
     render_wide(spec, state, now, usize::from(spec.width))
 }
 
-/// Renders the world into a view `width` columns wide. The spec is designed as a scene that
-/// tiles: background rows repeat horizontally, x positions scale to the view, motions use the
-/// whole width. Sprites keep their size; the simulation is unaffected.
+/// Renders the world into a view `width` columns wide: the background tiles fill the width (see
+/// [`tiles`]), x positions scale to the view, motions use the whole width. Sprites keep their
+/// size; the simulation is unaffected.
 pub fn render_wide(spec: &WorldSpec, state: &State, now: f64, width: usize) -> Frame {
-    let tile = usize::from(spec.width).max(1);
     let (w, h) = (width.clamp(1, 1000), usize::from(spec.height));
     let blank = Cell { ch: ' ', color: spec.background_color, entity: None };
     let mut cells = vec![blank; w * h];
-    if spec.backgrounds.is_empty() {
-        for (y, row) in spec.background.iter().enumerate().take(h) {
-            let mut pattern: Vec<char> = row.chars().take(tile).collect();
-            pattern.resize(tile, ' ');
-            for x in 0..w {
-                cells[y * w + x] = Cell { ch: pattern[x % tile], ..blank };
-            }
-        }
-    } else {
-        let mut x = 0;
-        for t in tiles(spec, state, w) {
-            let color = t.color.or(spec.background_color);
-            for y in 0..h {
-                let row: Vec<char> = t.rows.get(y).map(|r| r.chars().collect()).unwrap_or_default();
-                for dx in 0..t.width() {
-                    if x + dx < w {
-                        cells[y * w + x + dx] = Cell { ch: row.get(dx).copied().unwrap_or(' '), color, entity: None };
-                    }
+    let mut x = 0;
+    for t in tiles(spec, state, w) {
+        let color = t.color.or(spec.background_color);
+        for y in 0..h {
+            let row: Vec<char> = t.rows.get(y).map(|r| r.chars().collect()).unwrap_or_default();
+            for dx in 0..t.width() {
+                if x + dx < w {
+                    cells[y * w + x + dx] = Cell { ch: row.get(dx).copied().unwrap_or(' '), color, entity: None };
                 }
             }
-            x += t.width();
         }
+        x += t.width();
     }
     let mut order: Vec<&crate::sim::Entity> = state.entities.iter().collect();
     order.sort_by_key(|e| (spec.kinds.get(&e.kind).map_or(0, |k| k.z), e.id));
@@ -144,16 +133,8 @@ pub fn tiles<'a>(spec: &'a WorldSpec, state: &State, w: usize) -> Vec<&'a Tile> 
         if prev.is_some_and(|p| !p.repeat) && pool.iter().any(|(_, t)| t.repeat) {
             pool.retain(|(_, t)| t.repeat);
         }
-        let best = |pool: &[(usize, &'a Tile)]| pool.iter().copied().max_by(|a, b| score(a.0, a.1).total_cmp(&score(b.0, b.1)));
-        // Nothing left that may show up again (a world from before scenery and landmarks):
-        // the heaviest tile that fits, the likeliest scenery; then anything at all.
-        let pick = best(&pool)
-            .or_else(|| {
-                let top = fits.iter().map(|(_, t)| t.weight).max()?;
-                best(&fits.iter().copied().filter(|(_, t)| t.weight == top).collect::<Vec<_>>())
-            })
-            .or_else(|| avail.first().copied());
-        let Some((i, t)) = pick else { break };
+        // Validation guarantees scenery for every edge, so the pool is never empty.
+        let Some((i, t)) = pool.iter().copied().max_by(|a, b| score(a.0, a.1).total_cmp(&score(b.0, b.1))) else { break };
         used[i] += 1;
         out.push(t);
         x += t.width();
@@ -191,40 +172,21 @@ pub struct Gauge {
 const PALETTE: [Color; 6] = [Color::Yellow, Color::Cyan, Color::Green, Color::Magenta, Color::Blue, Color::Red];
 
 /// The indicators: resources (they show a var some control spends) and stats (anything else).
-/// Worlds made before indicators existed get them from HUD lines made only of
-/// `label {placeholder}` pairs (`pearls {pearls}  fish {count:fish}`), each group prioritized in
-/// HUD order.
 pub fn indicators(spec: &WorldSpec, state: &State) -> Vec<Gauge> {
     let spent: Vec<&String> = spec.controls.iter().flat_map(|c| c.cost.keys()).collect();
-    let is_resource = |template: &str| placeholders(template).iter().any(|p| spent.contains(&p));
-    let gauge = |i: usize, label: String, template: &str, kind: Option<&String>, color: Option<Color>, priority: u8| {
-        let (kind, color) = link(spec, template, kind, color);
-        Gauge {
-            label,
-            value: expand(spec, state, template),
-            color: Some(color.unwrap_or(PALETTE[i % PALETTE.len()])),
-            priority,
-            resource: is_resource(template),
-            kind,
-        }
-    };
-    if !spec.indicators.is_empty() {
-        return spec
-            .indicators
-            .iter()
-            .enumerate()
-            .map(|(i, ind)| gauge(i, ind.label.clone(), &ind.value, ind.kind.as_ref(), ind.color, ind.priority))
-            .collect();
-    }
-    let pairs: Vec<(String, String)> = spec.hud.iter().filter_map(|l| hud_pairs(l)).flatten().collect();
-    let (mut n_res, mut n_stat) = (0u8, 0u8);
-    pairs
-        .into_iter()
+    spec.indicators
+        .iter()
         .enumerate()
-        .map(|(i, (label, template))| {
-            let n = if is_resource(&template) { &mut n_res } else { &mut n_stat };
-            *n = (*n + 1).min(9);
-            gauge(i, label, &template, None, None, *n)
+        .map(|(i, ind)| {
+            let (kind, color) = link(spec, &ind.value, ind.kind.as_ref(), ind.color);
+            Gauge {
+                label: ind.label.clone(),
+                value: expand(spec, state, &ind.value),
+                color: Some(color.unwrap_or(PALETTE[i % PALETTE.len()])),
+                priority: ind.priority,
+                resource: placeholders(&ind.value).iter().any(|p| spent.contains(&p)),
+                kind,
+            }
         })
         .collect()
 }
@@ -288,36 +250,14 @@ fn progress(state: &State, cond: &str) -> Option<String> {
     Some(format!("{name} {}/{target}", state.term(&c.left).min(target)))
 }
 
-/// HUD lines that are not part of the resource bar, expanded.
+/// The extra status lines (free text), expanded.
 pub fn hud_text(spec: &WorldSpec, state: &State) -> Vec<String> {
-    let derived = spec.indicators.is_empty();
-    spec.hud.iter().filter(|l| !(derived && hud_pairs(l).is_some())).map(|h| expand(spec, state, h)).collect()
+    spec.hud.iter().map(|h| expand(spec, state, h)).collect()
 }
 
 /// What the world is saying right now (a `say` effect or a control), if anything.
 pub fn message(state: &State, now: Ts) -> Option<String> {
     state.message.as_ref().filter(|(_, until)| now < *until).map(|(m, _)| m.clone())
-}
-
-/// Splits `pearls {pearls} · focus {focus}m` into (label, template) pairs (a unit glued to the
-/// placeholder stays in the value); None if the line has anything else (free text stays text).
-fn hud_pairs(line: &str) -> Option<Vec<(String, String)>> {
-    const SEP: &str = ",;|:·/";
-    let mut pairs = Vec::new();
-    let mut rest = line;
-    while let Some(open) = rest.find('{') {
-        let mut end = open + rest[open..].find('}')? + 1;
-        // A unit right after the placeholder: `{focus}m`, `{pct}%`.
-        end += rest[end..].find(|c: char| c.is_whitespace() || SEP.contains(c) || c == '{').unwrap_or(rest.len() - end);
-        let label = rest[..open].trim_matches(|c: char| c.is_whitespace() || SEP.contains(c) || c == '-');
-        if label.is_empty() || label.chars().count() > crate::spec::limits::MAX_INDICATOR_LABEL || label.contains('}') {
-            return None;
-        }
-        pairs.push((label.to_string(), rest[open..end].to_string()));
-        rest = &rest[end..];
-    }
-    let tail_ok = rest.trim_matches(|c: char| c.is_whitespace() || SEP.contains(c) || c == '-').is_empty();
-    (!pairs.is_empty() && tail_ok).then_some(pairs)
 }
 
 /// Controls with their current cost and whether each can be used now. A control that unlocks
@@ -343,7 +283,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn indicators_declared_or_derived_from_the_hud() {
+    fn indicators_take_the_color_of_what_they_are_about() {
         let spec = crate::seeds::aquarium();
         let state = State::genesis(&spec, 0, 1);
         let g = indicators(&spec, &state);
@@ -360,29 +300,8 @@ mod tests {
         let g2 = indicators(&named, &state);
         assert_eq!((g2[0].color, g2[2].color), (Some(Color::Magenta), Some(Color::Yellow)), "a named kind's color wins");
         assert_eq!(hud(&spec, &state, 0), vec!["pearls 0  food 2  fish 3".to_string()], "plain text for the CLI and keeper");
-
-        // An older world: `label {x}` lines become indicators, prioritized in HUD order within
-        // resources (spent by a control: pearls, food) and stats; free text stays text.
-        let mut old = spec.clone();
-        old.indicators.clear();
-        old.hud = vec![
-            "keep lv {focus}m   fish {count:fish}".into(),
-            "pearls {pearls}  food {food}".into(),
-            "raids repelled {entities}".into(),
-            "The tank hums ({focus} min)".into(),
-        ];
-        let g = indicators(&old, &state);
-        let got: Vec<(&str, &str, u8, bool)> = g.iter().map(|g| (g.label.as_str(), g.value.as_str(), g.priority, g.resource)).collect();
-        assert_eq!(
-            got,
-            vec![("keep lv", "0m", 1, false), ("fish", "3", 2, false), ("pearls", "0", 1, true), ("food", "2", 2, true), ("raids repelled", "8", 3, false)]
-        );
-        assert_eq!(g[0].color, Some(Color::Yellow), "no kind: a color from the palette");
-        assert_eq!(g[1].color, Some(Color::Yellow), "fish: the fish sprite's color");
-        assert_eq!(g[2].color, Some(Color::Green), "pearls: the weeds they plant");
-        assert_eq!(hud_text(&old, &state), vec!["The tank hums (0 min)".to_string()]);
-        assert_eq!(hud_pairs("a sentence far too long here {pearls}"), None, "labels are short");
     }
+
 
     #[test]
     fn indicators_are_validated() {
@@ -407,10 +326,9 @@ mod tests {
         let bg = render_wide(&spec, &empty, 5.0, 100);
         assert_eq!(bg.lines()[0], "~".repeat(100));
         assert!(wide.cells.iter().any(|c| c.entity.is_some()) && bg.cells.iter().all(|c| c.entity.is_none()), "cells know their entity");
-        // A single background repeats.
-        spec.backgrounds.clear();
-        spec.background = vec!["~".repeat(32), String::new(), "__/\\___,,____/\\__,,,___/\\_______".into()];
-        let floor = render_wide(&spec, &empty, 5.0, 100).lines()[2].clone();
+        // A single scenery tile repeats.
+        spec.backgrounds.truncate(1);
+        let floor = render_wide(&spec, &empty, 5.0, 100).lines()[9].clone();
         assert_eq!(&floor[..32], &floor[32..64], "background tiles");
         // Weeds placed at x=27 in a 32-wide spec move right in a 100-wide view.
         let col = |f: &Frame, row: usize| f.lines()[row].rfind(')').unwrap_or(0);
@@ -456,31 +374,15 @@ mod tests {
         }
         assert!(ts.windows(2).all(|p| p[0].repeat || p[1].repeat), "no two landmarks side by side");
 
-        // A tile after which the scene can't get back to scenery would leave it stuck.
+        // Every edge needs scenery to continue it, or the scene could get stuck.
         spec.backgrounds.push(tile("cliff", "grass", "rock", 'C', false));
         let errors = spec.validate().unwrap_err().join("\n");
-        assert!(errors.contains("'cliff'") && errors.contains("can't get back to scenery"), "{errors}");
-        // So would a world without scenery.
-        for t in spec.backgrounds.iter_mut() {
-            t.repeat = false;
-        }
-        assert!(spec.validate().unwrap_err().join("\n").contains("needs scenery"));
-    }
-
-    #[test]
-    fn old_tiles_without_scenery_still_fill_the_pane() {
-        // A world from before scenery and landmarks: every tile counts as a landmark. The scene
-        // still fills the pane, with the heaviest tile (the likeliest scenery) once the rest
-        // is used up.
-        let mut spec = crate::seeds::aquarium();
-        for t in spec.backgrounds.iter_mut() {
-            t.repeat = false;
-        }
-        let state = State::genesis(&spec, 1_700_000_000, 1);
-        let ts = tiles(&spec, &state, 400);
-        assert!(ts.iter().map(|t| t.width()).sum::<usize>() >= 400);
-        assert!(ts.iter().filter(|t| t.name == "sand").count() > 5);
-        assert!(ts.iter().filter(|t| t.name == "rock").count() <= 1);
+        assert!(errors.contains("'cliff'") && errors.contains("no scenery continues its right edge \"rock\""), "{errors}");
+        spec.backgrounds.pop();
+        spec.backgrounds[0].repeat = false;
+        spec.backgrounds[1].repeat = false;
+        let errors = spec.validate().unwrap_err().join("\n");
+        assert!(errors.contains("the scene starts at the first tile's left edge \"sand\""), "{errors}");
     }
 
     #[test]
