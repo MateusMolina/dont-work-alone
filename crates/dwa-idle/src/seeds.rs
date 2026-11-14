@@ -32,12 +32,29 @@ pub fn aquarium() -> WorldSpec {
         "description": "A quiet tank that fills up as you focus.",
         "width": 32,
         "height": 10,
-        "background": [
-            "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~",
-            "", "", "", "", "", "", "", "",
-            "__/\\___,,____/\\__,,,___/\\_______"
-        ],
         "background_color": "blue",
+        "backgrounds": [
+            { "name": "sand", "weight": 3, "repeat": true, "left": "sand", "right": "sand", "rows": [
+                "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~",
+                "", "", "", "", "", "", "", "",
+                "__/\\___,,____/\\__,,,___/\\_______"
+            ]},
+            { "name": "rock", "weight": 2, "repeat": true, "left": "sand", "right": "sand", "rows": [
+                "~~~~~~~~~~~~~~~~",
+                "", "", "", "", "", "", "",
+                "      /\\        ",
+                "__,__/  \\___,,__"
+            ]},
+            { "name": "wreck", "weight": 4, "left": "sand", "right": "sand", "when": ["goals >= 3"], "rows": [
+                "~~~~~~~~~~~~~~~~~~~~~~~~",
+                "", "", "", "",
+                "         |\\             ",
+                "         | \\            ",
+                "     ____|__\\____       ",
+                "     \\ o  o  o  /       ",
+                "_____,\\__________/,_____"
+            ]}
+        ],
         "sprites": {
             "fish": { "frames": [["><>"]], "frames_left": [["<><"]], "fps": 1, "color": "yellow" },
             "big-fish": {
@@ -93,17 +110,36 @@ pub fn aquarium() -> WorldSpec {
                 { "type": "spawn", "kind": "bubble", "count": 3 },
                 { "type": "say", "text": "The fish dart for the food." }
             ]},
-            { "key": "p", "label": "plant weed", "cost": { "pearls": 2 }, "then": [
+            { "key": "p", "label": "plant weed", "cost": { "pearls": 2 }, "cost_growth": 1.3, "then": [
                 { "type": "spawn", "kind": "weed" }
             ]},
             { "key": "b", "label": "bubbles", "cooldown_secs": 30, "then": [
                 { "type": "spawn", "kind": "bubble", "count": 4 }
+            ]},
+            { "key": "c", "label": "call a big fish", "cost": { "pearls": 8 }, "cost_growth": 1.5, "after_goal": 2, "then": [
+                { "type": "spawn", "kind": "big-fish" },
+                { "type": "say", "text": "A big fish answers the call." }
             ]}
         ],
+        "goals": [
+            { "title": "Hatch a school", "when": ["count(fish) >= 5"], "then": [
+                { "type": "add", "var": "food", "amount": 2 }
+            ]},
+            { "title": "A garden of weeds", "when": ["count(weed) >= 6"] },
+            { "title": "Ten hours of focus", "when": ["focus >= 600"], "then": [
+                { "type": "say", "text": "Goal 3: an old wreck settles on the sand." }
+            ]},
+            { "title": "A full tank", "when": ["count(fish) >= 10", "count(big-fish) >= 2"] },
+            { "title": "Thirty pearls saved", "when": ["pearls >= 30"], "then": [
+                { "type": "spawn", "kind": "crab", "at": [10, 8] }
+            ]},
+            { "title": "Fifty hours of focus", "when": ["focus >= 3000"] },
+            { "title": "A hundred hours of focus", "when": ["focus >= 6000"] }
+        ],
         "indicators": [
-            { "label": "pearls", "value": "{pearls}", "color": "cyan", "priority": 1 },
-            { "label": "food", "value": "{food}", "color": "yellow", "priority": 2 },
-            { "label": "fish", "value": "{count:fish}", "color": "magenta", "priority": 3 }
+            { "label": "pearls", "value": "{pearls}", "priority": 1 },
+            { "label": "food", "value": "{food}", "priority": 2 },
+            { "label": "fish", "value": "{count:fish}", "priority": 3 }
         ]
     });
     WorldSpec::from_json(&v).expect("the built-in aquarium is valid")
@@ -117,7 +153,10 @@ mod tests {
     fn builtin_is_valid_and_prompts_resolve() {
         let a = aquarium();
         assert_eq!((a.width, a.height), (32, 10));
-        assert!(a.background.iter().all(|r| r.is_empty() || r.chars().count() == 32), "rows tile without seams");
+        for t in &a.backgrounds {
+            assert!(t.rows.iter().all(|r| r.is_empty() || r.chars().count() == t.width()), "tile '{}' rows are as wide as the tile", t.name);
+            assert_eq!(t.rows[0], "~".repeat(t.width()), "the surface runs across tiles");
+        }
         assert!(prompt_for("Garden").contains("garden"));
         assert_eq!(prompt_for("a tiny volcano island"), "a tiny volcano island");
     }

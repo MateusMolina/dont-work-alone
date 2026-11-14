@@ -1,7 +1,7 @@
 //! Deterministic simulation: `state = fold(snapshot, events)`.
 
 use crate::motion::mix;
-use crate::spec::{limits, parse_cond, Effect, Op, Spawn, Term, Trigger, WorldSpec};
+use crate::spec::{limits, parse_cond, Control, Effect, Op, Spawn, Term, Trigger, WorldSpec};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -49,6 +49,12 @@ pub struct State {
     /// Last use of each control key.
     pub cooldowns: BTreeMap<String, Ts>,
     pub created_at: Ts,
+    /// How many goals are reached (they are reached in order).
+    #[serde(default)]
+    pub goals: u32,
+    /// How many times each control was used (costs can grow with use).
+    #[serde(default)]
+    pub uses: BTreeMap<String, u32>,
 }
 
 /// Result of pressing a control.
@@ -70,11 +76,14 @@ impl State {
             message: None,
             cooldowns: BTreeMap::new(),
             created_at: at,
+            goals: 0,
+            uses: BTreeMap::new(),
         };
         for sp in &spec.start {
             s.spawn(spec, sp, at);
         }
         s.fire(spec, at, |t| matches!(t, Trigger::WorldCreated));
+        s.check_goals(spec, at);
         s
     }
 
@@ -90,6 +99,8 @@ impl State {
         }
         self.vars = vars;
         self.cooldowns.retain(|k, _| spec.controls.iter().any(|c| &c.key == k));
+        self.uses.retain(|k, _| spec.controls.iter().any(|c| &c.key == k));
+        self.goals = self.goals.min(spec.goals.len() as u32);
         self.message = None;
         self
     }
@@ -134,17 +145,18 @@ impl State {
         made
     }
 
-    fn term(&self, t: &Term) -> i64 {
+    pub fn term(&self, t: &Term) -> i64 {
         match t {
             Term::Num(n) => *n,
             Term::Var(v) => self.vars.get(v).copied().unwrap_or(0),
             Term::Count(k) => self.count(k) as i64,
             Term::Focus => self.focus as i64,
             Term::Entities => self.entities.len() as i64,
+            Term::Goals => i64::from(self.goals),
         }
     }
 
-    fn holds(&self, cond: &str) -> bool {
+    pub fn holds(&self, cond: &str) -> bool {
         let Ok(c) = parse_cond(cond) else { return false };
         let (l, r) = (self.term(&c.left), self.term(&c.right));
         match c.op {
@@ -220,8 +232,26 @@ impl State {
         });
     }
 
+    /// Reaches the next goals whose conditions hold, in order, applying their rewards.
+    fn check_goals(&mut self, spec: &WorldSpec, at: Ts) {
+        while let Some(g) = spec.goals.get(self.goals as usize) {
+            if g.when.is_empty() || !g.when.iter().all(|c| self.holds(c)) {
+                break;
+            }
+            self.goals += 1;
+            self.message = Some((format!("Goal {} reached: {}", self.goals, g.title), at + 15));
+            self.effects(spec, &g.then, at);
+        }
+    }
+
     /// Applies one event. Returns the outcome for control presses.
     pub fn apply(&mut self, spec: &WorldSpec, ev: &GameEvent) -> Option<Outcome> {
+        let out = self.apply_event(spec, ev);
+        self.check_goals(spec, ev.at);
+        out
+    }
+
+    fn apply_event(&mut self, spec: &WorldSpec, ev: &GameEvent) -> Option<Outcome> {
         self.prune(spec, ev.at);
         let dom = |d: &Option<String>, actual: &str| d.as_deref().is_none_or(|d| d.eq_ignore_ascii_case(actual));
         match &ev.kind {
@@ -262,19 +292,32 @@ impl State {
         None
     }
 
+    /// What the next use of a control costs: its cost grown by `cost_growth` per earlier use.
+    pub fn cost(&self, c: &Control) -> BTreeMap<String, i64> {
+        let uses = self.uses.get(&c.key).copied().unwrap_or(0).min(200) as i32;
+        let factor = f64::from(c.cost_growth.max(1.0)).powi(uses);
+        c.cost
+            .iter()
+            .map(|(v, n)| (v.clone(), ((*n as f64) * factor).ceil().min(limits::VAR_RANGE as f64) as i64))
+            .collect()
+    }
+
     /// Checks whether a control can be used now, without using it.
     pub fn can_press(&self, spec: &WorldSpec, key: &str, at: Ts) -> Outcome {
         let Some(c) = spec.controls.iter().find(|c| c.key == key) else {
             return Outcome::Denied(format!("no control on '{key}'"));
         };
+        if c.after_goal > self.goals {
+            return Outcome::Denied(format!("{}: unlocks with goal {}", c.label, c.after_goal));
+        }
         if let Some(last) = self.cooldowns.get(key) {
             let ready = last + i64::from(c.cooldown_secs);
             if at < ready {
                 return Outcome::Denied(format!("{}: ready in {}s", c.label, ready - at));
             }
         }
-        for (v, amount) in &c.cost {
-            if self.vars.get(v).copied().unwrap_or(0) < *amount {
+        for (v, amount) in self.cost(c) {
+            if self.vars.get(&v).copied().unwrap_or(0) < amount {
                 return Outcome::Denied(format!("{}: needs {amount} {v}", c.label));
             }
         }
@@ -285,9 +328,10 @@ impl State {
         let out = self.can_press(spec, key, at);
         if let Outcome::Done(_) = out {
             let c = spec.controls.iter().find(|c| c.key == key).expect("checked");
-            for (v, amount) in &c.cost {
-                *self.vars.entry(v.clone()).or_insert(0) -= amount;
+            for (v, amount) in self.cost(c) {
+                *self.vars.entry(v).or_insert(0) -= amount;
             }
+            *self.uses.entry(key.to_string()).or_insert(0) += 1;
             self.cooldowns.insert(key.to_string(), at);
             self.effects(spec, &c.then, at);
         }
@@ -300,5 +344,65 @@ impl State {
             self.apply(spec, e);
         }
         self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fu(at: Ts) -> GameEvent {
+        GameEvent { at, kind: EventKind::FuCompleted { domain: "work".into(), minutes: 45 } }
+    }
+
+    fn press(at: Ts, key: &str) -> GameEvent {
+        GameEvent { at, kind: EventKind::Control { key: key.into() } }
+    }
+
+    #[test]
+    fn goals_are_reached_in_order_and_unlock_controls() {
+        let spec = crate::seeds::aquarium();
+        let mut s = State::genesis(&spec, 0, 1);
+        assert_eq!(s.goals, 0);
+        s.vars.insert("pearls".into(), 100);
+        // Locked until goal 2.
+        assert_eq!(s.apply(&spec, &press(1, "c")), Some(Outcome::Denied("call a big fish: unlocks with goal 2".into())));
+        // Goal 3 (ten hours) holds already, but goals come in order: nothing until goal 1.
+        s.focus = 600;
+        s.apply(&spec, &fu(2));
+        assert_eq!(s.goals, 0, "fish 3/5 first");
+        for _ in 0..2 {
+            s.spawn(&spec, &Spawn { kind: "fish".into(), at: None, count: 1 }, 3);
+        }
+        for i in 0..6 {
+            s.apply(&spec, &press(10 + i, "p"));
+        }
+        // Then each goal follows as soon as it holds: the school (goal 1, its reward applied),
+        // the weeds (goal 2) and right after them the ten hours (goal 3).
+        assert_eq!(s.goals, 3);
+        assert_eq!(s.vars["food"], 4);
+        assert!(matches!(s.apply(&spec, &press(30, "c")), Some(Outcome::Done(_))));
+    }
+
+    #[test]
+    fn costs_grow_with_use() {
+        let spec = crate::seeds::aquarium();
+        let mut s = State::genesis(&spec, 0, 1);
+        s.vars.insert("pearls".into(), 20);
+        let plant = spec.controls.iter().find(|c| c.key == "p").unwrap();
+        let mut paid = vec![];
+        for i in 0..4 {
+            paid.push(s.cost(plant)["pearls"]);
+            s.apply(&spec, &press(i, "p"));
+        }
+        assert_eq!(paid, vec![2, 3, 4, 5], "2 x 1.3^n, rounded up");
+        assert_eq!(s.vars["pearls"], 20 - 14);
+        assert_eq!(s.uses["p"], 4);
+        // An old state without the new fields still loads.
+        let mut v = serde_json::to_value(&s).unwrap();
+        v.as_object_mut().unwrap().remove("uses");
+        v.as_object_mut().unwrap().remove("goals");
+        let old: State = serde_json::from_value(v).unwrap();
+        assert_eq!((old.goals, old.uses.len()), (0, 0));
     }
 }

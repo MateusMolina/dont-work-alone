@@ -52,9 +52,12 @@ pub enum Cmd {
     Pause,
     /// Resume a paused session
     Resume,
-    /// End the current phase and start the next one
+    /// End the current phase and start the next one (a focus unit skipped early doesn't count)
     #[command(visible_aliases = ["advance", "skip"])]
     Next,
+    /// End the current phase now: a focus unit ended early counts, with the time spent on it
+    #[command(visible_aliases = ["end"])]
+    Done,
     /// Stop the session early
     Stop,
     /// Add minutes to the current phase

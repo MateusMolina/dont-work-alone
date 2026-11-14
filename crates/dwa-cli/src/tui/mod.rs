@@ -269,25 +269,26 @@ mod tests {
         let game = dwa_idle::store::Game::open_in_memory().unwrap();
         let mut spec = dwa_idle::seeds::aquarium();
         // A fourth indicator, the least important.
-        spec.indicators.push(dwa_idle::spec::Indicator { label: "focus".into(), value: "{focus}m".into(), color: None, priority: 9 });
+        spec.indicators.push(dwa_idle::spec::Indicator { label: "focus".into(), value: "{focus}m".into(), kind: None, color: None, priority: 9 });
         game.genesis(spec, "app", "x", svc.now()).unwrap();
         let mut app = app::App::new(svc, Some(game));
         key(&mut app, KeyCode::Char('g'));
 
-        // Stats (fish, focus) on a line above the scene, resources (pearls, food: the controls
-        // spend them) on a line under it.
+        // Resources (pearls, food: the controls spend them) on a line above the scene, stats
+        // (fish, focus) on a line under it. The title shows the next goal.
         let line_of = |screen: &str, needle: &str| screen.lines().position(|l| l.contains(needle)).unwrap_or(usize::MAX);
         let wide = render_at(&app, 60, 30);
         println!("{wide}\n");
-        let (stats, ground, res) = (line_of(&wide, "[fish 3] [focus 0m]"), line_of(&wide, "__/"), line_of(&wide, "[pearls 0] [food 2]"));
-        assert!(stats < ground && ground < res && res != usize::MAX, "stats {stats}, ground {ground}, resources {res}");
+        assert!(wide.contains("AQUARIUM · goal 1/7: Hatch a school (fish 3/5)"));
+        let (res, ground, stats) = (line_of(&wide, "[pearls 0] [food 2]"), line_of(&wide, "__/"), line_of(&wide, "[fish 3] [focus 0m]"));
+        assert!(res < ground && ground < stats && stats != usize::MAX, "resources {res}, ground {ground}, stats {stats}");
 
-        // Start mode: the floating menu starts under the stats line, so it stays readable.
+        // Start mode: the floating menu starts under the resources line, so it stays readable.
         key(&mut app, KeyCode::Esc);
         let home = render(&app);
         println!("{home}\n");
-        assert!(line_of(&home, "[fish 3] [focus 0m]") < line_of(&home, "start in"));
-        assert!(home.contains("[pearls 0] [food 2]"));
+        assert!(line_of(&home, "[pearls 0] [food 2]") < line_of(&home, "start in"));
+        assert!(home.contains("[fish 3] [focus 0m]"));
 
         // Narrow: each line hides its highest priority number first, `[+N]` counts them.
         let narrow = render_at(&app, 20, 30);
@@ -307,13 +308,102 @@ mod tests {
         println!("{short}\n");
         assert!(short.contains("[fish 3] [focus 0m]") && short.contains("[pearls 0] [food 2]"));
 
-        // Feeding spends food: its box blinks for a moment.
+        // Feeding spends food: its box blinks for a moment, and so do the bubbles it makes.
         c.advance(5);
         app.refresh();
+        assert!(app.entity_lit.is_empty(), "nothing new at first sight");
         key(&mut app, KeyCode::Char('g'));
         key(&mut app, KeyCode::Char('1'));
         assert!(app.gauge_changed.contains_key("food"));
         assert!(!app.gauge_changed.contains_key("pearls"));
+        let world = app.world.as_ref().unwrap();
+        let lit: Vec<&str> = world.state.entities.iter().filter(|e| app.entity_lit.contains_key(&e.id)).map(|e| e.kind.as_str()).collect();
+        assert_eq!(lit, vec!["bubble"; 3]);
+    }
+
+    #[test]
+    fn end_early_and_report_before_the_long_break() {
+        let c = clock();
+        let svc = service(&c).with_time_scale(60);
+        svc.add_domain("work", StrategyKind::DailyTarget { target_fu: 4 }).unwrap();
+        svc.set_setting("agent.enabled", Some("false")).unwrap();
+        let mut app = app::App::new(svc, None);
+        key(&mut app, KeyCode::Enter);
+        key(&mut app, KeyCode::Enter);
+        assert!(app.menu().is_none(), "no floating menu while the session runs");
+
+        // Paused: the floating menu offers to end the focus unit early.
+        c.advance(10);
+        key(&mut app, KeyCode::Char(' '));
+        let paused = render(&app);
+        println!("{paused}\n");
+        assert!(paused.contains("paused") && paused.contains("end it now"));
+        assert!(paused.contains("keeps 00:10"));
+        assert!(paused.contains("‖ 00:35"), "the session's clock stays in sight");
+        key(&mut app, KeyCode::Char('2'));
+        assert!(render(&app).contains("SHORT BREAK"));
+        assert_eq!(app.ov.as_ref().unwrap().rows[0].today.done_fu, 1, "it counts");
+
+        // The last focus unit ends: the report comes first, the long break waits for it.
+        key(&mut app, KeyCode::Char('n'));
+        c.advance(46);
+        app.tick();
+        let splash = render(&app);
+        println!("{splash}\n");
+        assert!(splash.contains("your report, then the long") && splash.contains("n: report"));
+        key(&mut app, KeyCode::Char('n'));
+        assert!(matches!(&app.mode, app::Mode::Edit(ed) if matches!(ed.purpose, app::Purpose::Report { then_break: true, .. })));
+        let v = app.active().unwrap();
+        assert_eq!((v.state.current().unwrap().kind, v.state.status), (dwa_core::model::PhaseKind::LongBreak, dwa_core::timer::Status::Paused));
+        let editor = render(&app);
+        println!("{editor}\n");
+        assert!(editor.contains("then the long break"));
+        c.advance(60);
+        typ(&mut app, "went well");
+        key(&mut app, KeyCode::Enter);
+        let v = app.active().unwrap();
+        assert_eq!(v.state.status, dwa_core::timer::Status::Running, "the long break started");
+        assert_eq!(v.state.current().unwrap().active, 0, "writing the report took none of it");
+        assert!(flash(&app).contains("enjoy the long break"));
+
+        // The session ends: the report is in, nothing more to ask.
+        app.svc.advance().unwrap();
+        app.refresh();
+        assert!(matches!(app.mode, app::Mode::Home));
+    }
+
+    #[test]
+    fn the_status_bar_shows_the_keeper_at_work() {
+        let c = clock();
+        let svc = service(&c);
+        svc.add_domain("work", StrategyKind::Free).unwrap();
+        let game = dwa_idle::store::Game::open_in_memory().unwrap();
+        // The background process claims the keeper and reports where it is.
+        assert!(game.claim_keeper("building a space station", svc.now()).unwrap());
+        game.keeper_stage("writing the world · 8.1k chars", svc.now() + 200).unwrap();
+        let mut app = app::App::new(svc, Some(game));
+        c.advance(250);
+        app.refresh();
+        let screen = render_at(&app, 80, 26);
+        println!("{screen}\n");
+        assert!(screen.contains("keeper · building a space station · 04:10 · writing the world · 8.1k chars"));
+        assert!(screen.contains("The keeper is building your world"), "instead of `No world yet`");
+
+        // It stops beating (the process died): the bar goes, and says so.
+        c.advance(dwa_idle::store::KEEPER_TIMEOUT);
+        app.refresh();
+        assert!(app.keeper.is_none() && !render_at(&app, 80, 26).contains("keeper ·"));
+        assert!(flash(&app).contains("stopped without finishing"), "{}", flash(&app));
+
+        // A run that fails says why.
+        let now = app.svc.now();
+        let game = app.game.as_ref().unwrap();
+        assert!(game.claim_keeper("tending the world", now).unwrap());
+        app.refresh();
+        assert!(app.keeper.is_some());
+        app.game.as_ref().unwrap().release_keeper(Err("the keeper's world was rejected 3 times")).unwrap();
+        app.refresh();
+        assert!(flash(&app).contains("keeper: the keeper's world was rejected 3 times"));
     }
 
     #[test]
@@ -503,6 +593,7 @@ mod tests {
             pending: None,
             error: None,
             scroll: 0,
+            then_break: false,
         });
         let out = render(&app);
         println!("{out}");

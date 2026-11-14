@@ -19,6 +19,9 @@ pub enum EventKind {
     Resume,
     /// Ends the current phase and starts the next one (or finishes the session).
     Advance,
+    /// Like `Advance`, but the phase counts as done with the time spent: its planned time
+    /// becomes what was spent, so a focus unit ended early is a (shorter) completed one.
+    EndEarly,
     /// Adds time to the current phase.
     Extend { secs: u32 },
     /// Ends the session early.
@@ -34,6 +37,7 @@ impl EventKind {
             EventKind::Pause => "pause",
             EventKind::Resume => "resume",
             EventKind::Advance => "advance",
+            EventKind::EndEarly => "end_early",
             EventKind::Extend { .. } => "extend",
             EventKind::Stop => "stop",
             EventKind::Notified { .. } => "notified",
@@ -213,10 +217,14 @@ impl Folder<'_> {
                 }
                 self.st.notified.retain(|&n| n != self.st.phase);
             }
-            EventKind::Advance => {
+            EventKind::Advance | EventKind::EndEarly => {
                 self.accrue(ev.at);
                 if let Some(p) = self.st.phases.get_mut(self.st.phase) {
                     p.ended_at = Some(ev.at);
+                    if ev.kind == EventKind::EndEarly && p.reached_at.is_none() && p.active > 0 {
+                        p.planned = p.active as u32;
+                        p.reached_at = Some(ev.at);
+                    }
                 }
                 let next = self.st.phase + 1;
                 if next >= self.plan.phases.len() {
@@ -336,6 +344,21 @@ mod tests {
         let s = fold(&p, &evs, 55);
         assert!(s.completed_focus().is_empty());
         assert_eq!(s.current().unwrap().kind, PhaseKind::ShortBreak);
+    }
+
+    #[test]
+    fn ending_early_counts_the_time_spent() {
+        let p = plan();
+        let evs = [ev(0, EventKind::Start), ev(30, EventKind::Pause), ev(90, EventKind::EndEarly)];
+        let s = fold(&p, &evs, 95);
+        assert_eq!(s.completed_focus(), vec![90]);
+        assert_eq!((s.phases[0].planned, s.phases[0].active), (30, 30), "30s spent before the pause");
+        assert_eq!(s.current().unwrap().kind, PhaseKind::ShortBreak);
+        assert_eq!(s.status, Status::Running);
+        // A phase already over keeps its time.
+        let evs = [ev(0, EventKind::Start), ev(130, EventKind::EndEarly)];
+        let s = fold(&p, &evs, 131);
+        assert_eq!((s.phases[0].planned, s.completed_focus()), (100, vec![100]));
     }
 
     #[test]

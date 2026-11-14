@@ -13,7 +13,7 @@ use ratatui::style::{Color, Modifier, Style, Stylize};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{LineGauge, Paragraph, Wrap};
 use ratatui::Frame;
-use dwa_idle::render::{hud_text, indicators, message, render_wide, Gauge};
+use dwa_idle::render::{goal_line, hud_text, indicators, message, render_wide, Gauge};
 use std::time::Instant;
 
 const ACCENT: Color = Color::Green;
@@ -96,9 +96,11 @@ pub fn draw(f: &mut Frame, app: &App) {
             }
             let top = draw_world(f, app, wa);
             let below = Rect { y: body.y + top, height: body.height.saturating_sub(top), ..body };
-            // The world is at the top: its title and stats line stay visible, unless the menu
+            // The world is at the top: its title and resources line stay visible, unless the menu
             // would no longer fit under them (its options matter more).
-            if sh == 0 && app.menu().is_some_and(|m| super::menu::natural_height(&m, body) <= below.height) {
+            // With a session, the menu goes under it: its clock stays in sight.
+            let below = if sh > 0 { Rect { y: body.y + sh, height: body.height.saturating_sub(sh), ..body } } else { below };
+            if app.menu().is_some_and(|m| super::menu::natural_height(&m, body) <= below.height) {
                 menu_area = below;
             }
         }
@@ -279,6 +281,7 @@ fn draw_editor(f: &mut Frame, ed: &Editor, area: Rect) {
     let hint = match &ed.purpose {
         Purpose::Start { .. } => "optional · @project/task · #tag",
         Purpose::Log => "@mention · #tag",
+        Purpose::Report { then_break: true, .. } => "how did it go? then the long break",
         Purpose::Report { .. } => "how did it go? · ~ idea for the world",
         Purpose::Suggest => "what should the world have or do?",
         Purpose::TicketTitle { .. } => "short title · tab: kind",
@@ -401,11 +404,11 @@ fn draw_help(f: &mut Frame, area: Rect) {
         ("", "t tasks: n d r · c done"),
         ("t", "ticket about the app"),
         ("z", "quiet mode 1h on/off"),
-        ("r", "report on last session"),
+        ("r", "report (due before the long break)"),
         ("+ - D", "target ±1 FU · delete domain"),
         ("? q", "help · quit"),
         ("session", ""),
-        ("␣ n", "pause · next phase"),
+        ("␣ n", "pause (then: end early) · next"),
         ("x x e", "stop · add 5 minutes"),
         ("l", "log entry"),
         ("floating menu", ""),
@@ -447,6 +450,9 @@ fn main_menu(app: &App) -> Vec<(String, String, bool)> {
             Some(v) => {
                 let paused = v.state.status == Status::Paused;
                 items.extend([it("␣", if paused { "resume" } else { "pause" }), it("n", "next"), it("x", "stop"), it("e", "+5m"), it("l", "log")]);
+                if app.report_due.as_ref().is_some_and(|d| d.session.id == v.session.id) {
+                    items.push(it("r", "report"));
+                }
             }
             None => {
                 if let Some(v) = &app.report_due {
@@ -503,9 +509,28 @@ fn menu_bar(items: &[(String, String, bool)], w: usize) -> Vec<Line<'static>> {
     lines
 }
 
+/// The status bar: what runs in the background (the keeper building or tending the world),
+/// with a spinner and the time it has taken, so a long run never looks like a frozen screen.
+fn status_bar(app: &App, w: usize) -> Option<Line<'static>> {
+    let k = app.keeper.as_ref()?;
+    const SPIN: [char; 10] = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
+    let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
+    let spin = SPIN[(ms / 100) as usize % SPIN.len()];
+    let elapsed = fmt_clock((app.svc.now() - k.started).max(0));
+    let mut text = format!("{spin} keeper · {} · {elapsed}", k.task);
+    if !k.stage.is_empty() {
+        text.push_str(&format!(" · {}", k.stage));
+    }
+    if text.chars().count() > w {
+        text = text.chars().take(w.saturating_sub(1)).chain(std::iter::once('…')).collect();
+    }
+    Some(Line::styled(text, Style::default().fg(BREAK)))
+}
+
 fn footer_lines(app: &App, w: usize) -> Vec<Line<'static>> {
     let hint = |s: &str| wrap(s, w, dim());
     let mut lines = vec![Line::styled("─".repeat(w), dim())];
+    lines.extend(status_bar(app, w));
     if let Some(fl) = &app.flash {
         let style = Style::default().fg(if fl.error { Color::Red } else { ACCENT });
         lines.extend(wrap(&fl.text, w, style).into_iter().take(2));
@@ -575,7 +600,9 @@ fn draw_splash(f: &mut Frame, app: &App) {
 
     let w = area.width.saturating_sub(2) as usize;
     let clock = format!("+{}", fmt_clock(-p.remaining()));
+    let report_first = v.report_before_break() && app.report_due.as_ref().is_some_and(|d| d.session.id == v.session.id);
     let next = match v.session.plan.phases.get(v.state.phase + 1).map(|s| s.kind) {
+        _ if report_first => "next: your report, then the long break".to_string(),
         Some(PhaseKind::Focus) => "next: focus".to_string(),
         Some(PhaseKind::ShortBreak) => "next: short break".to_string(),
         Some(PhaseKind::LongBreak) => "next: long break".to_string(),
@@ -598,7 +625,8 @@ fn draw_splash(f: &mut Frame, app: &App) {
     let body = Rect { y: area.y + area.height.saturating_sub(h + 2) / 2, height: h.min(area.height), ..area };
     f.render_widget(Paragraph::new(lines).centered(), body);
     let hint = Rect { y: area.y + area.height.saturating_sub(1), height: 1.min(area.height), ..area };
-    f.render_widget(Paragraph::new(Line::styled("n: next · any key: back", base)).centered(), hint);
+    let keys = if report_first { "n: report · any key: back" } else { "n: next · any key: back" };
+    f.render_widget(Paragraph::new(Line::styled(keys, base)).centered(), hint);
 }
 
 // ------------------------------------------------------------------ idle world
@@ -619,18 +647,33 @@ fn world_color(c: Option<dwa_idle::spec::Color>) -> Style {
     Style::default().fg(fg)
 }
 
+/// A cell of the scene: its color, lit (colored background) while its entity blinks.
+fn cell_style(app: &App, c: &dwa_idle::render::Cell) -> Style {
+    let style = world_color(c.color);
+    if c.entity.is_some_and(|id| blink(app.entity_lit.get(&id))) {
+        Style::default().fg(Color::Black).bg(style.fg.unwrap_or(Color::White))
+    } else {
+        style
+    }
+}
+
 // ------------------------------------------------------------------ resource bar
 
 fn gauge_color(g: &Gauge) -> Color {
     world_color(g.color).fg.unwrap_or(Color::White)
 }
 
-/// Blinks for a moment after the value changed.
-fn gauge_lit(app: &App, g: &Gauge) -> bool {
-    app.gauge_changed.get(&g.label).is_some_and(|t| {
+/// On and off for a moment after `since`.
+fn blink(since: Option<&Instant>) -> bool {
+    since.is_some_and(|t| {
         let ms = t.elapsed().as_millis();
         ms < 1500 && (ms / 250) % 2 == 0
     })
+}
+
+/// Blinks for a moment after the value changed.
+fn gauge_lit(app: &App, g: &Gauge) -> bool {
+    blink(app.gauge_changed.get(&g.label))
 }
 
 /// The entries that fit in `max_rows` rows of `w` columns, and how many were hidden. Entries
@@ -711,23 +754,29 @@ fn calm(app: &App) -> bool {
     })
 }
 
-/// Draws the world panel; returns how many rows its title and stats line take.
+/// The world's title line: its name and the next goal, cut to `w`.
+fn world_title(app: &App, w: usize) -> Line<'static> {
+    let name = app.world.as_ref().map_or("WORLD".to_string(), |wd| wd.spec().name.to_uppercase());
+    let goal = app.world.as_ref().and_then(|wd| goal_line(wd.spec(), &wd.state)).map(|g| format!(" · {g}")).unwrap_or_default();
+    let title_style = if app.view == View::World { Style::default().fg(ACCENT).bold() } else { dim().add_modifier(Modifier::BOLD) };
+    let goal_style = if app.view == View::World { Style::default().fg(ACCENT) } else { dim() };
+    let room = w.saturating_sub(name.chars().count());
+    let goal: String = match room {
+        0 => String::new(),
+        _ if goal.chars().count() > room => goal.chars().take(room - 1).chain(std::iter::once('…')).collect(),
+        _ => goal,
+    };
+    Line::from(vec![Span::styled(name, title_style), Span::styled(goal, goal_style)])
+}
+
+/// Draws the world panel; returns how many rows its title and resources line take.
 fn draw_world(f: &mut Frame, app: &App, area: Rect) -> u16 {
     if area.height == 0 {
         return 0;
     }
     let mut top_rows = 1;
     let w = area.width as usize;
-    let mut lines = Vec::new();
-    let status = if app.keeper_busy { "keeper at work…" } else { "" };
-    let name = app.world.as_ref().map_or("WORLD".to_string(), |wd| wd.spec().name.to_uppercase());
-    let pad = w.saturating_sub(name.chars().count() + status.chars().count()).max(1);
-    let title_style = if app.view == View::World { Style::default().fg(ACCENT).bold() } else { dim().add_modifier(Modifier::BOLD) };
-    lines.push(Line::from(vec![
-        Span::styled(name, title_style),
-        Span::raw(" ".repeat(pad)),
-        Span::styled(status, dim()),
-    ]));
+    let mut lines = vec![world_title(app, w)];
     match &app.world {
         Some(world) => {
             let spec = world.spec();
@@ -742,18 +791,20 @@ fn draw_world(f: &mut Frame, app: &App, area: Rect) -> u16 {
                 let mut run = String::new();
                 let mut cur = None;
                 for c in frame.row(y).iter().take(w) {
-                    if cur != Some(c.color) && !run.is_empty() {
-                        spans.push(Span::styled(std::mem::take(&mut run), world_color(cur.flatten())));
+                    // New and changed entities blink, as the boxes do when their value changes.
+                    let style = cell_style(app, c);
+                    if cur != Some(style) && !run.is_empty() {
+                        spans.push(Span::styled(std::mem::take(&mut run), cur.unwrap_or_default()));
                     }
-                    cur = Some(c.color);
+                    cur = Some(style);
                     run.push(c.ch);
                 }
                 if !run.is_empty() {
-                    spans.push(Span::styled(run, world_color(cur.flatten())));
+                    spans.push(Span::styled(run, cur.unwrap_or_default()));
                 }
                 rows.push(Line::from(spans));
             }
-            // Stats on a line above the scene, resources on a line under it, then the world's
+            // Resources on a line above the scene, stats on a line under it, then the world's
             // message and extra status lines. Short on rows, they give way in this order: text
             // lines, the message, the bars' second lines, the top of the scene, the stats line.
             let (resources, stats): (Vec<Gauge>, Vec<Gauge>) = indicators(spec, &world.state).into_iter().partition(|g| g.resource);
@@ -761,8 +812,8 @@ fn draw_world(f: &mut Frame, app: &App, area: Rect) -> u16 {
             let mut msg = message(&world.state, app.svc.now());
             let max_rows = if app.view == View::World { 2 } else { 1 };
             let budget = (area.height as usize).saturating_sub(1);
-            let mut above = bar(app, &stats, w, max_rows);
-            let mut below = bar(app, &resources, w, max_rows);
+            let mut above = bar(app, &resources, w, max_rows);
+            let mut below = bar(app, &stats, w, max_rows);
             let need = |above: &[Line], below: &[Line], msg: &Option<String>, texts: &[String]| {
                 above.len() + rows.len() + below.len() + usize::from(msg.is_some()) + texts.len()
             };
@@ -773,11 +824,11 @@ fn draw_world(f: &mut Frame, app: &App, area: Rect) -> u16 {
                 msg = None;
             }
             if need(&above, &below, &msg, &texts) > budget {
-                above = bar(app, &stats, w, 1);
-                below = bar(app, &resources, w, 1);
+                above = bar(app, &resources, w, 1);
+                below = bar(app, &stats, w, 1);
             }
             if above.len() + below.len() >= budget {
-                above.clear();
+                below.clear();
             }
             let skip = rows.len().saturating_sub(budget.saturating_sub(above.len() + below.len()));
             top_rows += above.len() as u16;
@@ -786,6 +837,9 @@ fn draw_world(f: &mut Frame, app: &App, area: Rect) -> u16 {
             lines.extend(below);
             lines.extend(msg.map(|m| Line::styled(m, Style::default().fg(WARN))));
             lines.extend(texts.into_iter().map(|h| Line::styled(h, dim())));
+        }
+        None if app.keeper.is_some() => {
+            lines.extend(wrap("The keeper is building your world. The status bar below shows how far it is.", w, dim()));
         }
         None => {
             lines.push(Line::styled("No world yet.", dim()));

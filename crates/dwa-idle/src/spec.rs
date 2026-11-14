@@ -25,6 +25,11 @@ pub mod limits {
     pub const MAX_INDICATOR_LABEL: usize = 16;
     pub const MAX_INDICATOR_VALUE: usize = 24;
     pub const MAX_TEXT: usize = 120;
+    pub const MAX_TILES: usize = 16;
+    pub const MAX_GOALS: usize = 24;
+    pub const MAX_GOAL_TITLE: usize = 48;
+    pub const MAX_EDGE: usize = 24;
+    pub const MAX_COST_GROWTH: f32 = 3.0;
     pub const MAX_COUNT: u32 = 20;
     pub const MAX_ENTITIES: usize = 200;
     pub const MAX_SPEED: f32 = 20.0;
@@ -47,6 +52,10 @@ pub struct WorldSpec {
     pub background: Vec<String>,
     #[serde(default)]
     pub background_color: Option<Color>,
+    /// Background tiles that join edge to edge into a scene that doesn't just repeat (see
+    /// [`Tile`]). When there are any, they replace `background`.
+    #[serde(default)]
+    pub backgrounds: Vec<Tile>,
     #[serde(default)]
     pub sprites: BTreeMap<String, Sprite>,
     #[serde(default)]
@@ -64,12 +73,69 @@ pub struct WorldSpec {
     pub rules: Vec<Rule>,
     #[serde(default)]
     pub controls: Vec<Control>,
-    /// The resource bar under the world: one box per indicator.
+    /// The progression: goals reached one at a time, in order.
+    #[serde(default)]
+    pub goals: Vec<Goal>,
+    /// `[wood 3]` boxes: resources on a line above the world, stats on a line under it.
     #[serde(default)]
     pub indicators: Vec<Indicator>,
-    /// Extra status lines (free text): `{var}`, `{count:kind}`, `{focus}` (minutes), `{entities}`.
+    /// Extra status lines (free text): `{var}`, `{count:kind}`, `{focus}` (minutes), `{entities}`,
+    /// `{goals}` (goals reached).
     #[serde(default)]
     pub hud: Vec<String>,
+}
+
+/// A piece of background. Tiles are laid side by side across the pane: a tile may follow
+/// another only when its `left` edge label equals the other's `right` (`"grass"`, `"shore"`),
+/// picked at random (by `weight`) among those that fit, the same way every frame.
+///
+/// _Scenery_ tiles (`repeat`) may show up any number of times: open sky, grass, sand. Any other
+/// tile is a _landmark_ (a station, a castle, a planet): at most `max` of it across the pane
+/// (default 1), and scenery follows it whenever scenery fits, so landmarks stand apart. The
+/// scene starts at the first tile's `left` edge.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Tile {
+    #[serde(default)]
+    pub name: String,
+    /// Rows of ASCII (at most the world height); the tile is as wide as its longest row.
+    pub rows: Vec<String>,
+    #[serde(default)]
+    pub left: String,
+    #[serde(default)]
+    pub right: String,
+    /// How often it is picked relative to the others that fit (1-100).
+    #[serde(default = "one_u32")]
+    pub weight: u32,
+    /// Scenery: may repeat across the pane.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub repeat: bool,
+    /// A landmark shows up at most this many times across the pane (1-9).
+    #[serde(default = "one_u32", skip_serializing_if = "is_one_u32")]
+    pub max: u32,
+    /// Conditions: the tile shows up only once they hold (a castle after a goal).
+    #[serde(default)]
+    pub when: Vec<String>,
+    /// Instead of `background_color`.
+    #[serde(default)]
+    pub color: Option<Color>,
+}
+
+impl Tile {
+    pub fn width(&self) -> usize {
+        self.rows.iter().map(|r| r.chars().count()).max().unwrap_or(0).max(1)
+    }
+}
+
+/// A step of the progression: reached when all of `when` holds (and every earlier goal is
+/// reached). Its effects are the reward; controls with `after_goal` unlock with it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Goal {
+    pub title: String,
+    pub when: Vec<String>,
+    #[serde(default)]
+    pub then: Vec<Effect>,
 }
 
 /// One entry of the resource bar (`[wood 3]`): a label, a value, a color. When the bar is too
@@ -77,13 +143,20 @@ pub struct WorldSpec {
 ///
 /// Vocabulary: _vars_ are the world's counters; a var some control spends (it appears in a
 /// `cost`) is a _resource_, anything else shown (a level, victories, entity counts) is a _stat_.
-/// Both are indicators; resources usually come first.
+/// Both are indicators.
+///
+/// An indicator takes the color of the thing it is about, so its box and that thing on screen
+/// match: `kind` (or the kind in a `{count:kind}` value) names it. Without one, a resource is
+/// about what spending it makes (the first kind its control spawns).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Indicator {
     pub label: String,
     /// A template, usually one placeholder: `{pearls}`, `{count:fish}`, `{focus}`.
     pub value: String,
+    /// The kind it is about; its sprite's color wins over `color`.
+    #[serde(default)]
+    pub kind: Option<String>,
     #[serde(default)]
     pub color: Option<Color>,
     /// 1 (always shown) to 9 (first to go).
@@ -273,9 +346,24 @@ pub struct Control {
     pub cost: BTreeMap<String, i64>,
     #[serde(default)]
     pub cooldown_secs: u32,
+    /// Each use multiplies the cost by this (1-3): 1.5 makes the third use cost 2.25x.
+    #[serde(default = "one_f32", skip_serializing_if = "is_one")]
+    pub cost_growth: f32,
+    /// Locked until this many goals are reached (0: from the start).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub after_goal: u32,
     pub then: Vec<Effect>,
 }
 
+fn is_one(v: &f32) -> bool {
+    *v == 1.0
+}
+fn is_one_u32(v: &u32) -> bool {
+    *v == 1
+}
+fn is_zero(v: &u32) -> bool {
+    *v == 0
+}
 fn one_f32() -> f32 {
     1.0
 }
@@ -295,6 +383,8 @@ pub enum Term {
     Count(String),
     Focus,
     Entities,
+    /// Goals reached so far.
+    Goals,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -325,8 +415,9 @@ fn parse_term(s: &str) -> Result<Term, String> {
     match s {
         "focus" => Ok(Term::Focus),
         "entities" => Ok(Term::Entities),
+        "goals" => Ok(Term::Goals),
         _ if is_ident(s) => Ok(Term::Var(s.to_string())),
-        _ => Err(format!("can't read '{s}' (use a number, a var, count(kind), focus or entities)")),
+        _ => Err(format!("can't read '{s}' (use a number, a var, count(kind), focus, entities or goals)")),
     }
 }
 
@@ -338,6 +429,9 @@ pub fn parse_cond(s: &str) -> Result<Cond, String> {
     }
     Err(format!("condition '{s}' needs one of < <= > >= == !="))
 }
+
+/// Names with a meaning of their own in conditions and templates; no var may take them.
+pub const RESERVED: [&str; 3] = ["focus", "entities", "goals"];
 
 pub fn is_ident(s: &str) -> bool {
     !s.is_empty() && s.len() <= 24 && s.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-')
@@ -388,7 +482,7 @@ impl Checker<'_> {
             let ok = match p.split_once(':') {
                 Some(("count", k)) => self.spec.kinds.contains_key(k),
                 Some(_) => false,
-                None => p == "focus" || p == "entities" || self.spec.vars.contains_key(&p),
+                None => RESERVED.contains(&p.as_str()) || self.spec.vars.contains_key(&p),
             };
             if !ok {
                 self.err(format!("{what}: unknown placeholder {{{p}}}"));
@@ -491,6 +585,7 @@ impl Checker<'_> {
         for (i, row) in s.background.iter().enumerate() {
             self.text(&format!("background row {}", i + 1), row, usize::from(s.width));
         }
+        self.tiles();
 
         if s.sprites.len() > limits::MAX_SPRITES {
             self.err(format!("sprites: at most {}", limits::MAX_SPRITES));
@@ -574,8 +669,8 @@ impl Checker<'_> {
             self.err(format!("vars: at most {}", limits::MAX_VARS));
         }
         for (name, v) in &s.vars {
-            if !is_ident(name) || name == "focus" || name == "entities" {
-                self.err(format!("var '{name}': lowercase name, not 'focus' or 'entities'"));
+            if !is_ident(name) || RESERVED.contains(&name.as_str()) {
+                self.err(format!("var '{name}': lowercase name, not 'focus', 'entities' or 'goals'"));
             }
             if v.abs() > limits::VAR_RANGE {
                 self.err(format!("var '{name}': out of range"));
@@ -640,7 +735,33 @@ impl Checker<'_> {
             if c.cooldown_secs > limits::MAX_COOLDOWN {
                 self.err(format!("{w}: cooldown at most a day"));
             }
+            if !c.cost_growth.is_finite() || !(1.0..=limits::MAX_COST_GROWTH).contains(&c.cost_growth) {
+                self.err(format!("{w}: cost_growth must be 1-{}", limits::MAX_COST_GROWTH));
+            }
+            if c.after_goal as usize > s.goals.len() {
+                self.err(format!("{w}: after_goal {} but there are {} goals", c.after_goal, s.goals.len()));
+            }
             self.effects(&w, &c.then);
+        }
+
+        if s.goals.len() > limits::MAX_GOALS {
+            self.err(format!("goals: at most {}", limits::MAX_GOALS));
+        }
+        for (i, g) in s.goals.iter().enumerate() {
+            let w = format!("goal {}", i + 1);
+            self.text(&format!("{w} title"), &g.title, limits::MAX_GOAL_TITLE);
+            if g.title.trim().is_empty() {
+                self.err(format!("{w}: empty title"));
+            }
+            if g.when.is_empty() || g.when.len() > limits::MAX_CONDS {
+                self.err(format!("{w}: 1-{} conditions", limits::MAX_CONDS));
+            }
+            for c in &g.when {
+                self.cond(&w, c);
+            }
+            if !g.then.is_empty() {
+                self.effects(&w, &g.then);
+            }
         }
 
         if s.indicators.len() > limits::MAX_INDICATORS {
@@ -659,12 +780,86 @@ impl Checker<'_> {
             if !(1..=9).contains(&ind.priority) {
                 self.err(format!("{w}: priority must be 1-9"));
             }
+            if let Some(k) = &ind.kind {
+                self.kind(&w, k);
+            }
         }
         if s.hud.len() > limits::MAX_HUD {
             self.err(format!("hud: at most {} lines", limits::MAX_HUD));
         }
         for (i, h) in s.hud.iter().enumerate() {
             self.template(&format!("hud line {}", i + 1), h);
+        }
+    }
+
+    fn tiles(&mut self) {
+        let s = self.spec;
+        if s.backgrounds.len() > limits::MAX_TILES {
+            self.err(format!("backgrounds: at most {} tiles", limits::MAX_TILES));
+        }
+        for (i, t) in s.backgrounds.iter().enumerate() {
+            let w = if t.name.is_empty() { format!("background tile {}", i + 1) } else { format!("background tile '{}'", t.name) };
+            self.text(&format!("{w} name"), &t.name, 24);
+            if t.rows.len() > usize::from(s.height) {
+                self.err(format!("{w}: more rows than the world height"));
+            }
+            for row in &t.rows {
+                self.text(&w, row, usize::from(limits::MAX_W));
+            }
+            if t.width() < 4 {
+                self.err(format!("{w}: at least 4 columns wide (pad rows with spaces)"));
+            }
+            for edge in [&t.left, &t.right] {
+                self.text(&format!("{w} edge"), edge, limits::MAX_EDGE);
+            }
+            if t.weight == 0 || t.weight > 100 {
+                self.err(format!("{w}: weight must be 1-100"));
+            }
+            if t.max == 0 || t.max > 9 {
+                self.err(format!("{w}: max must be 1-9"));
+            }
+            if t.when.len() > limits::MAX_CONDS {
+                self.err(format!("{w}: at most {} conditions", limits::MAX_CONDS));
+            }
+            for c in &t.when {
+                self.cond(&w, c);
+            }
+        }
+        // Whatever the state, the scene must go on across any width: from the end of every
+        // tile, tiles that are always there must lead back to scenery (a `repeat` tile without
+        // conditions), which can go on forever.
+        if s.backgrounds.is_empty() {
+            return;
+        }
+        let free: Vec<&Tile> = s.backgrounds.iter().filter(|t| t.when.is_empty()).collect();
+        let scenery: Vec<&str> = free.iter().filter(|t| t.repeat).map(|t| t.left.as_str()).collect();
+        if scenery.is_empty() {
+            self.err("backgrounds: needs scenery: a tile with \"repeat\": true and no conditions (sky, grass, sand) that can fill any width");
+            return;
+        }
+        let first = &s.backgrounds[0];
+        if !first.when.is_empty() {
+            self.err("backgrounds: the first tile starts the scene, so it can't have conditions");
+        }
+        for t in &s.backgrounds {
+            // Edge labels reachable from this tile's right edge through tiles always there.
+            let mut seen = vec![t.right.as_str()];
+            let mut i = 0;
+            while i < seen.len() {
+                let edge = seen[i];
+                for f in free.iter().filter(|f| f.left == edge) {
+                    if !seen.contains(&f.right.as_str()) {
+                        seen.push(f.right.as_str());
+                    }
+                }
+                i += 1;
+            }
+            if !seen.iter().any(|e| scenery.contains(e)) {
+                self.err(format!(
+                    "background tile '{}': after it (edge \"{}\") the scene can't get back to scenery: nothing can follow it for long",
+                    t.name, t.right
+                ));
+            }
         }
     }
 

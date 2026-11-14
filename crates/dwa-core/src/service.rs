@@ -90,6 +90,32 @@ pub struct SessionView {
     pub task: Option<Task>,
 }
 
+impl SessionView {
+    /// Every focus unit of the session is behind it (the last one reached its time, or later
+    /// phases are running): what is left are breaks. The report is due then, before the long
+    /// break that rewards it.
+    pub fn focus_done(&self) -> bool {
+        let Some(last) = self.session.plan.phases.iter().rposition(|p| p.kind == PhaseKind::Focus) else {
+            return false;
+        };
+        match self.state.status {
+            Status::Finished => true,
+            Status::NotStarted => false,
+            _ => self.state.phase > last || (self.state.phase == last && self.state.current().is_some_and(|p| p.reached_at.is_some())),
+        }
+    }
+
+    /// The current phase is the last focus unit, and a long break comes next: ending it is
+    /// the moment for the report.
+    pub fn report_before_break(&self) -> bool {
+        let phases = &self.session.plan.phases;
+        let i = self.state.phase;
+        self.state.is_active()
+            && phases.iter().rposition(|p| p.kind == PhaseKind::Focus) == Some(i)
+            && phases.get(i + 1).is_some_and(|p| p.kind == PhaseKind::LongBreak)
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct TodayRow {
     pub domain: Domain,
@@ -849,6 +875,13 @@ impl<S: Store> Service<S> {
         self.push(&v, EventKind::Advance)
     }
 
+    /// Ends the current phase now and starts the next one. Unlike skipping, a focus unit ended
+    /// early counts as done, with the time spent on it.
+    pub fn end_early(&self) -> Result<SessionView> {
+        let v = self.require_active()?;
+        self.push(&v, EventKind::EndEarly)
+    }
+
     pub fn stop(&self) -> Result<SessionView> {
         let v = self.require_active()?;
         self.push(&v, EventKind::Stop)
@@ -996,10 +1029,11 @@ impl<S: Store> Service<S> {
         self.store.logs(session_id)
     }
 
-    /// The last session if it is finished and has no report yet.
+    /// The last session if it has no report yet and is finished, or has only breaks left (the
+    /// report comes before the long break).
     pub fn report_due(&self) -> Result<Option<SessionView>> {
         let Some(v) = self.latest()? else { return Ok(None) };
-        if v.state.is_active() || self.store.report_for_session(v.session.id)?.is_some() {
+        if (v.state.is_active() && !v.focus_done()) || self.store.report_for_session(v.session.id)?.is_some() {
             return Ok(None);
         }
         Ok(Some(v))

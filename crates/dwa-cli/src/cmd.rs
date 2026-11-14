@@ -164,6 +164,11 @@ pub fn print_session(v: &SessionView) {
     match v.state.current() {
         Some(p) => {
             let state = match v.state.status {
+                Status::Overrun if v.report_before_break() => yellow(&format!(
+                    "{} done, +{} over. The report comes before the long break: `dwa report \"how it went\"`, then `dwa next`",
+                    p.kind.label(),
+                    fmt_clock(-p.remaining())
+                )),
                 Status::Overrun => yellow(&format!("{} done, +{} over. `dwa next` to continue", p.kind.label(), fmt_clock(-p.remaining()))),
                 Status::Paused => dim(&format!("{} paused, {} left", p.kind.label(), fmt_clock(p.remaining()))),
                 _ => green(&format!("{} {} left", p.kind.label(), fmt_clock(p.remaining()))),
@@ -197,7 +202,14 @@ pub fn run(svc: &Svc, cmd: Cmd) -> Result<()> {
         }
         Cmd::Pause => print_session(&svc.pause()?),
         Cmd::Resume => print_session(&svc.resume()?),
-        Cmd::Next => print_session(&svc.advance()?),
+        Cmd::Next | Cmd::Done => {
+            let v = if matches!(cmd, Cmd::Done) { svc.end_early()? } else { svc.advance()? };
+            print_session(&v);
+            // Moved on to the long break without a report: it's due.
+            if v.state.is_active() && svc.report_due()?.is_some_and(|d| d.session.id == v.session.id) {
+                println!("{}", yellow("Your report is due: `dwa report \"how it went\"`"));
+            }
+        }
         Cmd::Stop => {
             svc.stop()?;
             println!("Stopped. `dwa report \"how it went\"` when you're ready.");

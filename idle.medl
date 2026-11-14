@@ -11,29 +11,36 @@ the work: calm, never demanding, never punishing.
 
 [:def {#world-spec :short "world spec"}] World spec
     A @world is pure data, written entirely by the @keeper (or by hand):
-    - size (`width` × `height` cells, a scene that is stretched to the pane: @wide-panes; at most 120×40) and an ASCII `background`;
+    - size (`width` × `height` cells, a scene that is stretched to the pane: @wide-panes; at most 120×40) and an ASCII `background`,
+      or _background tiles_{#tile} that join edge to edge (@tiles);
     - _sprites_{#sprite}: ASCII frames, an animation speed (`fps`), optional left-facing frames and a color;
     - _kinds_{#kind}: what things are: a @sprite, a _motion_{#motion}, a depth (`z`) and an optional maximum;
     - _paths_{#path}: named waypoint lists that motions can follow;
     - _vars_{#var}: named integer counters (pearls, seeds, light…);
     - `start`: the entities that exist when the @world is created;
     - _rules_{#rule}: `on` a trigger, `when` conditions hold, with a `chance`, `then` effects;
-    - _controls_{#control}: keys the user presses to act on the @world, with costs and cooldowns;
-    - `indicators`: shown as `[wood 3] [stone 0]` (`{label, value, color, priority}`; the value is
-      a template such as `{wood}` or `{focus}m`; at most 12).
+    - _controls_{#control}: keys the user presses to act on the @world, with costs and cooldowns; a
+      cost may grow with each use (`cost_growth`) and a control may unlock with a @goal (`after_goal`);
+    - _goals_{#goal}: the @progression;
+    - `indicators`: shown as `[wood 3] [stone 0]` (`{label, value, kind, color, priority}`; the value
+      is a template such as `{wood}` or `{focus}m`; at most 12).
       Vocabulary: @var|pl are the world's counters; a var some @control spends is a
       _resource_{#resource}, anything else shown (a level, victories, entity counts) is a
-      _stat_{#stat}. Both are indicators. Resources go on the _resource bar_{#resource-bar} under
-      the scene, stats on a line above it.
-      Each entry is drawn in its color; its background blinks for a moment when the value changes.
+      _stat_{#stat}. Both are indicators. Resources go on the _resource bar_{#resource-bar} above
+      the scene, stats on a line under it.
+      An indicator has the color of the thing it is about, so the box and that thing on screen
+      match: the `kind` it names, or the kind of a `{count:kind}` value, gives its sprite's color
+      (over a declared `color`); otherwise a resource takes the color of what its @control makes.
+      Its background blinks for a moment when the value changes, and new or changed entities (a
+      spawn, an egg hatching) blink in the scene the same way, so the effect of a control shows.
       When a line doesn't fit, entries keep their order and the highest `priority` number (1-9)
       gives way first, with `[+N]` counting the hidden ones. In world mode a line may wrap once
       first; the scene is cropped before the lines go (the stats line last of all).
       Worlds without indicators get them from HUD lines made only of `label {placeholder}` pairs
       (a unit glued to the placeholder, like `{focus}m`, stays in the value), prioritized in HUD
       order within resources and within stats.
-    - `hud`: extra status lines of free text with `{var}`, `{count:kind}`, `{focus}` and
-      `{entities}` placeholders.
+    - `hud`: extra status lines of free text with `{var}`, `{count:kind}`, `{focus}`,
+      `{entities}` and `{goals}` placeholders.
 
     Nothing about the content is fixed by the app: the @keeper invents the creatures, art, animations,
     paths, rules and controls. The app only fixes the _format_ and its limits (@req-idle-safety).
@@ -44,6 +51,35 @@ the work: calm, never demanding, never punishing.
     (start, spawns, paths) scale to the width with sprites kept inside, and motions use the whole width.
     Sprites keep their size and the simulation is unchanged: only rendering depends on the width.
     A wide pane is roomier, not more detailed, so the @keeper never has to draw for a worst-case width.
+
+[:def {#tiles}] Background tiles
+    Instead of one `background` repeated, `backgrounds` lists up to 16 tiles (`{name, rows, left,
+    right, weight, repeat, max, when, color}`), each as wide as its longest row. They are laid side
+    by side across the pane, starting at the first tile's `left` edge: a tile may follow another only
+    when its `left` edge label equals the other's `right` (grass → shore → sand), picked by `weight`
+    among those that fit. The pick is a hash of the @world and the slot (rendezvous hashing), so the
+    scene is the same every frame, and a tile that becomes available changes only the slots it wins.
+    `when` conditions keep a tile out until they hold (a wreck after goal 3): the @world visibly grows.
+
+    _Scenery_{#scenery} (`repeat: true`: sky, stars, grass, sand) may show up any number of times
+    and fills the width. Every other tile is a _landmark_{#landmark} (a station, a castle, a planet):
+    at most `max` of it across the pane (default 1), and scenery follows a landmark whenever scenery
+    fits, so landmarks stand apart however wide the pane is. A structure made of parts (dock,
+    modules, dock) chains landmarks through its own edge labels. Validation makes sure the scene can
+    go on across any width: from the end of every tile, tiles without conditions lead back to
+    scenery. Tiles from before scenery existed all count as landmarks; once they are used up, the
+    heaviest tile that fits fills the rest. When tending, the @keeper sees its @world 120 columns
+    wide, so repetition shows.
+
+[:def {#progression}] Progression
+    A @world has a clear path with some challenge, not lots of stuff from a few focus units. Its
+    @goal|pl (`{title, when, then}`, at most 24) are reached one at a time, in order, when their
+    conditions hold; `then` is the reward. The next goal and its progress (`goal 2/7: A garden of
+    weeds (weed 4/6)`) are on the @world's title line. Conditions can use `goals` (how many are
+    reached) to gate @rule|pl and @tile|pl, and controls unlock with `after_goal` (shown one goal
+    ahead, hidden before). Costs that grow with use (`cost_growth`, 1-3) make each next purchase
+    harder. The @keeper's worlds must have goals, and the simulated week (56 focus units) must not
+    reach the last one; hand-made worlds may do without.
 
 [:def {#motion-types}] Motions
     `still`, `bounce {vx, vy}` (reflects off the edges), `drift {vx, vy}` (wraps around),
@@ -90,8 +126,18 @@ the work: calm, never demanding, never punishing.
 
 [:def {#genesis}] Genesis
     The first time, the user picks a @seed (or describes one). The @keeper takes a while to set the @world
-    up: background, 4–10 animated @sprite|pl, @kind|pl and motions, `start` entities, @rule|pl,
-    @control|pl and HUD.
+    up: background (ideally @tile|pl), 4–10 animated @sprite|pl, @kind|pl and motions, `start`
+    entities, @rule|pl, @control|pl, @goal|pl and indicators.
+
+[:def {#keeper-progress :short "keeper progress"}] Keeper progress
+    The @keeper runs as its own background process and can take minutes (a genesis, up to ten). It
+    reports where it is in the idle store: its task (`building a space station`), its stage (waiting,
+    thinking or writing with a character count from the agent's streamed output, checking with a
+    simulated week, fixing a rejected world) and a heartbeat every few seconds. The TUI shows it on
+    the status bar above the main menu with a spinner and the elapsed time. The TUI claims the
+    keeper before starting the process, so the bar shows at once and no second keeper starts. A
+    keeper whose heartbeat is a minute old has died: another may start, and the TUI says so; a
+    failed run shows its error.
 
 [:def {#tending}] Tending
     After each report (if `dwa idle keeper auto`, the default), the @keeper takes over from there. It gets

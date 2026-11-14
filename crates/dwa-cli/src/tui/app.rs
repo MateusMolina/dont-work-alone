@@ -23,8 +23,9 @@ use std::time::{Duration, Instant};
 pub enum Purpose {
     Start { domain: String },
     Log,
-    /// `label`: which session, e.g. `work · today 14:32`.
-    Report { session_id: Id, label: String },
+    /// `label`: which session, e.g. `work · today 14:32`. `then_break`: the long break waits
+    /// (paused) for this report and starts once it is done.
+    Report { session_id: Id, label: String, then_break: bool },
     Suggest,
     /// A ticket about the app: first the title, then optional details. Tab cycles the kind.
     TicketTitle { kind: TicketKind },
@@ -77,6 +78,8 @@ pub struct AgentView {
     pub error: Option<String>,
     /// Lines scrolled up from the bottom of the transcript.
     pub scroll: u16,
+    /// The long break starts when the conversation ends.
+    pub then_break: bool,
 }
 
 /// What the home screen shows.
@@ -139,11 +142,18 @@ pub struct App {
     /// The idle world (its own store).
     pub game: Option<Game>,
     pub world: Option<World>,
-    pub keeper_busy: bool,
+    /// The keeper at work in the background (its own process), shown on the status bar.
+    pub keeper: Option<dwa_idle::store::KeeperStatus>,
     last_version: Option<i64>,
     /// Resource bar: the last value seen per indicator, and when each last changed (it blinks).
     gauge_values: HashMap<String, String>,
     pub gauge_changed: HashMap<String, Instant>,
+    /// The world's entities as last seen (id → kind; None before the first look), and when
+    /// each new or changed one appeared: it blinks like the boxes do.
+    entity_kinds: Option<HashMap<u64, String>>,
+    pub entity_lit: HashMap<u64, Instant>,
+    /// The session whose report was already asked for, so it isn't asked again.
+    report_asked: Option<Id>,
     /// The last overrun shown as a splash: (session, phase, planned secs). Extending a phase
     /// changes its planned time, so its next end gets a splash of its own.
     splashed: Option<(Id, usize, u32)>,
@@ -169,10 +179,13 @@ impl App {
             quit: false,
             game,
             world: None,
-            keeper_busy: false,
+            keeper: None,
             last_version: None,
             gauge_values: HashMap::new(),
             gauge_changed: HashMap::new(),
+            entity_kinds: None,
+            entity_lit: HashMap::new(),
+            report_asked: None,
             splashed: None,
         };
         app.refresh();
@@ -210,10 +223,12 @@ impl App {
                 self.selected = self.selected.min(ov.rows.len().saturating_sub(1));
                 self.ov = Some(ov);
                 self.report_due = self.svc.report_due().ok().flatten();
-                // A session finished while we were watching: ask for the report.
+                // A session finished while we were watching: ask for the report (unless it was
+                // asked for before the long break).
                 if let (Some(prev), None) = (self.last_active, active) {
-                    if matches!(self.mode, Mode::Home) && self.report_due.as_ref().is_some_and(|v| v.session.id == prev) {
-                        self.open_report(prev);
+                    let due = self.report_due.as_ref().is_some_and(|v| v.session.id == prev);
+                    if matches!(self.mode, Mode::Home) && due && self.report_asked != Some(prev) {
+                        self.open_report(prev, false);
                     }
                 }
                 self.last_active = active;
@@ -246,14 +261,28 @@ impl App {
     fn refresh_world(&mut self) {
         let Some(game) = &self.game else { return };
         self.world = idle::world(&self.svc, game).ok().flatten();
-        self.keeper_busy = game.keeper_busy(self.svc.now());
+        let now = self.svc.now();
+        let keeper = game.keeper_status(now).ok().flatten();
+        let finished = self.keeper.is_some() && keeper.is_none();
+        let died = finished && game.keeper_died(now).unwrap_or(false);
+        let failed = if finished { game.setting("keeper_error").ok().flatten() } else { None };
+        self.keeper = keeper;
         let v = self.world.as_ref().map(|w| (w.version.id, w.version.author.clone(), w.version.note.clone()));
+        let mut installed = false;
         if let Some((id, author, note)) = v {
             // The keeper (a background process) installed a new version.
             if self.last_version.is_some_and(|last| last < id) && author == "keeper" {
                 self.info(format!("world: {note}"));
+                installed = true;
             }
             self.last_version = Some(id);
+        }
+        if finished && !installed {
+            if died {
+                self.error("the keeper stopped without finishing (g: try again)");
+            } else if let Some(err) = failed {
+                self.error(format!("keeper: {err}"));
+            }
         }
         let gauges = self.world.as_ref().map(|w| dwa_idle::render::indicators(w.spec(), &w.state)).unwrap_or_default();
         for g in gauges {
@@ -262,16 +291,42 @@ impl App {
                 self.gauge_changed.insert(g.label, Instant::now());
             }
         }
+        // New entities, and ones that changed kind (an egg hatching), blink for a moment.
+        if let Some(w) = &self.world {
+            let now: HashMap<u64, String> = w.state.entities.iter().map(|e| (e.id, e.kind.clone())).collect();
+            if let Some(before) = &self.entity_kinds {
+                for (id, kind) in &now {
+                    if before.get(id) != Some(kind) {
+                        self.entity_lit.insert(*id, Instant::now());
+                    }
+                }
+            }
+            self.entity_kinds = Some(now);
+        }
+        self.entity_lit.retain(|_, t| t.elapsed() < Duration::from_secs(3));
     }
 
-    /// After the report loop: let the keeper tend the world in the background.
-    fn after_report(&mut self) {
+    /// After the report loop: let the keeper tend the world in the background, and start the
+    /// long break that waited for the report.
+    fn after_report(&mut self, then_break: bool) {
         let msg = self.game.as_ref().and_then(|g| idle::tend_after_report_with(g, &self.svc));
-        match msg {
-            Some(m) => self.info(format!("report saved · {m}")),
-            None => self.info("report saved"),
+        let mut text = match msg {
+            Some(m) => format!("report saved · {m}"),
+            None => "report saved".to_string(),
+        };
+        if then_break && self.start_break() {
+            text.push_str(" · enjoy the long break");
         }
-        self.refresh_world();
+        self.info(text);
+        self.refresh();
+    }
+
+    /// Resumes the long break paused for the report. True if it started.
+    fn start_break(&mut self) -> bool {
+        let waiting = self.active().is_some_and(|v| {
+            v.state.status == dwa_core::timer::Status::Paused && v.state.current().is_some_and(|p| p.kind == dwa_core::model::PhaseKind::LongBreak)
+        });
+        waiting && self.svc.resume().is_ok()
     }
 
     /// Called every loop iteration.
@@ -350,12 +405,13 @@ impl App {
         format!("{s} · {}", self.when(at))
     }
 
-    fn open_report(&mut self, session_id: Id) {
+    fn open_report(&mut self, session_id: Id, then_break: bool) {
         let label = self.svc.session(session_id).map(|v| self.session_label(&v)).unwrap_or_default();
-        self.open_editor(Purpose::Report { session_id, label });
+        self.report_asked = Some(session_id);
+        self.open_editor(Purpose::Report { session_id, label, then_break });
     }
 
-    fn open_agent(&mut self, report_id: Id) {
+    fn open_agent(&mut self, report_id: Id, then_break: bool) {
         let mut view = AgentView {
             report_id,
             items: vec![],
@@ -364,6 +420,7 @@ impl App {
             pending: None,
             error: None,
             scroll: 0,
+            then_break,
         };
         match self.svc.agent_request(report_id, None) {
             Ok(req) => Self::spawn_agent(&mut view, self.backend.clone(), req),
@@ -383,7 +440,7 @@ impl App {
             // `n` acknowledges the end and starts the next phase; any other key just goes back.
             Mode::Splash => {
                 if k.code == KeyCode::Char('n') {
-                    self.advance();
+                    self.move_on(false);
                 }
             }
             Mode::Edit(ed) => self.edit_key(ed, k),
@@ -428,8 +485,21 @@ impl App {
         self.refresh();
     }
 
-    fn advance(&mut self) {
-        let r = self.svc.advance();
+    /// Ends the current phase (`early`: counting a focus unit with the time spent) and starts
+    /// the next one. After the last focus unit the long break waits, paused, for the report.
+    fn move_on(&mut self, early: bool) {
+        let before = self.active().map(|v| (v.session.id, v.report_before_break()));
+        let r = if early { self.svc.end_early() } else { self.svc.advance() };
+        let report_first = match (&r, before) {
+            (Ok(_), Some((id, true))) => self.svc.report_for_session(id).ok().flatten().is_none().then_some(id),
+            _ => None,
+        };
+        if let Some(id) = report_first {
+            let _ = self.svc.pause();
+            self.refresh();
+            self.open_report(id, true);
+            return;
+        }
         self.act(r, |v| match v.state.current() {
             Some(p) => format!("{} started", p.kind.label().to_lowercase()),
             None => "session complete".into(),
@@ -484,8 +554,8 @@ impl App {
     pub fn menu(&self) -> Option<Menu> {
         match self.view {
             View::Main => {
-                if self.active().is_some() {
-                    return None;
+                if let Some(v) = self.active() {
+                    return Self::paused_menu(v);
                 }
                 let rows = self.ov.as_ref().map(|o| o.rows.as_slice()).unwrap_or_default();
                 let items = rows
@@ -559,6 +629,25 @@ impl App {
         }
     }
 
+    /// While a session is paused: resume it, end the phase early, or end the session.
+    fn paused_menu(v: &SessionView) -> Option<Menu> {
+        use dwa_core::model::PhaseKind;
+        if v.state.status != dwa_core::timer::Status::Paused {
+            return None;
+        }
+        let p = v.state.current()?;
+        let end = match p.kind {
+            PhaseKind::Focus => MenuItem::new(1, "end it now").detail(format!("keeps {}", dwa_core::time::fmt_clock(p.active))),
+            _ => MenuItem::new(1, "end the break now"),
+        };
+        let items = vec![MenuItem::new(0, "resume"), end, MenuItem::new(2, "end the session").detail("stop")];
+        let mut m = Menu::new("paused", items, 0);
+        if p.kind == PhaseKind::Focus {
+            m.note = "Ending early keeps the time spent; n skips without counting it.".into();
+        }
+        Some(m)
+    }
+
     fn set_sel(&mut self, i: usize) {
         match self.view {
             View::Main => self.selected = i,
@@ -569,6 +658,17 @@ impl App {
     /// The floating menu's item `i` was picked.
     fn pick(&mut self, menu: &Menu, i: usize) {
         match self.view {
+            View::Main if self.active().is_some() => match i {
+                0 => {
+                    let r = self.svc.resume();
+                    self.act(r, |_| "resumed".into());
+                }
+                1 => self.move_on(true),
+                _ => {
+                    let r = self.svc.stop();
+                    self.act(r, |_| "session ended".into());
+                }
+            },
             View::Main => self.start_row(i),
             View::World => match &self.world {
                 None => {
@@ -627,13 +727,13 @@ impl App {
                 Err(e) => self.error(e),
             }
         } else if let Some(seed) = c.to_digit(10).and_then(|d| dwa_idle::seeds::SEEDS.get((d as usize).wrapping_sub(1))) {
-            if game.keeper_busy(now) {
-                self.error("the keeper is already at work");
-            } else {
-                match idle::spawn_detached(&["idle", "new", seed.name, "--quiet"]) {
-                    Ok(()) => self.info(format!("the keeper is building a {}… (a minute or two)", seed.name)),
-                    Err(e) => self.error(e),
+            let task = format!("building {}", idle::article(seed.name));
+            match idle::spawn_keeper(game, now, &["idle", "new", seed.name, "--quiet"], &task) {
+                Ok(()) => {
+                    self.keeper = game.keeper_status(now).ok().flatten();
+                    self.info("it can take several minutes: the status bar shows how far it is");
                 }
+                Err(e) => self.error(e),
             }
         }
         self.list_sel = 0;
@@ -703,7 +803,7 @@ impl App {
                 KeyCode::Char('r') => match self.report_due.as_ref().map(|v| v.session.id).map(Ok).or_else(|| {
                     self.svc.latest().transpose().map(|r| r.map(|v| v.session.id))
                 }) {
-                    Some(Ok(id)) => self.open_report(id),
+                    Some(Ok(id)) => self.open_report(id, false),
                     Some(Err(e)) => self.error(e),
                     None => self.error("no session to report on yet"),
                 },
@@ -743,7 +843,15 @@ impl App {
                 let r = self.svc.toggle_pause();
                 self.act(r, |v| if v.state.status == dwa_core::timer::Status::Paused { "paused".into() } else { "resumed".into() });
             }
-            KeyCode::Char('n') => self.advance(),
+            KeyCode::Char('n') => self.move_on(false),
+            // The report is due (the focus units are done): write it now.
+            KeyCode::Char('r') if self.report_due.as_ref().is_some_and(|d| d.state.is_active()) => {
+                let id = self.report_due.as_ref().map(|d| d.session.id).unwrap_or_default();
+                let waiting = self.active().is_some_and(|v| {
+                    v.state.status == dwa_core::timer::Status::Paused && v.state.current().is_some_and(|p| p.kind == dwa_core::model::PhaseKind::LongBreak)
+                });
+                self.open_report(id, waiting);
+            }
             KeyCode::Char('x') => {
                 if self.stop_armed.take().is_some() {
                     let r = self.svc.stop();
@@ -836,6 +944,8 @@ impl App {
                 if !ed.candidates.is_empty() {
                     ed.candidates.clear();
                     self.mode = Mode::Edit(ed);
+                } else if matches!(ed.purpose, Purpose::Report { then_break: true, .. }) {
+                    self.info("the long break waits for your report (r) · ␣ starts it anyway");
                 }
                 return;
             }
@@ -896,7 +1006,15 @@ impl App {
                     Err(e) => self.error(e),
                 }
             }
-            Purpose::Report { session_id, .. } => {
+            Purpose::Report { session_id, then_break, .. } => {
+                // Nothing to say: the long break starts all the same.
+                if then_break && text.trim().is_empty() {
+                    if self.start_break() {
+                        self.info("long break started (no report)");
+                    }
+                    self.refresh();
+                    return;
+                }
                 let (text, saved) = match &self.game {
                     Some(g) => idle::save_suggestions(g, &self.svc, &text),
                     None => (text, 0),
@@ -905,9 +1023,9 @@ impl App {
                     Ok(r) => {
                         self.refresh();
                         if self.svc.agent_enabled() {
-                            self.open_agent(r.id);
+                            self.open_agent(r.id, then_break);
                         } else {
-                            self.after_report();
+                            self.after_report(then_break);
                         }
                         if saved > 0 {
                             self.info(format!("{saved} suggestion(s) saved for the keeper"));
@@ -977,7 +1095,7 @@ impl App {
     fn agent_key(&mut self, mut view: AgentView, k: KeyEvent) {
         match k.code {
             KeyCode::Esc => {
-                self.after_report();
+                self.after_report(view.then_break);
                 return;
             }
             KeyCode::PageUp => view.scroll = view.scroll.saturating_add(5),
@@ -991,7 +1109,7 @@ impl App {
                 let text = view.input.take();
                 match parse_answer(&text, n) {
                     Answer::Done => {
-                        self.after_report();
+                        self.after_report(view.then_break);
                         return;
                     }
                     Answer::Invalid(e) => view.error = Some(e),

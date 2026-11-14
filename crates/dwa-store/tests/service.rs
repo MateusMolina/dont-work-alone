@@ -70,6 +70,41 @@ fn worker_day() {
 }
 
 #[test]
+fn report_before_the_long_break_and_ending_early() {
+    let (s, clock) = svc();
+    s.add_domain("work", StrategyKind::Free).unwrap();
+    short(&s, "work");
+    s.start(Some("work"), "write").unwrap();
+    clock.advance(40);
+    // Ending a focus unit early counts it, with the time spent.
+    let v = s.end_early().unwrap();
+    assert_eq!(v.state.completed_focus(), vec![T0 + 40]);
+    assert_eq!(v.state.phases[0].planned, 40);
+    assert!(s.report_due().unwrap().is_none(), "a focus unit is still ahead");
+    clock.advance(10);
+    let v = s.advance().unwrap(); // the last focus unit
+    assert!(v.report_before_break() && !v.focus_done());
+    clock.advance(100);
+    // Its time is up: the report is due now, before the long break.
+    let due = s.report_due().unwrap().expect("due before the long break");
+    assert!(due.state.is_active() && due.focus_done());
+    s.write_report(None, "went well").unwrap();
+    assert!(s.report_due().unwrap().is_none());
+    let v = s.advance().unwrap();
+    assert_eq!(v.state.current().unwrap().kind, PhaseKind::LongBreak);
+    assert!(!v.report_before_break());
+    let acts = s.activity_since(T0).unwrap();
+    let minutes: Vec<u32> = acts
+        .iter()
+        .filter_map(|a| match a.kind {
+            dwa_core::service::ActivityKind::FuCompleted { minutes } => Some(minutes),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(minutes, vec![0, 1], "40s and 100s of focus, in whole minutes");
+}
+
+#[test]
 fn notification_policy_and_quiet_mode() {
     let (s, clock) = svc();
     s.add_domain("work", StrategyKind::Free).unwrap();

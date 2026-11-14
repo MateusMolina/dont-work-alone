@@ -30,6 +30,9 @@ pub enum IdleCmd {
         /// Run in the background (used by the TUI)
         #[arg(long, hide = true)]
         quiet: bool,
+        /// The keeper was claimed by whoever started this process
+        #[arg(long, hide = true)]
+        claimed: bool,
     },
     /// Print the world once
     Show,
@@ -45,6 +48,8 @@ pub enum IdleCmd {
         model: Option<String>,
         #[arg(long, hide = true)]
         quiet: bool,
+        #[arg(long, hide = true)]
+        claimed: bool,
     },
     /// World versions
     History,
@@ -121,6 +126,25 @@ impl JsonAgent for KeeperAgent {
         let req = AgentRequest { conversation: conversation.map(str::to_string), system: system.into(), message: message.into() };
         self.0.turn_json(&req, schema).map_err(|e| e.to_string())
     }
+
+    fn ask_with(
+        &self,
+        conversation: Option<&str>,
+        system: &str,
+        message: &str,
+        schema: &serde_json::Value,
+        on: &mut dyn FnMut(keeper::Output),
+    ) -> Result<(String, serde_json::Value), String> {
+        let req = AgentRequest { conversation: conversation.map(str::to_string), system: system.into(), message: message.into() };
+        self.0
+            .turn_json_streaming(&req, schema, &mut |s| {
+                on(match s {
+                    dwa_agent_claude::Stream::Thinking(n) => keeper::Output::Thinking(n),
+                    dwa_agent_claude::Stream::Writing(n) => keeper::Output::Writing(n),
+                })
+            })
+            .map_err(|e| e.to_string())
+    }
 }
 
 fn agent(svc: &Svc, model: Option<String>) -> KeeperAgent {
@@ -133,24 +157,14 @@ fn agent(svc: &Svc, model: Option<String>) -> KeeperAgent {
 /// The open tickets, so the keeper reuses a title (a vote) instead of filing a duplicate.
 fn ticket_context(svc: &Svc) -> String {
     let Ok(open) = svc.tickets(false) else {
-        return "
-
-Ticket board: not connected (send tickets: []).
-".into();
+        return "\n\nTicket board: not connected (send tickets: []).\n".into();
     };
     if open.is_empty() {
-        return "
-
-Open tickets about the app: none yet.
-".into();
+        return "\n\nOpen tickets about the app: none yet.\n".into();
     }
-    let mut s = String::from("
-
-Open tickets about the app (most voted first):
-");
+    let mut s = String::from("\n\nOpen tickets about the app (most voted first):\n");
     for t in open.iter().take(30) {
-        s.push_str(&format!("- [{}] {} · {} vote(s)
-", t.kind, t.title, t.votes));
+        s.push_str(&format!("- [{}] {} · {} vote(s)\n", t.kind, t.title, t.votes));
     }
     s
 }
@@ -170,16 +184,70 @@ fn file_keeper_tickets(svc: &Svc, tickets: &[keeper::KeeperTicket], conversation
         .collect()
 }
 
-/// Runs the keeper in this process; records the outcome in the idle store.
-fn run_keeper(svc: &Svc, game: &Game, mut req: KeeperRequest, model: Option<String>, quiet: bool) -> Result<()> {
-    if !game.claim_keeper(svc.now()).map_err(|e| anyhow!(e))? {
+/// Beats for the keeper every few seconds from its own connection while it works (an agent
+/// turn can take minutes without a word), until dropped.
+struct Heartbeat(std::sync::Arc<std::sync::atomic::AtomicBool>);
+
+impl Heartbeat {
+    fn start() -> Result<Heartbeat> {
+        use std::sync::atomic::Ordering;
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let game = open_game()?;
+        let flag = stop.clone();
+        std::thread::spawn(move || {
+            while !flag.load(Ordering::Relaxed) {
+                let _ = game.keeper_beat(now_f64() as i64);
+                for _ in 0..30 {
+                    if flag.load(Ordering::Relaxed) {
+                        return;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                }
+            }
+        });
+        Ok(Heartbeat(stop))
+    }
+}
+
+impl Drop for Heartbeat {
+    fn drop(&mut self) {
+        self.0.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// Runs the keeper in this process; records the outcome in the idle store, and where it is
+/// while it works (the TUI shows it).
+fn run_keeper(svc: &Svc, game: &Game, mut req: KeeperRequest, model: Option<String>, quiet: bool, task: &str, claimed: bool) -> Result<()> {
+    if claimed {
+        game.keeper_stage("starting", svc.now()).map_err(|e| anyhow!(e))?;
+    } else if !game.claim_keeper(task, svc.now()).map_err(|e| anyhow!(e))? {
         bail!("the keeper is already at work");
     }
+    let _beat = Heartbeat::start().ok();
     req.message.push_str(&ticket_context(svc));
     if !quiet {
-        eprintln!("{}", dim("The keeper is at work. This can take a minute or two…"));
+        eprintln!("{}", dim("The keeper is at work. This can take several minutes…"));
     }
-    let result = keeper::run(&agent(svc, model), &req);
+    let mut last: Option<(std::time::Instant, String)> = None;
+    let result = keeper::run_with(&agent(svc, model), &req, &mut |p| {
+        let stage = p.describe();
+        // Output counts change many times a second: write them once a second.
+        let streaming = matches!(p, keeper::Progress::Working { .. });
+        if streaming && last.as_ref().is_some_and(|(t, _)| t.elapsed() < std::time::Duration::from_secs(1)) {
+            return;
+        }
+        if last.as_ref().is_some_and(|(_, s)| *s == stage) {
+            return;
+        }
+        let _ = game.keeper_stage(&stage, svc.now());
+        if !quiet {
+            eprint!("\r\x1b[2K{}", dim(&format!("keeper: {stage}")));
+        }
+        last = Some((std::time::Instant::now(), stage));
+    });
+    if !quiet {
+        eprintln!();
+    }
     match result {
         Ok(r) => {
             let v = game.apply_keeper(&r, &world_activity(svc, game), svc.now()).map_err(|e| anyhow!(e));
@@ -211,6 +279,31 @@ fn run_keeper(svc: &Svc, game: &Game, mut req: KeeperRequest, model: Option<Stri
     }
 }
 
+/// Starts the keeper in the background (`dwa idle new|tend ... --claimed`), claiming it here
+/// first: its status shows at once, and a second one can't start in between.
+pub fn spawn_keeper(game: &Game, now: i64, args: &[&str], task: &str) -> Result<()> {
+    if !game.claim_keeper(task, now).map_err(|e| anyhow!(e))? {
+        bail!("the keeper is already at work");
+    }
+    let mut args = args.to_vec();
+    args.push("--claimed");
+    if let Err(e) = spawn_detached(&args) {
+        let _ = game.release_keeper(Err(&e.to_string()));
+        return Err(e);
+    }
+    Ok(())
+}
+
+/// `a garden`, `an ant farm`; a description stays as it is.
+pub fn article(theme: &str) -> String {
+    let t = theme.trim();
+    if t.contains(' ') {
+        return t.to_string();
+    }
+    let an = t.starts_with(['a', 'e', 'i', 'o', 'u']);
+    format!("{} {}", if an { "an" } else { "a" }, t.replace('-', " "))
+}
+
 /// Starts `dwa <args>` detached, so it outlives this process and never blocks it.
 pub fn spawn_detached(args: &[&str]) -> Result<()> {
     let exe = std::env::current_exe()?;
@@ -240,7 +333,9 @@ pub fn tend_after_report_with(game: &Game, svc: &Svc) -> Option<&'static str> {
     if !game.keeper_auto() || !svc.agent_enabled() || game.latest().ok().flatten().is_none() || game.keeper_busy(svc.now()) {
         return None;
     }
-    spawn_detached(&["idle", "tend", "--quiet"]).ok().map(|_| "the keeper is tending your world in the background")
+    spawn_keeper(game, svc.now(), &["idle", "tend", "--quiet"], "tending the world")
+        .ok()
+        .map(|_| "the keeper is tending your world in the background")
 }
 
 /// Saves `~` suggestions from a report; returns the report text without them.
@@ -305,6 +400,7 @@ fn world_lines(svc: &Svc, game: &Game, w: &World, color: bool) -> Vec<String> {
     let now = svc.now();
     let spec: &WorldSpec = w.spec();
     let mut out = vec![bold(&spec.name)];
+    out.extend(dwa_idle::render::goal_line(spec, &w.state).map(|g| dim(&g)));
     // Fill the terminal width (the scene tiles); fall back to the spec's width when not a terminal.
     let width = ratatui::crossterm::terminal::size().map_or(usize::from(spec.width), |(c, _)| usize::from(c).max(8));
     out.extend(frame_text(&render_wide(spec, &w.state, now_f64(), width), color));
@@ -323,8 +419,8 @@ fn world_lines(svc: &Svc, game: &Game, w: &World, color: bool) -> Vec<String> {
     if !controls.is_empty() {
         out.push(controls.join("  "));
     }
-    if game.keeper_busy(now) {
-        out.push(dim("the keeper is at work…"));
+    if let Ok(Some(k)) = game.keeper_status(now) {
+        out.push(dim(&format!("keeper: {} · {}", k.task, k.stage)));
     } else if let Ok(Some(err)) = game.setting("keeper_error") {
         out.push(red(&format!("keeper: {err}")));
     }
@@ -379,7 +475,7 @@ pub fn run(svc: &Svc, cmd: IdleCmd) -> Result<()> {
     let game = open_game()?;
     let color = crate::style::color();
     match cmd {
-        IdleCmd::New { theme, offline, model, quiet } => {
+        IdleCmd::New { theme, offline, model, quiet, claimed } => {
             let theme = if theme.is_empty() { "aquarium".to_string() } else { theme.join(" ") };
             if offline {
                 let v = game.genesis(seeds::aquarium(), "app", "the built-in aquarium", svc.now()).map_err(|e| anyhow!(e))?;
@@ -388,7 +484,7 @@ pub fn run(svc: &Svc, cmd: IdleCmd) -> Result<()> {
                 if game.latest().map_err(|e| anyhow!(e))?.is_some() && !quiet {
                     println!("{}", dim("Your current world stays in `dwa idle history`."));
                 }
-                run_keeper(svc, &game, game.genesis_request(&theme, svc.now()), model, quiet)?;
+                run_keeper(svc, &game, game.genesis_request(&theme, svc.now()), model, quiet, &format!("building {}", article(&theme)), claimed)?;
             }
         }
         IdleCmd::Show => match world(svc, &game)? {
@@ -404,12 +500,21 @@ pub fn run(svc: &Svc, cmd: IdleCmd) -> Result<()> {
             let id = game.suggest(&text.join(" "), svc.now()).map_err(|e| anyhow!(e))?;
             println!("suggestion {id} saved; the keeper sees it next time it tends the world");
         }
-        IdleCmd::Tend { model, quiet } => {
+        IdleCmd::Tend { model, quiet, claimed } => {
             let req = game
                 .tend_request(&world_activity(svc, &game), &recent_summary(svc), svc.now())
-                .map_err(|e| anyhow!(e))?
-                .ok_or_else(|| anyhow!("no world yet: `dwa idle new aquarium`"))?;
-            run_keeper(svc, &game, req, model, quiet)?;
+                .map_err(|e| anyhow!(e))
+                .and_then(|r| r.ok_or_else(|| anyhow!("no world yet: `dwa idle new aquarium`")));
+            match req {
+                Ok(req) => run_keeper(svc, &game, req, model, quiet, "tending the world", claimed)?,
+                Err(e) => {
+                    // Whoever started us claimed the keeper: let go of it, saying why.
+                    if claimed {
+                        let _ = game.release_keeper(Err(&e.to_string()));
+                    }
+                    return Err(e);
+                }
+            }
         }
         IdleCmd::History => {
             for (id, at, author, note) in game.history(30).map_err(|e| anyhow!(e))? {

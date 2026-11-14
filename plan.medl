@@ -29,7 +29,10 @@ a Steam/Godot frontend through a C ABI, and the CLI ships as one static binary p
 
 [:def {#event-timer :short "event timer"}] Event-sourced timer
     A @fs is stored as an append-only list of _session events_{#session-event}:
-    `start`, `pause`, `resume`, `advance`, `extend`, `stop`, `notified`.
+    `start`, `pause`, `resume`, `advance`, `end_early`, `extend`, `stop`, `notified`.
+    `advance` skips what is left of a phase (a focus unit skipped early doesn't count); `end_early`
+    ends it counting the time spent (a focus unit ended early is a shorter, completed one). In the
+    TUI, pausing opens a floating menu: resume, end it now (`keeps 12:30`), or end the session.
     The current phase, remaining time and overrun are computed as `fold(events, now)`.
 
     Consequences:
@@ -117,7 +120,11 @@ This is the default @strategy for a new @domain, because it is the gentle one.
 ## Report and agent loop
 
 [:def {#agent-loop}] Agent loop
-    After a @fs ends, the user writes a @report. If an agent is configured, it joins the @report loop.
+    When the last focus unit of a @fs ends, the user writes a @report, before the long break: the
+    long break is the reward. In the TUI, `n` on that unit starts the long break paused and opens the
+    report; it starts once the report loop is done (an empty report starts it right away). The report
+    is due from then on (`report_due`), also after the session. If an agent is configured, it joins
+    the @report loop.
     Every agent reply has:
     - a short `message`;
     - up to 4 numbered _decisions_{#decision}. A @decision may carry an _action_{#action};
@@ -194,7 +201,7 @@ This is the default @strategy for a new @domain, because it is the gentle one.
 ```
 dwa                            TUI (today, current session, targets per domain)
 dwa start <domain> ["goal"]    start a session (goal in focus-md)
-dwa pause | resume | next | stop | extend <min>
+dwa pause | resume | next | done | stop | extend <min>
 dwa log "text #tag"            log entry for the active/last session
 dwa report ["text"]            write a report (and run the agent loop)
 dwa goal <domain> <fs>         today's target override

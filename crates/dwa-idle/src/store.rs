@@ -48,6 +48,19 @@ pub struct Version {
     pub snapshot: State,
 }
 
+/// A keeper whose heartbeat is older than this (seconds) is taken for dead.
+pub const KEEPER_TIMEOUT: Ts = 60;
+
+/// The keeper at work, as the background process reports it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeeperStatus {
+    /// `building a garden`, `tending the world`.
+    pub task: String,
+    /// `writing the world · 8.1k chars`.
+    pub stage: String,
+    pub started: Ts,
+}
+
 #[derive(Clone, Debug)]
 pub struct World {
     pub version: Version,
@@ -275,20 +288,56 @@ impl Game {
         Ok(Some(KeeperRequest { message, current: Some((w.version.spec.clone(), w.state.clone())), now }))
     }
 
-    /// Marks the keeper as busy. Returns false if another keeper started less than 10 minutes ago.
-    pub fn claim_keeper(&self, now: Ts) -> Result<bool> {
-        if let Some(t) = self.setting("keeper_running")?.and_then(|v| v.parse::<Ts>().ok()) {
-            if now - t < 600 {
-                return Ok(false);
-            }
+    /// Marks the keeper as busy with `task` (`building a garden`). Returns false if another
+    /// keeper is at work (its heartbeat is fresh); a keeper that died stops beating and is
+    /// replaced.
+    pub fn claim_keeper(&self, task: &str, now: Ts) -> Result<bool> {
+        if self.keeper_status(now)?.is_some() {
+            return Ok(false);
         }
+        self.conn.execute("DELETE FROM setting WHERE key = 'keeper_error'", []).map_err(e)?;
         self.set_setting("keeper_running", &now.to_string())?;
+        self.set_setting("keeper_task", task)?;
+        self.keeper_stage("starting", now)?;
         Ok(true)
+    }
+
+    /// Where the keeper is (`writing the world · 8.1k chars`); also a heartbeat.
+    pub fn keeper_stage(&self, stage: &str, now: Ts) -> Result<()> {
+        self.set_setting("keeper_stage", stage)?;
+        self.keeper_beat(now)
+    }
+
+    /// The running keeper is alive (beats every few seconds, whatever it is doing).
+    pub fn keeper_beat(&self, now: Ts) -> Result<()> {
+        self.set_setting("keeper_beat", &now.to_string())
+    }
+
+    /// The keeper at work, if any: alive means it beat in the last [`KEEPER_TIMEOUT`] seconds.
+    pub fn keeper_status(&self, now: Ts) -> Result<Option<KeeperStatus>> {
+        let num = |k: &str| -> Result<Option<Ts>> { Ok(self.setting(k)?.and_then(|v| v.parse::<Ts>().ok())) };
+        let Some(started) = num("keeper_running")? else { return Ok(None) };
+        let beat = num("keeper_beat")?.unwrap_or(started);
+        if now - beat >= KEEPER_TIMEOUT {
+            return Ok(None);
+        }
+        Ok(Some(KeeperStatus {
+            task: self.setting("keeper_task")?.unwrap_or_else(|| "at work".into()),
+            stage: self.setting("keeper_stage")?.unwrap_or_default(),
+            started,
+        }))
+    }
+
+    /// A keeper that stopped beating without finishing (its process died).
+    pub fn keeper_died(&self, now: Ts) -> Result<bool> {
+        Ok(self.setting("keeper_running")?.is_some() && self.keeper_status(now)?.is_none())
     }
 
     /// Releases the keeper and records how it went (shown to the user).
     pub fn release_keeper(&self, outcome: std::result::Result<&str, &str>) -> Result<()> {
-        self.conn.execute("DELETE FROM setting WHERE key = 'keeper_running'", []).map_err(e)?;
+        for k in ["keeper_running", "keeper_task", "keeper_stage", "keeper_beat"] {
+            self.conn.execute("DELETE FROM setting WHERE key = ?1", [k]).map_err(e)?;
+        }
         match outcome {
             Ok(note) => {
                 self.set_setting("keeper_last", note)?;
@@ -299,9 +348,9 @@ impl Game {
         Ok(())
     }
 
-    /// Whether a keeper is at work right now (started less than 10 minutes ago).
+    /// Whether a keeper is at work right now.
     pub fn keeper_busy(&self, now: Ts) -> bool {
-        self.setting("keeper_running").ok().flatten().and_then(|v| v.parse::<Ts>().ok()).is_some_and(|t| now - t < 600)
+        self.keeper_status(now).ok().flatten().is_some()
     }
 
     /// Installs what the keeper made and marks the suggestions it addressed.
@@ -329,6 +378,27 @@ mod tests {
     }
 
     #[test]
+    fn the_keeper_reports_where_it_is_while_it_beats() {
+        let g = Game::open_in_memory().unwrap();
+        assert!(g.keeper_status(0).unwrap().is_none());
+        assert!(g.claim_keeper("building a garden", 100).unwrap());
+        assert!(!g.claim_keeper("tending the world", 130).unwrap(), "one keeper at a time");
+        g.keeper_stage("writing the world · 2.0k chars", 150).unwrap();
+        let s = g.keeper_status(160).unwrap().unwrap();
+        assert_eq!((s.task.as_str(), s.stage.as_str(), s.started), ("building a garden", "writing the world · 2.0k chars", 100));
+        // A long run is fine as long as it beats...
+        g.keeper_beat(1_000).unwrap();
+        assert!(g.keeper_busy(1_050));
+        // ...and one that stopped beating died: another may start.
+        assert!(!g.keeper_busy(1_000 + KEEPER_TIMEOUT));
+        assert!(g.keeper_died(1_000 + KEEPER_TIMEOUT).unwrap());
+        assert!(g.claim_keeper("tending the world", 1_100).unwrap());
+        g.release_keeper(Err("rejected 3 times")).unwrap();
+        assert!(g.keeper_status(1_101).unwrap().is_none() && !g.keeper_died(1_101).unwrap());
+        assert_eq!(g.setting("keeper_error").unwrap().as_deref(), Some("rejected 3 times"));
+    }
+
+    #[test]
     fn genesis_fold_controls_and_undo() {
         let g = Game::open_in_memory().unwrap();
         assert!(g.world(&[], 100).unwrap().is_none());
@@ -343,7 +413,7 @@ mod tests {
         let w = g.world(&activity, 600).unwrap().unwrap();
         assert_eq!(w.state.vars["pearls"], 0);
         assert_eq!(w.state.count("weed"), 4);
-        assert!(matches!(g.press("p", &activity, 700).unwrap(), Outcome::Denied(m) if m.contains("needs 2 pearls")));
+        assert!(matches!(g.press("p", &activity, 700).unwrap(), Outcome::Denied(m) if m.contains("needs 3 pearls")), "the second weed costs more");
 
         // Feed has a cooldown.
         assert!(matches!(g.press("f", &activity, 800).unwrap(), Outcome::Done(_)));

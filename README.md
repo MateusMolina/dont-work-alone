@@ -38,6 +38,7 @@ dwa domain delete guitar                       # deletes it and everything in it
 dwa start "fix @dwa/timer-bug #rust"   # domain inferred from the project; the task is created
 dwa log "found the race #insight"
 dwa next                               # acknowledge the end of a phase (phases never auto-advance)
+dwa done                               # end the phase now; a focus unit ended early still counts
 dwa goal work 2                        # meetings today: lower today's target only
 dwa quiet 90m                          # no bells or popups for a while
 dwa report "too big, got lost"         # then talk it through with the coach
@@ -56,7 +57,7 @@ Two menus:
 | mode | floating menu | main menu (besides `s` `g` `p` `t` `z` `?`) |
 |---|---|---|
 | `s` start (where the app opens) | domains to start in, today's progress under each | `r` report, `+` `-` target, `D` delete domain, `q` quit |
-| `s` session (while one runs) | none | `space` pause, `n` next, `x x` stop, `e` +5 min, `l` log |
+| `s` session (while one runs) | none; paused: resume, end it now (keeps the time spent), end the session | `space` pause, `n` next, `x x` stop, `e` +5 min, `l` log, `r` report (once due) |
 | `g` world | the world's controls, then "suggest something…" (no world: the seeds) | `Esc` back |
 | `p` projects | projects | `n` new (`Tab` picks the domain), `d` delete, `r` rename, `t` tasks |
 | tasks (`t` or a number in projects) | the project's tasks; picking one starts a session on it | `n` new, `d` delete, `r` rename, `c` done/undone, `Esc` back |
@@ -69,8 +70,16 @@ and past the target `+N` appears. The selected domain's nudge shows at the botto
 there is room. During a session, the same circles appear under the goal.
 
 `r` reports on the last session: how it went, in a sentence or two, after which the coach talks it
-through with you. It opens by itself when a session ends while you watch; `r` (shown with the
-session's domain and time, e.g. `r report work · today 14:32`) is for later. Deleting a project
+through with you. The report comes before the long break, which is the reward: `n` at the end of
+the last focus unit opens the report, and the long break starts (it waits, paused) once you're done
+with it; Enter on an empty report starts it right away. It also opens by itself when a session
+ends without one while you watch; `r` (shown with the session's domain and time, e.g.
+`r report work · today 14:32`) is for later.
+
+`n` skips what is left of a phase, and a focus unit skipped early doesn't count. To end a focus
+unit early and keep the time spent, pause (`space`) and pick "end it now".
+
+Deleting a project
 removes it from the lists only: its sessions, reports and tasks stay in your history, and adding a
 project with the same name brings it back. Deleting a task drops it.
 
@@ -159,15 +168,29 @@ dwa idle keeper off             # only tend on demand
 ```
 
 The world's indicators, e.g. `[wood 3] [gold 2]`, are split over two lines: resources (what the
-controls spend) under the scene, stats (levels, victories, counts) above it. Each has its own color,
-and its background blinks when the value changes. When a line is too narrow, the least important
-entries give way (`[+N]` counts them); in world mode a line wraps once first. The floating menu
-starts under the stats line when it fits there.
+controls spend) above the scene, stats (levels, victories, counts) under it. Each box has the color
+of the thing it is about (the fish count is as yellow as the fish), and its background blinks when
+the value changes; new and changed things in the scene blink the same way, so you see what a
+control did. When a line is too narrow, the least important entries give way (`[+N]` counts them);
+in world mode a line wraps once first. The floating menu starts under the resources line when it
+fits there.
+
+Worlds have a progression: a ladder of goals reached in order (the next one and its progress are on
+the world's title line), controls that unlock with them, and costs that grow with each use. A
+simulated heavy week must not finish the ladder. The background can be several tiles joined by edge
+rules (grass, shore, sand…), some of which only appear once a goal is reached.
 In the TUI, `g` lists the world's controls in the floating menu (numbered; the last item writes a
 suggestion for the keeper). Without a world it lists the seeds: `1`-`5` asks the keeper for one,
 `0` installs the offline aquarium.
 Every world the keeper writes is checked (ASCII only, references, budgets) and survives a simulated
-week before it is accepted; the world lives in its own `idle.db`.
+week before it is accepted; the world lives in its own `idle.db`. Background tiles are scenery
+(sky, grass: they repeat to fill any width) or landmarks (a station, a planet: once, with scenery
+around them), so a wide pane never shows the same station five times.
+
+The keeper can take several minutes (a genesis up to ten). While it works, the status bar above the
+main menu shows what it is doing, e.g.
+`⠹ keeper · building a space station · 04:10 · writing the world · 8.1k chars`; if it fails or dies,
+the bar says so.
 
 ## tmux
 

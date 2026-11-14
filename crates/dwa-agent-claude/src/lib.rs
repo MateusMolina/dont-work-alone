@@ -7,8 +7,15 @@
 use dwa_core::agent::{AgentBackend, AgentReply, AgentRequest};
 use dwa_core::{Error, Result};
 use serde_json::Value;
-use std::io::Write;
+use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Command, Stdio};
+
+/// What a streaming turn has produced so far (characters, cumulative).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stream {
+    Thinking(usize),
+    Writing(usize),
+}
 
 pub struct ClaudeCli {
     pub command: String,
@@ -27,17 +34,24 @@ impl ClaudeCli {
     }
 
     fn args(&self, req: &AgentRequest, conversation: &str, schema: &Value) -> Vec<String> {
-        let mut a: Vec<String> = vec![
-            "-p".into(),
-            "--output-format".into(),
-            "json".into(),
+        self.args_with(req, conversation, schema, false)
+    }
+
+    fn args_with(&self, req: &AgentRequest, conversation: &str, schema: &Value, stream: bool) -> Vec<String> {
+        let mut a: Vec<String> = vec!["-p".into(), "--output-format".into()];
+        if stream {
+            a.extend(["stream-json".into(), "--verbose".into(), "--include-partial-messages".into()]);
+        } else {
+            a.push("json".into());
+        }
+        a.extend([
             "--json-schema".into(),
             schema.to_string(),
             "--tools".into(),
             String::new(),
             "--system-prompt".into(),
             req.system.clone(),
-        ];
+        ]);
         match &req.conversation {
             Some(_) => a.extend(["--resume".into(), conversation.to_string()]),
             None => a.extend(["--session-id".into(), conversation.to_string()]),
@@ -46,6 +60,90 @@ impl ClaudeCli {
             a.extend(["--model".into(), m.clone()]);
         }
         a
+    }
+
+    fn spawn(&self, args: Vec<String>, message: &str) -> Result<std::process::Child> {
+        let mut child = Command::new(&self.command)
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| {
+                Error::Agent(format!(
+                    "can't run '{}' ({e}). Install Claude Code or set `dwa config set agent.command <path>`",
+                    self.command
+                ))
+            })?;
+        child
+            .stdin
+            .take()
+            .expect("stdin is piped")
+            .write_all(message.as_bytes())
+            .map_err(|e| Error::Agent(format!("can't talk to claude: {e}")))?;
+        Ok(child)
+    }
+
+    /// Like [`AgentBackend::turn_json`], reporting what the model has produced so far while it
+    /// works (`stream-json` output). A long turn (the keeper building a world can take minutes)
+    /// then shows it is alive.
+    pub fn turn_json_streaming(&self, req: &AgentRequest, schema: &Value, on: &mut dyn FnMut(Stream)) -> Result<(String, Value)> {
+        let conversation = req.conversation.clone().unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+        let mut child = self.spawn(self.args_with(req, &conversation, schema, true), &req.message)?;
+        // Read stderr on the side, so a chatty stderr can't block the process.
+        let mut stderr = child.stderr.take().expect("stderr is piped");
+        let err_reader = std::thread::spawn(move || {
+            let mut s = String::new();
+            let _ = stderr.read_to_string(&mut s);
+            s
+        });
+        let mut result = None;
+        let mut progress = StreamProgress::default();
+        for line in BufReader::new(child.stdout.take().expect("stdout is piped")).lines() {
+            let Ok(line) = line else { break };
+            if let Some(p) = progress.feed(&line) {
+                on(p);
+            }
+            if line.starts_with('{') && serde_json::from_str::<Value>(&line).is_ok_and(|v| v.get("type").and_then(Value::as_str) == Some("result")) {
+                result = Some(line);
+            }
+        }
+        let status = child.wait().map_err(|e| Error::Agent(e.to_string()))?;
+        let err = err_reader.join().unwrap_or_default();
+        match result {
+            Some(line) => Ok((conversation, parse_json(&line)?)),
+            None if !status.success() => Err(Error::Agent(format!("claude failed: {}", err.trim()))),
+            None => Err(Error::Agent("claude ended without a result".into())),
+        }
+    }
+}
+
+/// Counts what a `stream-json` turn has produced from its partial messages.
+#[derive(Default)]
+struct StreamProgress {
+    thinking: usize,
+    writing: usize,
+}
+
+impl StreamProgress {
+    fn feed(&mut self, line: &str) -> Option<Stream> {
+        let v: Value = serde_json::from_str(line).ok()?;
+        if v.get("type").and_then(Value::as_str) != Some("stream_event") {
+            return None;
+        }
+        let delta = v.get("event")?.get("delta")?;
+        let text = |k: &str| delta.get(k).and_then(Value::as_str).map_or(0, |s| s.chars().count());
+        match delta.get("type").and_then(Value::as_str)? {
+            "thinking_delta" => {
+                self.thinking += text("thinking");
+                Some(Stream::Thinking(self.thinking))
+            }
+            "input_json_delta" | "text_delta" => {
+                self.writing += text("partial_json") + text("text");
+                Some(Stream::Writing(self.writing))
+            }
+            _ => None,
+        }
     }
 }
 
@@ -73,24 +171,7 @@ pub fn parse_json(stdout: &str) -> Result<Value> {
 impl AgentBackend for ClaudeCli {
     fn turn_json(&self, req: &AgentRequest, schema: &Value) -> Result<(String, Value)> {
         let conversation = req.conversation.clone().unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-        let mut child = Command::new(&self.command)
-            .args(self.args(req, &conversation, schema))
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|e| {
-                Error::Agent(format!(
-                    "can't run '{}' ({e}). Install Claude Code or set `dwa config set agent.command <path>`",
-                    self.command
-                ))
-            })?;
-        child
-            .stdin
-            .take()
-            .expect("stdin is piped")
-            .write_all(req.message.as_bytes())
-            .map_err(|e| Error::Agent(format!("can't talk to claude: {e}")))?;
+        let child = self.spawn(self.args(req, &conversation, schema), &req.message)?;
         let out = child.wait_with_output().map_err(|e| Error::Agent(e.to_string()))?;
         let stdout = String::from_utf8_lossy(&out.stdout);
         if !out.status.success() && stdout.trim().is_empty() {
@@ -121,6 +202,22 @@ mod tests {
         assert_eq!(parse_output(out).unwrap().message, "ok");
         let err = r#"{"is_error":true,"result":"rate limited"}"#;
         assert!(parse_output(err).unwrap_err().to_string().contains("rate limited"));
+    }
+
+    #[test]
+    fn stream_progress_counts_partial_output() {
+        let mut p = StreamProgress::default();
+        let ev = |delta: &str| format!(r#"{{"type":"stream_event","event":{{"type":"content_block_delta","delta":{delta}}}}}"#);
+        assert_eq!(p.feed(r#"{"type":"system","subtype":"init"}"#), None);
+        assert_eq!(p.feed(&ev(r#"{"type":"thinking_delta","thinking":"hmm"}"#)), Some(Stream::Thinking(3)));
+        assert_eq!(p.feed(&ev(r#"{"type":"input_json_delta","partial_json":"{\"n\": 3"}"#)), Some(Stream::Writing(7)));
+        assert_eq!(p.feed(&ev(r#"{"type":"input_json_delta","partial_json":"}"}"#)), Some(Stream::Writing(8)));
+        assert!(c_args_stream().iter().any(|a| a == "stream-json"));
+    }
+
+    fn c_args_stream() -> Vec<String> {
+        let req = AgentRequest { conversation: None, system: "s".into(), message: "m".into() };
+        ClaudeCli::default().args_with(&req, "x", &serde_json::json!({}), true)
     }
 
     #[test]
