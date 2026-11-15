@@ -11,9 +11,11 @@ use anyhow::Result;
 use ratatui::crossterm::event::{self, Event, KeyEventKind};
 use std::time::Duration;
 
-pub fn run(svc: Svc) -> Result<()> {
+/// The TUI; hands sync back for the last push.
+pub fn run(svc: Svc, sync: Option<crate::sync::Live>) -> (Result<()>, Option<crate::sync::Live>) {
     let game = crate::idle::open_game().ok();
     let mut app = app::App::new(svc, game);
+    app.sync = sync;
     let mut terminal = ratatui::init();
     let result = (|| -> Result<()> {
         while !app.quit {
@@ -30,7 +32,7 @@ pub fn run(svc: Svc) -> Result<()> {
         Ok(())
     })();
     ratatui::restore();
-    result
+    (result, app.sync.take())
 }
 
 #[cfg(test)]

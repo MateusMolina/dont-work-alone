@@ -16,6 +16,24 @@ for this machine: `dwa config set data_dir /Volumes/DWA/dwa` (it goes in a small
 data). A folder you chose is never created, so with the drive unplugged `dwa` stops instead of starting
 on an empty database. `DWA_DB` (a file) overrides both.
 
+### Sync through git
+
+Instead of carrying a drive, sync through a git repo you can already push to (a private one: your
+reports and logs go there). dwa uses your own `git` and its credentials; it never asks for them.
+
+```sh
+dwa sync init git@github.com:you/dwa-data.git   # first machine: pushes its data
+dwa sync init git@github.com:you/dwa-data.git   # next machine: brings the data in
+dwa sync status                                 # who has dwa open, what's unsynced
+```
+
+After that it's automatic. Opening dwa brings in the latest data. Changes go out as you make them,
+and quitting frees the machine. Use one machine at a time: if dwa is still open on another one
+(a pane you forgot), dwa asks to take over, and the other machine stops with a notice as soon as it
+notices (within 5 minutes, or when it wakes up). If both machines changed the data anyway (one was
+offline), nothing is overwritten: dwa keeps both and asks you to pick with `dwa sync resolve --keep
+local` or `--keep remote`. `dwa sync` syncs now, and `dwa sync off` stops syncing on this machine.
+
 ### Test mode
 
 `dwa --test` (or `DWA_TEST=1`) works on separate data (`dwa-test.db`, `idle-test.db`) and makes every

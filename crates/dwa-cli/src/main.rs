@@ -6,6 +6,7 @@ mod notify;
 mod paths;
 mod status;
 mod style;
+mod sync;
 mod tui;
 
 use anyhow::{Context, Result};
@@ -131,6 +132,35 @@ pub enum Cmd {
     Config(cmd::ConfigCmd),
     /// Print where your data and the ticket board are stored
     Where,
+    /// Sync your data through a git repo (`dwa sync init <url>`); alone, syncs now
+    Sync {
+        #[command(subcommand)]
+        action: Option<sync::SyncCmd>,
+        /// Push quietly (started by dwa after a command that wrote)
+        #[arg(long, hide = true)]
+        background: bool,
+    },
+}
+
+/// Commands that only read: nothing to push after them (`dwa status` runs every few seconds
+/// in a tmux status bar).
+fn writes(cmd: &Cmd) -> bool {
+    use cmd::{ConfigCmd, DomainCmd, ProjectCmd, TaskCmd, TicketCmd};
+    use idle::IdleCmd;
+    !matches!(
+        cmd,
+        Cmd::Status { .. }
+            | Cmd::Today
+            | Cmd::Tags { .. }
+            | Cmd::Where
+            | Cmd::Trends { action: None, .. }
+            | Cmd::Config(ConfigCmd::Get { .. })
+            | Cmd::Domain(DomainCmd::List)
+            | Cmd::Project(ProjectCmd::List)
+            | Cmd::Task(TaskCmd::List { .. })
+            | Cmd::Ticket(TicketCmd::List { .. } | TicketCmd::Show { .. } | TicketCmd::Schema)
+            | Cmd::Idle(IdleCmd::Show | IdleCmd::History | IdleCmd::Seeds | IdleCmd::Keeper { mode: None })
+    )
 }
 
 /// The user data; the idle world and the ticket board sit next to it (see `paths`).
@@ -184,19 +214,59 @@ fn main() {
             return;
         }
     }
+    if let Some(Cmd::Sync { .. }) = &cli.command {
+        let Some(Cmd::Sync { action, background }) = cli.command else { unreachable!() };
+        if let Err(e) = sync::command(action, background) {
+            eprintln!("dwa: {e:#}");
+            std::process::exit(1);
+        }
+        return;
+    }
     // A background keeper (its output goes to a log nobody watches) also records a failure
     // where the TUI looks for it.
     let claim = match &cli.command {
         Some(Cmd::Idle(c)) if idle::claimed(c) => idle::current_claim(),
         _ => None,
     };
-    let result = open().and_then(|svc| match cli.command {
-        None | Some(Cmd::Tui) => tui::run(svc),
-        Some(c) => cmd::run(&svc, c),
-    });
-    if let Err(e) = result {
+    if let Err(e) = run(cli.command) {
         idle::release_failed_claim(claim, &e);
         eprintln!("dwa: {e:#}");
         std::process::exit(1);
+    }
+}
+
+fn run(command: Option<Cmd>) -> Result<()> {
+    let loc = paths::location()?;
+    loc.check()?;
+    match command {
+        None | Some(Cmd::Tui) => {
+            let live = match sync::start_tui(&loc)? {
+                sync::Start::Go(live) => live,
+                sync::Start::Declined => return Ok(()),
+            };
+            let svc = match open() {
+                Ok(svc) => svc,
+                Err(e) => {
+                    sync::finish(live);
+                    return Err(e);
+                }
+            };
+            let (result, live) = tui::run(svc, live);
+            sync::finish(live);
+            result
+        }
+        Some(c) => {
+            sync::hold(&loc)?;
+            let keeper = matches!(&c, Cmd::Idle(ic) if idle::claimed(ic));
+            let wrote = writes(&c);
+            let result = open().and_then(|svc| cmd::run(&svc, c));
+            if keeper {
+                // Already in the background: push the new world right away.
+                sync::push_quietly(&loc);
+            } else if wrote && result.is_ok() {
+                sync::after_write(&loc);
+            }
+            result
+        }
     }
 }

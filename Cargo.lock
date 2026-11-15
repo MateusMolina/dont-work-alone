@@ -351,6 +351,7 @@ dependencies = [
  "dwa-tickets",
  "notify-rust",
  "ratatui",
+ "rusqlite",
  "serde_json",
 ]
 

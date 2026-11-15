@@ -18,7 +18,7 @@ use dwa_idle::store::{Game, World};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::collections::HashMap;
 use std::sync::{mpsc, Arc};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 pub enum Purpose {
     Start { domain: String },
@@ -113,6 +113,9 @@ pub enum Mode {
     Confirm { what: Confirm, message: String },
     /// A phase just ended: a full-screen card until any key is pressed.
     Splash,
+    /// Sync says this machine must stop writing (another took over, or a conflict): a
+    /// full-screen card until `q`.
+    Stopped { title: String, text: String },
 }
 
 pub struct Flash {
@@ -157,6 +160,10 @@ pub struct App {
     /// The last overrun shown as a splash: (session, phase, planned secs). Extending a phase
     /// changes its planned time, so its next end gets a splash of its own.
     splashed: Option<(Id, usize, u32)>,
+    /// Sync in the background (see `crate::sync`), when set up.
+    pub sync: Option<crate::sync::Live>,
+    /// The wall clock at the last tick: a jump means the computer slept.
+    last_wall: SystemTime,
 }
 
 impl App {
@@ -187,6 +194,8 @@ impl App {
             entity_lit: HashMap::new(),
             report_asked: None,
             splashed: None,
+            sync: None,
+            last_wall: SystemTime::now(),
         };
         app.refresh();
         if let Some(a) = app.ov.as_ref().and_then(|o| o.active.as_ref()) {
@@ -329,8 +338,38 @@ impl App {
         waiting && self.svc.resume().is_ok()
     }
 
+    /// Whether sync lets this tick write: not while it checks the remote after a wake-up, and
+    /// never again once another machine took over (that shows the stop card).
+    fn sync_allows(&mut self) -> bool {
+        use crate::sync::State;
+        let Some(live) = &self.sync else { return true };
+        let wall = SystemTime::now();
+        if wall.duration_since(self.last_wall).is_ok_and(|d| d > crate::sync::WAKE_JUMP) {
+            live.woke();
+        }
+        self.last_wall = wall;
+        let stop = match live.state() {
+            State::Ok | State::Trouble(_) => return true,
+            State::Checking => return false,
+            State::TakenOver { machine, at } => (
+                "TAKEN OVER".to_string(),
+                format!(
+                    "dwa is open on {machine} now (since {}). Nothing here syncs any more: \
+                     quit, and carry on there.",
+                    crate::sync::when(at)
+                ),
+            ),
+            State::Conflict(text) => ("SYNC CONFLICT".to_string(), text),
+        };
+        self.mode = Mode::Stopped { title: stop.0, text: stop.1 };
+        false
+    }
+
     /// Called every loop iteration.
     pub fn tick(&mut self) {
+        if matches!(self.mode, Mode::Stopped { .. }) || !self.sync_allows() {
+            return;
+        }
         match self.svc.tick() {
             Ok(Some(n)) => {
                 notify::perform(&n);
@@ -434,9 +473,17 @@ impl App {
             self.quit = true;
             return;
         }
+        if matches!(self.mode, Mode::Stopped { .. }) {
+            self.quit |= k.code == KeyCode::Char('q');
+            return;
+        }
+        if self.sync.as_ref().is_some_and(|l| l.state() == crate::sync::State::Checking) {
+            self.info("checking whether another machine took over…");
+            return;
+        }
         match std::mem::replace(&mut self.mode, Mode::Home) {
             Mode::Home => self.home_key(k),
-            Mode::Help => {}
+            Mode::Help | Mode::Stopped { .. } => {}
             // `n` acknowledges the end and starts the next phase; any other key just goes back.
             Mode::Splash => {
                 if k.code == KeyCode::Char('n') {

@@ -28,6 +28,25 @@ a Steam/Godot frontend through a C ABI, and the CLI ships as one static binary p
     and `DWA_DB` overrides the file. A folder chosen either way must exist: it is never created, so an
     unplugged drive can't start a fresh, diverging database. Test mode names follow (`dwa-test.db`).
 
+[:req {#req-sync}]
+    `dwa sync init <url>` syncs the data folder through a git repo the user brings, with their git
+    credentials already set up (dwa runs the system `git`, never prompts, and doesn't handle auth).
+    One machine at a time:
+    - The repo is cloned to `<data folder>/.sync`, a mirror holding consistent snapshots
+      (`VACUUM INTO`) of `dwa.db`, `idle.db` and `tickets.db`; git never touches the live files.
+      Test data is never synced.
+    - Each sync compares both sides with the commit the live data last matched (by content, not
+      bytes): only local changes are pushed (on top of the fetched head, never forced); only remote
+      changes replace the live data (SQLite's backup API, while no other dwa process of the machine
+      has it open); both changed is a conflict: both are kept and nothing is overwritten until
+      `dwa sync resolve --keep local|remote`.
+    - A `lease` file in the repo names the machine with the TUI open (`machine` in `dwa.conf`).
+      Opening the TUI while another machine holds it asks to take over. The TUI pushes changes as
+      they happen, checks the repo every 5 minutes and right after the computer wakes (holding
+      writes until then), and stops with a full-screen notice once another machine took over.
+      Quitting pushes what's left and frees the lease, unless another dwa of the machine is open.
+    - CLI commands that write push in the background; a background keeper pushes when it's done.
+
 ## Key design decisions
 
 [:def {#event-timer :short "event timer"}] Event-sourced timer

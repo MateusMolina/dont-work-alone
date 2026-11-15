@@ -1,0 +1,174 @@
+//! The databases as sync sees them: a content hash that ignores the file layout, a consistent
+//! snapshot of a live (WAL, open elsewhere) database, and a restore that goes through SQLite.
+
+use anyhow::{Context, Result};
+use rusqlite::types::ValueRef;
+use rusqlite::{Connection, DatabaseName, OpenFlags};
+use std::path::Path;
+use std::time::Duration;
+
+fn open(path: &Path) -> Result<Connection> {
+    // Read-write without create: a WAL database may need its -shm, and nothing here writes.
+    let c = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX)
+        .with_context(|| format!("opening {}", path.display()))?;
+    c.busy_timeout(Duration::from_secs(5))?;
+    Ok(c)
+}
+
+/// FNV-1a: stable across builds, which `DefaultHasher` doesn't promise.
+struct Fnv(u64);
+
+impl Fnv {
+    fn new() -> Fnv {
+        Fnv(0xcbf2_9ce4_8422_2325)
+    }
+    fn bytes(&mut self, b: &[u8]) {
+        for x in b {
+            self.0 ^= *x as u64;
+            self.0 = self.0.wrapping_mul(0x0100_0000_01b3);
+        }
+    }
+    /// Length first, so ("ab","c") and ("a","bc") differ.
+    fn field(&mut self, tag: u8, b: &[u8]) {
+        self.bytes(&[tag]);
+        self.bytes(&(b.len() as u64).to_le_bytes());
+        self.bytes(b);
+    }
+}
+
+/// What the database holds (schema, rows, user_version), not how its pages are laid out: a
+/// snapshot, a restored copy and the live file hash the same when they hold the same data.
+/// None if the file doesn't exist.
+pub fn content_hash(path: &Path) -> Result<Option<u64>> {
+    if !path.exists() {
+        return Ok(None);
+    }
+    let c = open(path)?;
+    let mut h = Fnv::new();
+    let version: i64 = c.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    h.field(b'v', &version.to_le_bytes());
+    let mut tables = Vec::new();
+    {
+        let mut st = c.prepare(
+            "SELECT type, name, COALESCE(sql, '') FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name",
+        )?;
+        let rows = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))?;
+        for row in rows {
+            let (kind, name, sql) = row?;
+            h.field(b's', kind.as_bytes());
+            h.field(b'n', name.as_bytes());
+            h.field(b'q', sql.as_bytes());
+            if kind == "table" {
+                tables.push(name);
+            }
+        }
+    }
+    for t in tables {
+        let quoted = format!("\"{}\"", t.replace('"', "\"\""));
+        // WITHOUT ROWID tables have no rowid; a full scan of one comes in key order anyway.
+        let mut st = match c.prepare(&format!("SELECT * FROM {quoted} ORDER BY rowid")) {
+            Ok(st) => st,
+            Err(_) => c.prepare(&format!("SELECT * FROM {quoted}"))?,
+        };
+        let n = st.column_count();
+        let mut rows = st.query([])?;
+        h.field(b't', t.as_bytes());
+        while let Some(r) = rows.next()? {
+            h.bytes(b"r");
+            for i in 0..n {
+                match r.get_ref(i)? {
+                    ValueRef::Null => h.field(b'0', &[]),
+                    ValueRef::Integer(v) => h.field(b'i', &v.to_le_bytes()),
+                    ValueRef::Real(v) => h.field(b'f', &v.to_bits().to_le_bytes()),
+                    ValueRef::Text(v) => h.field(b'x', v),
+                    ValueRef::Blob(v) => h.field(b'b', v),
+                }
+            }
+        }
+    }
+    Ok(Some(h.0))
+}
+
+/// A consistent copy of `live` (open in other processes, in WAL mode) as one plain file at `out`.
+pub fn snapshot(live: &Path, out: &Path) -> Result<()> {
+    let tmp = out.with_extension("db-snapshot");
+    let _ = std::fs::remove_file(&tmp);
+    let c = open(live)?;
+    c.execute("VACUUM INTO ?1", [tmp.to_string_lossy()]).with_context(|| format!("copying {}", live.display()))?;
+    drop(c);
+    {
+        // No -wal next to it in the mirror: a rollback journal is gone when the file is closed.
+        let s = Connection::open(&tmp)?;
+        let _: String = s.query_row("PRAGMA journal_mode = DELETE", [], |r| r.get(0))?;
+    }
+    std::fs::rename(&tmp, out).with_context(|| format!("writing {}", out.display()))?;
+    Ok(())
+}
+
+/// Replaces the data in `live` with `from`'s, through SQLite (its -wal stays coherent).
+/// The caller makes sure nothing else has `live` open.
+pub fn restore(live: &Path, from: &Path) -> Result<()> {
+    let mut c = Connection::open(live).with_context(|| format!("opening {}", live.display()))?;
+    c.busy_timeout(Duration::from_secs(5))?;
+    c.restore(DatabaseName::Main, from, None::<fn(rusqlite::backup::Progress)>)
+        .with_context(|| format!("replacing {}", live.display()))?;
+    let _: String = c.query_row("PRAGMA journal_mode = WAL", [], |r| r.get(0))?;
+    Ok(())
+}
+
+/// Whether `table` exists in the database at `path` and has a row.
+pub fn has_rows(path: &Path, table: &str) -> Result<bool> {
+    if !path.exists() {
+        return Ok(false);
+    }
+    let c = open(path)?;
+    let exists: bool =
+        c.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1)", [table], |r| r.get(0))?;
+    if !exists {
+        return Ok(false);
+    }
+    Ok(c.query_row(&format!("SELECT EXISTS(SELECT 1 FROM \"{table}\")"), [], |r| r.get(0))?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scratch(name: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("dwa-syncdb-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn same_data_same_hash_whatever_the_layout() {
+        let d = scratch("hash");
+        let live = d.join("live.db");
+        let c = Connection::open(&live).unwrap();
+        let _: String = c.query_row("PRAGMA journal_mode = WAL", [], |r| r.get(0)).unwrap();
+        c.execute_batch("CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT); PRAGMA user_version = 3;").unwrap();
+        for i in 0..200 {
+            c.execute("INSERT INTO t (v) VALUES (?1)", [format!("row {i}")]).unwrap();
+        }
+        c.execute("DELETE FROM t WHERE id % 3 = 0", []).unwrap();
+        // Still open, with the changes in the -wal: the snapshot must see them.
+        let snap = d.join("snap.db");
+        snapshot(&live, &snap).unwrap();
+        assert!(!d.join("snap.db-wal").exists());
+        let h = content_hash(&live).unwrap().unwrap();
+        assert_eq!(content_hash(&snap).unwrap(), Some(h));
+
+        let copy = d.join("copy.db");
+        restore(&copy, &snap).unwrap();
+        assert_eq!(content_hash(&copy).unwrap(), Some(h));
+
+        c.execute("UPDATE t SET v = 'changed' WHERE id = 1", []).unwrap();
+        assert_ne!(content_hash(&live).unwrap(), Some(h));
+        assert_eq!(content_hash(&d.join("missing.db")).unwrap(), None);
+        assert!(has_rows(&live, "t").unwrap());
+        assert!(!has_rows(&live, "nope").unwrap());
+        drop(c);
+        let _ = std::fs::remove_dir_all(d);
+    }
+}

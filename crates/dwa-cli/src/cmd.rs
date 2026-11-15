@@ -244,7 +244,7 @@ pub fn print_session(v: &SessionView) {
 
 pub fn run(svc: &Svc, cmd: Cmd) -> Result<()> {
     match cmd {
-        Cmd::Tui => unreachable!(),
+        Cmd::Tui | Cmd::Sync { .. } => unreachable!(),
         Cmd::Start { words } => {
             let (domain, goal) = match words.first() {
                 Some(first) if svc.domains()?.iter().any(|d| d.name.eq_ignore_ascii_case(first)) => {
@@ -399,6 +399,7 @@ pub fn run(svc: &Svc, cmd: Cmd) -> Result<()> {
             }
             println!("idle world  {}", crate::idle::game_path()?.display());
             println!("keeper log  {}", loc.keeper_log().display());
+            println!("sync        {}", crate::sync::describe(&loc));
         }
     }
     Ok(())

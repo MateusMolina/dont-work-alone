@@ -79,6 +79,10 @@ pub fn draw(f: &mut Frame, app: &App) {
         draw_splash(f, app);
         return;
     }
+    if let Mode::Stopped { title, text } = &app.mode {
+        draw_stopped(f, title, text);
+        return;
+    }
     let area = f.area().inner(ratatui::layout::Margin { horizontal: 1, vertical: 0 });
     let footer_lines = footer_lines(app, area.width as usize);
     let [header, body, footer] =
@@ -113,7 +117,7 @@ pub fn draw(f: &mut Frame, app: &App) {
         }
         Mode::Agent(view) => draw_agent(f, view, body),
         Mode::Onboard(ob) => super::onboard::draw(f, app, ob, body),
-        Mode::Splash => {}
+        Mode::Splash | Mode::Stopped { .. } => {}
         Mode::Confirm { message, .. } => {
             let sh = session_height(app);
             let [s, c] = Layout::vertical([Constraint::Length(if sh > 0 { sh + 1 } else { 0 }), Constraint::Min(3)]).areas(body);
@@ -509,22 +513,57 @@ fn menu_bar(items: &[(String, String, bool)], w: usize) -> Vec<Line<'static>> {
     lines
 }
 
-/// The status bar: what runs in the background (the keeper building or tending the world),
-/// with a spinner and the time it has taken, so a long run never looks like a frozen screen.
-fn status_bar(app: &App, w: usize) -> Option<Line<'static>> {
-    let k = app.keeper.as_ref()?;
+fn spinner() -> char {
     const SPIN: [char; 10] = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
     let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
-    let spin = SPIN[(ms / 100) as usize % SPIN.len()];
-    let elapsed = fmt_clock((app.svc.now() - k.started).max(0));
-    let mut text = format!("{spin} keeper · {} · {elapsed}", k.task);
-    if !k.stage.is_empty() {
-        text.push_str(&format!(" · {}", k.stage));
-    }
+    SPIN[(ms / 100) as usize % SPIN.len()]
+}
+
+fn clip(mut text: String, w: usize) -> String {
     if text.chars().count() > w {
         text = text.chars().take(w.saturating_sub(1)).chain(std::iter::once('…')).collect();
     }
-    Some(Line::styled(text, Style::default().fg(BREAK)))
+    text
+}
+
+/// The status bar: what runs in the background (the keeper building or tending the world,
+/// sync when it needs a word), with a spinner and the time it has taken, so a long run never
+/// looks like a frozen screen.
+fn status_bar(app: &App, w: usize) -> Vec<Line<'static>> {
+    let mut lines = Vec::new();
+    if let Some(k) = app.keeper.as_ref() {
+        let elapsed = fmt_clock((app.svc.now() - k.started).max(0));
+        let mut text = format!("{} keeper · {} · {elapsed}", spinner(), k.task);
+        if !k.stage.is_empty() {
+            text.push_str(&format!(" · {}", k.stage));
+        }
+        lines.push(Line::styled(clip(text, w), Style::default().fg(BREAK)));
+    }
+    match app.sync.as_ref().map(|s| s.state()) {
+        Some(crate::sync::State::Checking) => {
+            lines.push(Line::styled(clip(format!("{} sync · checking the repo", spinner()), w), Style::default().fg(BREAK)))
+        }
+        Some(crate::sync::State::Trouble(e)) => {
+            lines.push(Line::styled(clip(format!("sync: {e} · retrying"), w), Style::default().fg(Color::Yellow)))
+        }
+        _ => {}
+    }
+    lines
+}
+
+/// Sync stopped this machine: alone on the screen until `q`.
+fn draw_stopped(f: &mut Frame, title: &str, text: &str) {
+    let area = f.area();
+    let base = Style::default().fg(Color::Black).bg(Color::Yellow);
+    f.render_widget(ratatui::widgets::Block::default().style(base), area);
+    let w = area.width.saturating_sub(4) as usize;
+    let mut lines = vec![Line::styled(title.to_string(), base.bold()), Line::raw("")];
+    lines.extend(wrap(text, w, base));
+    let h = lines.len() as u16;
+    let body = Rect { x: area.x + 2, y: area.y + area.height.saturating_sub(h + 2) / 2, width: area.width.saturating_sub(4), height: h.min(area.height) };
+    f.render_widget(Paragraph::new(lines).centered(), body);
+    let hint = Rect { y: area.y + area.height.saturating_sub(1), height: 1.min(area.height), ..area };
+    f.render_widget(Paragraph::new(Line::styled("q: quit", base)).centered(), hint);
 }
 
 fn footer_lines(app: &App, w: usize) -> Vec<Line<'static>> {
@@ -540,7 +579,7 @@ fn footer_lines(app: &App, w: usize) -> Vec<Line<'static>> {
         Mode::Help => hint("any key to go back"),
         Mode::Onboard(ob) => hint(super::onboard::hints(ob)),
         Mode::Confirm { .. } => hint("y yes · any other key cancels"),
-        Mode::Splash => vec![],
+        Mode::Splash | Mode::Stopped { .. } => vec![],
         Mode::Edit(ed) if !ed.candidates.is_empty() => hint("tab accept · ↑↓ choose · esc close"),
         Mode::Edit(ed) => match &ed.purpose {
             Purpose::TicketTitle { .. } => hint("enter next · tab kind · esc cancel"),
