@@ -70,6 +70,21 @@ set -g monitor-bell on
 set -g bell-action other
 ```
 
+## Claude Code
+
+The repository is a plugin marketplace. Its plugin `dwa` (in [`claude/`](claude)) adds:
+
+- the `/dwa:ws` skill: Claude starts, pauses and ends work sessions with the same commands, always
+  with your own goal, expectation and result, and reviews past sessions against their expectations;
+- a session-start hook that tells every new Claude session, in any repository, what `dwa status --json` says.
+
+```sh
+claude plugin marketplace add MateusMolina/dont-work-alone   # or the path of a checkout
+claude plugin install dwa@dont-work-alone
+```
+
+For the status line, print `dwa status` (the same line as tmux) from your status line script.
+
 ## Layout
 
 ```
@@ -78,4 +93,5 @@ test/corpus/           the conformance corpus: cases.edn per section, run by too
 crates/dwa-core        work sessions, units, days, reports (no I/O)
 crates/dwa-store       the SQLite store
 crates/dwa-cli         the `dwa` command, the terminal interface, sync
+claude/                the Claude Code plugin (the /dwa:ws skill, the session-start hook)
 ```

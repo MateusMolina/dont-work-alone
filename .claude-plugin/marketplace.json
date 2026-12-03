@@ -1,0 +1,14 @@
+{
+  "name": "dont-work-alone",
+  "owner": {
+    "name": "Mateus Molina"
+  },
+  "description": "Claude Code integration for dwa (Don't Work Alone).",
+  "plugins": [
+    {
+      "name": "dwa",
+      "source": "./claude",
+      "description": "Work sessions in dwa from Claude Code: the /ws skill, and dwa's state in every new session."
+    }
+  ]
+}
