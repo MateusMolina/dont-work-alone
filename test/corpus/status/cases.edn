@@ -1,0 +1,21 @@
+{:cases
+ [{:name "everything-at-once"
+   :satisfy [session/status-json]
+   :steps [{:at "2026-12-03T08:00:00Z" :run ["target" "work" "4"]}
+           {:run ["start" "--goal" "A" "--expect" "E"]}
+           {:at "2026-12-03T08:30:00Z" :run ["end"]}
+           {:at "2026-12-03T09:00:00Z" :run ["quiet" "60"]}
+           {:run ["start" "--goal" "B" "--expect" "F" "--project" "p" "--task" "t"]}
+           {:at "2026-12-03T09:20:00Z" :run ["status" "--json"]
+            :json {"active" {"goal" "B" "expectation" "F" "domain" "work" "project" "p" "task" "t"
+                             "units" 1 "unit" {"minutes" 20 "due" false "due_minutes" 0}}
+                   "today" [{"domain" "work" "done" 1 "target" 4}]
+                   "awaiting_result" "A"
+                   "quiet_until" "2026-12-03T10:00:00+00:00"}}]}
+
+  {:name "today-lists-domains-with-a-target-or-a-unit"
+   :satisfy [session/status-json session/unit-count]
+   :steps [{:at "2026-12-03T08:00:00Z" :run ["target" "work" "2"]}
+           {:run ["start" "--goal" "G" "--expect" "E" "--domain" "guitar"]}
+           {:at "2026-12-03T08:20:00Z" :run ["end"]}
+           {:run ["status" "--json"] :json-has {"today" [{"domain" "guitar" "done" 1 "target" nil} {"domain" "work" "done" 0 "target" 2}]}}]}]}

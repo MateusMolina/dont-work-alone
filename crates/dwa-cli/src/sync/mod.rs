@@ -60,13 +60,13 @@ fn mirror(loc: &Location) -> PathBuf {
     loc.dir().join(".sync")
 }
 
-/// Test data stays on this machine.
+/// An isolated state (DWA_HOME) stays in its folder.
 pub fn enabled(loc: &Location) -> bool {
-    !crate::test_mode() && mirror(loc).join(".git").is_dir()
+    !crate::isolated() && mirror(loc).join(".git").is_dir()
 }
 
 fn files(loc: &Location) -> Vec<(&'static str, PathBuf)> {
-    vec![("dwa.db", loc.db.clone()), ("idle.db", loc.idle()), ("tickets.db", loc.tickets())]
+    vec![("dwa.db", loc.db.clone())]
 }
 
 fn syncer(loc: &Location) -> Result<Syncer> {
@@ -408,8 +408,8 @@ fn spawn_detached(args: &[&str]) -> Result<()> {
 
 /// For `dwa where`.
 pub fn describe(loc: &Location) -> String {
-    if crate::test_mode() {
-        return "off in test mode".into();
+    if crate::isolated() {
+        return "off (DWA_HOME is set)".into();
     }
     if !enabled(loc) {
         return "off (`dwa sync init <url>`)".into();
@@ -421,8 +421,8 @@ pub fn describe(loc: &Location) -> String {
 // ------------------------------------------------------------------ `dwa sync`
 
 pub fn command(action: Option<SyncCmd>, background: bool) -> Result<()> {
-    if crate::test_mode() {
-        bail!("sync is off in test mode: test data stays on this machine");
+    if crate::isolated() {
+        bail!("sync is off while DWA_HOME is set: that state stays in its folder");
     }
     let loc = paths::location()?;
     if background {

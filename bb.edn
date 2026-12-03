@@ -1,7 +1,10 @@
-;; The workflow's checks, run from medl's source in a sibling checkout (../medl).
-{:paths ["../medl/src"]
+;; The workflow's checks, run from medl's source in a sibling checkout (../medl),
+;; and the conformance corpus runner (tools/corpus.clj).
+{:paths ["../medl/src" "tools"]
  :tasks
- {open         {:doc "Requirements open since the last unfold: bb open [--since <rev>] [--edn]"
+ {corpus       {:doc "Build dwa and run the conformance corpus (test/corpus/**/cases.edn): bb corpus"
+                :task (do (require 'corpus) ((resolve 'corpus/build)) ((resolve 'corpus/-main)))}
+  open         {:doc "Requirements open since the last unfold: bb open [--since <rev>] [--edn]"
                 :task (do (require 'medl.workflow) (System/exit (apply (resolve 'medl.workflow/open-cmd) *command-line-args*)))}
   trace        {:doc "Requirements no test or inspection covers: bb trace [--edn]"
                 :task (do (require 'medl.workflow) (System/exit (apply (resolve 'medl.workflow/trace-cmd) *command-line-args*)))}

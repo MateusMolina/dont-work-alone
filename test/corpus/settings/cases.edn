@@ -1,0 +1,33 @@
+{:cases
+ [{:name "due-length-set"
+   :satisfy [session/setting-set]
+   :steps [{:at "2026-12-03T08:00:00Z" :run ["config" "set" "due-length" "50"]}
+           {:at "2026-12-03T09:00:00Z" :run ["start" "--goal" "G" "--expect" "E"]}
+           {:at "2026-12-03T09:46:00Z" :run ["status" "--json"] :json-has {"active" {"unit" {"minutes" 46 "due" false "due_minutes" 0}}}}
+           {:at "2026-12-03T09:53:00Z" :run ["status" "--json"] :json-has {"active" {"unit" {"minutes" 53 "due" true "due_minutes" 3}}}}]}
+
+  {:name "day-start-set"
+   :satisfy [session/setting-set session/setting-defaults session/unit-count]
+   :steps [{:at "2026-12-03T05:00:00Z" :run ["start" "--goal" "G" "--expect" "E"]}
+           {:at "2026-12-03T05:30:00Z" :run ["end"]}
+           {:at "2026-12-03T06:30:00Z" :run ["status" "--json"] :json-has {"today" [{"domain" "work" "done" 1 "target" nil}]}}
+           {:run ["config" "set" "day-start" "6"]}
+           {:run ["status" "--json"] :json-has {"today" []}}]}
+
+  {:name "a-bad-setting-fails"
+   :satisfy [session/cmd-exit session/cmd-atomic]
+   :steps [{:at "2026-12-03T08:00:00Z" :run ["config" "set" "due-length" "soon"] :exit :fail :err? true}
+           {:run ["config" "set" "day-start" "25"] :exit :fail}
+           {:at "2026-12-03T09:00:00Z" :run ["start" "--goal" "G" "--expect" "E"]}
+           {:at "2026-12-03T09:45:00Z" :run ["status" "--json"] :json-has {"active" {"unit" {"due" true}}}}]}
+
+  {:name "target-set-for-every-day"
+   :satisfy [session/target-set session/status-json]
+   :steps [{:at "2026-12-03T09:00:00Z" :run ["target" "work" "4"]}
+           {:run ["status" "--json"] :json {"active" nil "today" [{"domain" "work" "done" 0 "target" 4}] "awaiting_result" nil "quiet_until" nil}}
+           {:run ["target" "music" "2"]}
+           {:run ["status" "--json"] :json-has {"today" [{"domain" "music" "done" 0 "target" 2} {"domain" "work" "done" 0 "target" 4}]}}
+           {:at "2026-12-05T09:00:00Z" :run ["status" "--json"] :json-has {"today" [{"domain" "music" "done" 0 "target" 2} {"domain" "work" "done" 0 "target" 4}]}}
+           {:run ["target" "work" "3"]}
+           {:run ["status" "--json"] :json-has {"today" [{"domain" "music" "done" 0 "target" 2} {"domain" "work" "done" 0 "target" 3}]}}
+           {:run ["target" "work" "many"] :exit :fail}]}]}

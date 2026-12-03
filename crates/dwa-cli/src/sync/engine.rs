@@ -1,7 +1,7 @@
 //! The sync engine: a git mirror of the databases next to the live ones.
 //!
 //! The mirror (`<data>/.sync`) is a clone of the user's repo, holding consistent snapshots of
-//! `dwa.db`, `idle.db` and `tickets.db`, plus a `lease` file naming the machine with dwa open.
+//! `dwa.db`, plus a `lease` file naming the machine with dwa open.
 //! The live databases are never touched by git. `refs/dwa/base` is the commit whose data the
 //! live databases last matched; every sync compares both sides against it:
 //!
@@ -28,7 +28,7 @@ const REMOTE: &str = "refs/remotes/origin/main";
 const BASE: &str = "refs/dwa/base";
 const LEASE: &str = "lease";
 
-pub const BUSY: &str = "another dwa on this machine has the data open (another pane, or the keeper at work): \
+pub const BUSY: &str = "another dwa on this machine has the data open (another pane): \
                         quit it or wait a moment, then try again";
 
 /// The machine that has dwa open, as recorded in the repo.
@@ -571,7 +571,7 @@ mod tests {
         let mirror = dir.join(".sync");
         let ok = Command::new("git").args(["clone", "-q"]).arg(remote).arg(&mirror).output().unwrap().status.success();
         assert!(ok);
-        let files = vec![("dwa.db", dir.join("dwa.db")), ("idle.db", dir.join("idle.db")), ("tickets.db", dir.join("tickets.db"))];
+        let files = vec![("dwa.db", dir.join("dwa.db"))];
         Machine { s: Syncer::new(mirror, files, name.to_string()), dir }
     }
 

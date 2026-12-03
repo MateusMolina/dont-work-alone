@@ -1,0 +1,50 @@
+{:cases
+ [{:name "stop-ends-the-unit-and-keeps-the-session"
+   :satisfy [session/unit-stop session/unit-count session/status-json]
+   :steps [{:at "2026-12-03T09:00:00Z" :run ["start" "--goal" "G" "--expect" "E"]}
+           {:at "2026-12-03T09:45:00Z" :run ["stop"]}
+           {:at "2026-12-03T09:50:00Z" :run ["status" "--json"]
+            :json {"active" {"goal" "G" "expectation" "E" "domain" "work" "project" nil "task" nil "units" 1 "unit" nil}
+                   "today" [{"domain" "work" "done" 1 "target" nil}] "awaiting_result" nil "quiet_until" nil}}]}
+
+  {:name "unit-starts-the-next-unit"
+   :satisfy [session/unit-start]
+   :steps [{:at "2026-12-03T09:00:00Z" :run ["start" "--goal" "G" "--expect" "E"]}
+           {:at "2026-12-03T09:45:00Z" :run ["stop"]}
+           {:at "2026-12-03T10:00:00Z" :run ["unit"]}
+           {:at "2026-12-03T10:10:00Z" :run ["status" "--json"]
+            :json-has {"active" {"units" 2 "unit" {"minutes" 10 "due" false "due_minutes" 0}}
+                       "today" [{"domain" "work" "done" 1 "target" nil}]}}]}
+
+  {:name "one-running-unit-in-an-active-session"
+   :satisfy [session/unit-one session/cmd-exit session/cmd-atomic]
+   :steps [{:at "2026-12-03T09:00:00Z" :run ["unit"] :exit :fail :err? true}
+           {:run ["start" "--goal" "G" "--expect" "E"]}
+           {:at "2026-12-03T09:10:00Z" :run ["unit"] :exit :fail :err? true}
+           {:run ["status" "--json"] :json-has {"active" {"units" 1 "unit" {"minutes" 10}}}}
+           {:run ["end"]}
+           {:run ["unit"] :exit :fail}
+           {:run ["status" "--json"] :json-has {"active" nil}}]}
+
+  {:name "a-unit-runs-past-the-due-length"
+   :satisfy [session/unit-open-ended session/status-json]
+   :steps [{:at "2026-12-03T09:00:00Z" :run ["start" "--goal" "G" "--expect" "E"]}
+           {:at "2026-12-03T12:00:00Z" :run ["status" "--json"]
+            :json-has {"active" {"units" 1 "unit" {"minutes" 180 "due" true "due_minutes" 135}} "today" []}}]}
+
+  {:name "pause-due-from-the-due-length-on"
+   :satisfy [session/status-json session/setting-defaults]
+   :steps [{:at "2026-12-03T09:00:00Z" :run ["start" "--goal" "G" "--expect" "E"]}
+           {:at "2026-12-03T09:44:59Z" :run ["status" "--json"] :json-has {"active" {"unit" {"minutes" 44 "due" false "due_minutes" 0}}}}
+           {:at "2026-12-03T09:45:00Z" :run ["status" "--json"] :json-has {"active" {"unit" {"minutes" 45 "due" true "due_minutes" 0}}}}
+           {:at "2026-12-03T09:52:30Z" :run ["status" "--json"] :json-has {"active" {"unit" {"minutes" 52 "due" true "due_minutes" 7}}}}]}
+
+  {:name "a-unit-counts-on-the-day-it-started-once-ended"
+   :satisfy [session/unit-count session/setting-defaults]
+   :steps [{:at "2026-12-03T03:30:00Z" :run ["start" "--goal" "G" "--expect" "E" "--domain" "music"]}
+           {:at "2026-12-03T04:30:00Z" :run ["stop"]}
+           {:at "2026-12-03T04:31:00Z" :run ["status" "--json"] :json-has {"today" []}}
+           {:at "2026-12-03T04:40:00Z" :run ["unit"]}
+           {:at "2026-12-03T04:50:00Z" :run ["status" "--json"] :json-has {"today" []}}
+           {:at "2026-12-03T05:00:00Z" :run ["stop"]}
+           {:run ["status" "--json"] :json-has {"today" [{"domain" "music" "done" 1 "target" nil}]}}]}]}

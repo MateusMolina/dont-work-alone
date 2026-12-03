@@ -328,15 +328,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "dwa-agent-claude"
-version = "0.1.0"
-dependencies = [
- "dwa-core",
- "serde_json",
- "uuid",
-]
-
-[[package]]
 name = "dwa-cli"
 version = "0.1.0"
 dependencies = [
@@ -344,11 +335,8 @@ dependencies = [
  "chrono",
  "clap",
  "directories",
- "dwa-agent-claude",
  "dwa-core",
- "dwa-idle",
  "dwa-store",
- "dwa-tickets",
  "notify-rust",
  "ratatui",
  "rusqlite",
@@ -360,19 +348,9 @@ name = "dwa-core"
 version = "0.1.0"
 dependencies = [
  "chrono",
- "dwa-tickets",
  "serde",
  "serde_json",
  "thiserror 1.0.69",
-]
-
-[[package]]
-name = "dwa-idle"
-version = "0.1.0"
-dependencies = [
- "rusqlite",
- "serde",
- "serde_json",
 ]
 
 [[package]]
@@ -380,20 +358,9 @@ name = "dwa-store"
 version = "0.1.0"
 dependencies = [
  "dwa-core",
- "dwa-tickets",
  "rusqlite",
  "serde",
  "serde_json",
-]
-
-[[package]]
-name = "dwa-tickets"
-version = "0.1.0"
-dependencies = [
- "rusqlite",
- "serde",
- "serde_json",
- "thiserror 1.0.69",
 ]
 
 [[package]]

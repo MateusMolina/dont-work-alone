@@ -1,0 +1,28 @@
+{:repos {"notes" {:origin "https://github.com/alice/notes.git"}}
+ :cases
+ [{:name "time-per-project-and-task"
+   :satisfy [session/time-report]
+   :steps [;; counts for 2026-12-02 (before the day starts at 4), not for 2026-12-03
+           {:at "2026-12-03T03:00:00Z" :in "notes" :run ["start" "--goal" "G" "--expect" "E" "--task" "dwa#1"]}
+           {:at "2026-12-03T03:30:00Z" :run ["end"]}
+           {:at "2026-12-03T08:00:00Z" :run ["start" "--goal" "G" "--expect" "E" "--project" "aaa"]}
+           {:at "2026-12-03T08:10:00Z" :run ["end"]}
+           {:at "2026-12-03T09:00:00Z" :in "notes" :run ["start" "--goal" "G" "--expect" "E" "--task" "dwa#1"]}
+           {:at "2026-12-03T09:45:00Z" :run ["stop"]}
+           {:at "2026-12-03T10:00:00Z" :run ["unit"]}
+           {:at "2026-12-03T10:20:00Z" :run ["end"]}
+           {:at "2026-12-03T11:00:00Z" :in "notes" :run ["start" "--goal" "G" "--expect" "E"]}
+           {:at "2026-12-03T11:30:00Z" :run ["end"]}
+           {:at "2026-12-03T12:00:00Z" :run ["start" "--goal" "G" "--expect" "E" "--task" "x"]}
+           {:at "2026-12-03T12:10:30Z" :run ["end"]}
+           {:at "2026-12-03T13:00:00Z" :run ["start" "--goal" "G" "--expect" "E"]}
+           {:at "2026-12-03T13:05:00Z" :run ["end"]}
+           ;; still running: not counted
+           {:at "2026-12-03T14:00:00Z" :in "notes" :run ["start" "--goal" "G" "--expect" "E" "--task" "dwa#1"]}
+           {:at "2026-12-03T14:30:00Z" :run ["time" "--from" "2026-12-03" "--to" "2026-12-03" "--json"]
+            :json [{"project" "aaa" "minutes" 10 "tasks" [{"task" nil "minutes" 10}]}
+                   {"project" "alice/notes" "minutes" 95 "tasks" [{"task" "dwa#1" "minutes" 65} {"task" nil "minutes" 30}]}
+                   {"project" nil "minutes" 15 "tasks" [{"task" "x" "minutes" 10} {"task" nil "minutes" 5}]}]}
+           {:run ["time" "--from" "2026-12-02" "--to" "2026-12-02" "--json"]
+            :json [{"project" "alice/notes" "minutes" 30 "tasks" [{"task" "dwa#1" "minutes" 30}]}]}
+           {:run ["time" "--from" "2026-12-04" "--to" "2026-12-10" "--json"] :json []}]}]}

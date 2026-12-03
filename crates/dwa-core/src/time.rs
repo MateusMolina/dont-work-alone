@@ -1,6 +1,6 @@
 //! Clock abstraction and day arithmetic.
 
-use chrono::{Local, NaiveDate, Offset, TimeZone, Utc};
+use chrono::{FixedOffset, Local, NaiveDate, Offset, TimeZone, Utc};
 use std::sync::atomic::{AtomicI64, Ordering};
 
 /// Unix timestamp in seconds.
@@ -28,28 +28,41 @@ impl Clock for SystemClock {
     }
 }
 
-/// A manually driven clock for tests (UTC).
+/// A clock fixed at a time with a fixed offset from UTC: `DWA_NOW`, and tests.
 #[derive(Default)]
-pub struct FixedClock(AtomicI64);
+pub struct FixedClock {
+    now: AtomicI64,
+    offset: i32,
+}
 
 impl FixedClock {
+    /// At `ts`, in UTC.
     pub fn new(ts: Ts) -> Self {
-        FixedClock(AtomicI64::new(ts))
+        FixedClock { now: AtomicI64::new(ts), offset: 0 }
+    }
+    /// At `ts`, with local time `offset` seconds east of UTC.
+    pub fn with_offset(ts: Ts, offset: i32) -> Self {
+        FixedClock { now: AtomicI64::new(ts), offset }
+    }
+    /// An RFC 3339 time, such as `2026-12-03T09:00:00+01:00`; its offset is local time.
+    pub fn parse(s: &str) -> Option<Self> {
+        let t = chrono::DateTime::parse_from_rfc3339(s.trim()).ok()?;
+        Some(FixedClock::with_offset(t.timestamp(), t.offset().local_minus_utc()))
     }
     pub fn set(&self, ts: Ts) {
-        self.0.store(ts, Ordering::SeqCst)
+        self.now.store(ts, Ordering::SeqCst)
     }
     pub fn advance(&self, secs: i64) {
-        self.0.fetch_add(secs, Ordering::SeqCst);
+        self.now.fetch_add(secs, Ordering::SeqCst);
     }
 }
 
 impl Clock for FixedClock {
     fn now(&self) -> Ts {
-        self.0.load(Ordering::SeqCst)
+        self.now.load(Ordering::SeqCst)
     }
     fn utc_offset(&self, _ts: Ts) -> i32 {
-        0
+        self.offset
     }
 }
 
@@ -71,6 +84,19 @@ pub struct Day {
 }
 
 impl Day {
+    /// The day that starts on `date` (at `day_start_hour`, local time).
+    pub fn on(clock: &dyn Clock, date: NaiveDate, day_start_hour: u32) -> Day {
+        let guess = date.and_hms_opt(0, 0, 0).unwrap().and_utc().timestamp() + i64::from(day_start_hour) * 3600;
+        let start = guess - i64::from(clock.utc_offset(guess));
+        Day { date, start }
+    }
+
+    /// The start of the day after this one.
+    pub fn end(&self, clock: &dyn Clock, day_start_hour: u32) -> Ts {
+        // 30 hours later is inside the next day, however long this one is (DST).
+        Day::of(clock, self.start + 30 * 3600, day_start_hour).start
+    }
+
     pub fn of(clock: &dyn Clock, ts: Ts, day_start_hour: u32) -> Day {
         let shift = i64::from(day_start_hour) * 3600;
         let offset = i64::from(clock.utc_offset(ts));
@@ -85,6 +111,15 @@ impl Day {
 
     pub fn key(&self) -> String {
         self.date.format("%Y-%m-%d").to_string()
+    }
+}
+
+/// `ts` as RFC 3339 in the clock's local time, to the second: `2026-12-03T09:00:00+01:00`.
+pub fn rfc3339(clock: &dyn Clock, ts: Ts) -> String {
+    let off = FixedOffset::east_opt(clock.utc_offset(ts)).unwrap_or_else(|| FixedOffset::east_opt(0).unwrap());
+    match off.timestamp_opt(ts, 0) {
+        chrono::LocalResult::Single(t) => t.to_rfc3339_opts(chrono::SecondsFormat::Secs, false),
+        _ => ts.to_string(),
     }
 }
 
@@ -149,6 +184,16 @@ mod tests {
         let d2 = Day::of(&c, ts + 3 * 3600, 4);
         assert_eq!(d2.key(), "2026-11-13");
         assert_eq!(d2.start, ts + 2 * 3600);
+    }
+
+    #[test]
+    fn days_on_a_date_and_rfc3339() {
+        let c = FixedClock::parse("2026-12-03T09:00:00+01:00").unwrap();
+        let d = Day::on(&c, NaiveDate::from_ymd_opt(2026, 12, 3).unwrap(), 4);
+        assert_eq!(rfc3339(&c, d.start), "2026-12-03T04:00:00+01:00");
+        assert_eq!(d.end(&c, 4) - d.start, 24 * 3600);
+        assert_eq!(Day::of(&c, c.now(), 4), d);
+        assert!(FixedClock::parse("yesterday").is_none());
     }
 
     #[test]

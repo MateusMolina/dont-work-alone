@@ -1,93 +1,48 @@
-//! Storage port. `dwa-store` implements it with SQLite; tests can use any implementation.
+//! Storage port. `dwa-store` implements it with SQLite.
+//!
+//! Several processes (the TUI, the command line, agents in other repositories) write the
+//! same store, so every operation that checks before it writes does both atomically.
 
 use crate::model::*;
 use crate::time::Ts;
-use crate::timer::Event;
 use crate::Result;
 
-/// Last time something (a project and/or task) was focused on.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Recency {
-    pub project_id: Option<Id>,
-    pub task_id: Option<Id>,
-    pub at: Ts,
-}
-
-/// What deleting a domain would remove.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct DomainUsage {
-    pub sessions: u32,
-    pub projects: u32,
-    pub tasks: u32,
-    pub reports: u32,
+/// The outcome of an operation that needs a free slot (no active session, no running unit).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Claim<T> {
+    Done(T),
+    /// The slot is taken: the active session (or the session of the running unit).
+    Busy(WorkSession),
+    /// Nothing to act on: no active session.
+    Idle,
 }
 
 pub trait Store {
-    // domains
-    fn insert_domain(&self, d: &Domain) -> Result<Id>;
-    fn update_domain(&self, d: &Domain) -> Result<()>;
-    fn domains(&self) -> Result<Vec<Domain>>;
-    fn domain_usage(&self, id: Id) -> Result<DomainUsage>;
-    /// Deletes the domain and everything recorded in it (sessions, projects, tasks,
-    /// logs, reports, mentions, tags, trends, targets), atomically.
-    fn delete_domain(&self, id: Id) -> Result<()>;
+    /// Starts a work session and its first unit at `at`, unless a session is active.
+    fn start_session(&self, s: &NewSession, at: Ts) -> Result<Claim<WorkSession>>;
+    fn active_session(&self) -> Result<Option<WorkSession>>;
+    fn units(&self, session_id: Id) -> Result<Vec<Unit>>;
+    /// Starts a unit in the active session, unless one is running.
+    fn start_unit(&self, at: Ts) -> Result<Claim<Unit>>;
+    /// Ends the running unit; `Ok(None)` when none runs.
+    fn end_unit(&self, at: Ts) -> Result<Option<Unit>>;
+    /// Ends the active session and its running unit, recording `result`; `Ok(None)` when none is active.
+    fn end_session(&self, at: Ts, result: Option<&str>) -> Result<Option<WorkSession>>;
+    /// The session that ended most recently without a result.
+    fn awaiting_result(&self) -> Result<Option<WorkSession>>;
+    /// Records `result` for the session that ended most recently without one; `Ok(None)` when there is none.
+    fn add_result(&self, result: &str) -> Result<Option<WorkSession>>;
+    /// Sessions started in `[from, to)`, oldest first.
+    fn sessions_started(&self, from: Ts, to: Ts) -> Result<Vec<WorkSession>>;
+    /// Units started in `[from, to)` with their sessions, oldest first.
+    fn units_started(&self, from: Ts, to: Ts) -> Result<Vec<(Unit, WorkSession)>>;
+    /// Marks the unit as alerted; `false` when it already was (another pane alerted).
+    fn mark_alerted(&self, unit_id: Id) -> Result<bool>;
 
-    // projects
-    fn insert_project(&self, p: &Project) -> Result<Id>;
-    fn update_project(&self, p: &Project) -> Result<()>;
-    fn projects(&self) -> Result<Vec<Project>>;
+    fn set_target(&self, domain: &str, target: u32) -> Result<()>;
+    /// Every domain's target, by domain name.
+    fn targets(&self) -> Result<Vec<(String, u32)>>;
 
-    // tasks
-    fn insert_task(&self, t: &Task) -> Result<Id>;
-    fn update_task(&self, t: &Task) -> Result<()>;
-    fn task(&self, id: Id) -> Result<Option<Task>>;
-    /// All tasks, or those of one project.
-    fn tasks(&self, project_id: Option<Id>) -> Result<Vec<Task>>;
-
-    // sessions and their events
-    fn insert_session(&self, s: &Session) -> Result<Id>;
-    fn session(&self, id: Id) -> Result<Option<Session>>;
-    fn latest_session(&self) -> Result<Option<Session>>;
-    /// Sessions created at or after `since`, oldest first.
-    fn sessions_since(&self, since: Ts) -> Result<Vec<Session>>;
-    fn append_event(&self, session_id: Id, ev: &Event) -> Result<()>;
-    fn events(&self, session_id: Id) -> Result<Vec<Event>>;
-    /// Events of all sessions created at or after `since`, ordered by session then time.
-    fn events_since(&self, since: Ts) -> Result<Vec<(Id, Event)>>;
-    /// Time of the last event of any session in the domain.
-    fn last_activity(&self, domain_id: Id) -> Result<Option<Ts>>;
-
-    // per-day targets
-    fn set_daily_target(&self, domain_id: Id, day: &str, target_fu: Option<u32>) -> Result<()>;
-    fn daily_target(&self, domain_id: Id, day: &str) -> Result<Option<u32>>;
-
-    // logs, reports, agent transcript
-    fn insert_log(&self, l: &LogEntry) -> Result<Id>;
-    fn logs(&self, session_id: Id) -> Result<Vec<LogEntry>>;
-    fn insert_report(&self, r: &Report) -> Result<Id>;
-    fn update_report(&self, r: &Report) -> Result<()>;
-    fn report(&self, id: Id) -> Result<Option<Report>>;
-    fn report_for_session(&self, session_id: Id) -> Result<Option<Report>>;
-    fn append_agent_turn(&self, report_id: Id, turn: &AgentTurn) -> Result<()>;
-    fn agent_turns(&self, report_id: Id) -> Result<Vec<AgentTurn>>;
-    /// Reports of sessions in `domain_id` written before `before`, newest first.
-    fn recent_reports(&self, domain_id: Id, before: Ts, limit: usize) -> Result<Vec<Report>>;
-
-    // trends
-    fn insert_trend(&self, t: &Trend) -> Result<Id>;
-    /// Newest first. With a domain: that domain's trends plus those without a domain.
-    fn trends(&self, domain_id: Option<Id>, limit: usize) -> Result<Vec<Trend>>;
-
-    // mentions and tags
-    fn set_mentions(&self, src: SrcType, src_id: Id, mentions: &[Mention]) -> Result<()>;
-    fn add_tags(&self, src: SrcType, src_id: Id, tags: &[String], source: TagSource, at: Ts) -> Result<()>;
-    fn tags_of(&self, src: SrcType, src_id: Id) -> Result<Vec<(String, TagSource)>>;
-    /// Tag counts since `since`, most used first.
-    fn tag_counts(&self, since: Ts) -> Result<Vec<(String, TagSource, u32)>>;
-    /// Most recent focus per project/task (from sessions and mentions), newest first.
-    fn recency(&self) -> Result<Vec<Recency>>;
-
-    // settings
     fn setting(&self, key: &str) -> Result<Option<String>>;
     fn set_setting(&self, key: &str, value: Option<&str>) -> Result<()>;
 }
