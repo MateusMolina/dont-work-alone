@@ -4,10 +4,17 @@ This document specifies `dwa status --json`: the present @state in one JSON obje
 
 [:req #status-json]
     `dwa status --json` MUST print one JSON object with exactly these keys:
-    - `active`: `null` when no @work-session is active, otherwise an object with the keys `goal`, `expectation`, `domain`, `project` and `task` (each `null` when it has none), `units` (the number of its @work-unit|pl, the running one included), and `unit`: `null` when no @work-unit is running, otherwise an object with `minutes` (its length in whole minutes, rounded down), `due` (whether its length is at least the @due-length) and `due_minutes` (the whole minutes since its length reached the @due-length, or `0`);
+    - `active`: `null` when no @work-session is active, otherwise an object as @status-active gives it;
     - `today`: an array with one object per @known-domain, ordered by name, and after them one for no @domain when a @work-unit counts for the current @day in none (@unit-count) or the active @work-session is in none, each as @status-today gives it;
     - `awaiting_result`: the @goal of the @work-session that ended most recently without a @result, or `null` when there is none;
     - `quiet_until`: the end of the current @quiet span as a @timestamp, or `null` when dwa is not @quiet.
+
+[:req #status-active]
+    The object `active` in @status-json MUST have exactly these keys, for the active @work-session:
+    - `goal`, `expectation`, `domain`, `project` and `task`: its own, each `null` when it has none;
+    - `units`: the number of its @work-unit|pl, the running one included;
+    - `unit`: `null` when no @work-unit runs, otherwise an object with `minutes` (its length in whole minutes, rounded down), `extension` (its @extension), `due` (whether it is @due) and `due_minutes` (the whole minutes, rounded down, by which its length exceeds the @due-length plus its @extension, or `0`);
+    - `pause`: `null` while a @work-unit runs, otherwise an object with `minutes` (the length of its @pause in whole minutes, rounded down), `extension` (its @extension), `over` (whether it is @over) and `over_minutes` (the whole minutes, rounded down, by which its length exceeds the @pause-length plus its @extension, or `0`).
 
 [:req #status-today]
     Each object of `today` in @status-json MUST have exactly these keys, for its @domain, or for no @domain:

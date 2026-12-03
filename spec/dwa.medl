@@ -30,7 +30,7 @@ Each component has a document of its own, which states its concepts and its inte
 Four principles steer every change to the specification.
 They are rationale, not requirements.
 
-- **The body sets the pause.** A pause falls due after a @due-length of focused work, which is what the @person's body needs, not what the timer allows. dwa says when a pause is due and records the time spent; it never ends a @work-unit by itself.
+- **The body sets the pause.** A @work-unit becomes @due when it has lasted as long as the @person meant it to, which is what their body needs, not what the timer allows: the @person may give one @work-unit or @pause more time or less, and the timer moves nothing by itself. dwa says when a @work-unit is @due and records the time spent; it never ends a @work-unit by itself.
 - **References, not copies.** What a @work-session works on lives in its @project: its issues, its text, its history. dwa keeps only a reference to it, so nothing it holds can drift from the repository.
 - **Nothing needs an agent.** Whatever an @agent can do with dwa, the @person can do with the same command, and dwa runs with no @agent at all.
 - **A target is a plan, not a verdict.** dwa shows what was done beside what was meant, and never counts a shortfall against the @person: no streaks, no deficits carried over, and a @domain may have no @target at all.
@@ -42,7 +42,7 @@ They are rationale, not requirements.
     The one human whose time dwa records.
 
 [:def #state] State
-    What dwa records: its @work-session|pl and their @work-unit|pl, the @domain of each @project, the @strategy, @default-target and @target|pl of each @domain, and the settings of the @person.
+    What dwa records: its @work-session|pl and their @work-unit|pl, the @domain of each @project, the @extension of each @work-unit and @pause, the @strategy, @default-target and @target|pl of each @domain, and the settings of the @person.
 
 [:def #frontend] Frontend
     A program that shows or changes the @state: the command line, the terminal interface, a status line.
@@ -69,10 +69,10 @@ They are rationale, not requirements.
 [#settings]
 
 [:req #setting-defaults]
-    The @due-length MUST be 45 minutes, and the day-start hour of a @day 4, until the @person sets another.
+    The @due-length MUST be 45 minutes, the @pause-length 10 minutes, and the day-start hour of a @day 4, until the @person sets another.
 
 [:req #setting-set]
-    `dwa config set due-length <minutes>` MUST set the @due-length, and `dwa config set day-start <hour>` the day-start hour, for every later command.
+    `dwa config set due-length <minutes>` MUST set the @due-length, `dwa config set pause-length <minutes>` the @pause-length, and `dwa config set day-start <hour>` the day-start hour, for every later command.
 
 ## Shared state
 [#shared]

@@ -19,7 +19,8 @@ They are rationale: each requirement of the specification should serve at least 
 [:usecase #uc-body] The body sets the pause
     After about 45 minutes of focus the @person should pause, because their body needs it.
     Some @work-unit|pl end earlier, when the work reaches a natural stop; some go on longer, when the @person is deep in it and decides to.
-    dwa tells them when a pause is due and keeps telling them, but never cuts the @work-unit short, and records the time actually spent.
+    dwa tells them when a @work-unit is @due and keeps telling them until they pause or give it more time, but never cuts it short, and records the time actually spent.
+    When the @pause is @over, dwa tells them that too, and offers the next @work-unit or the end of the @work-session.
 
 [:usecase #uc-expect] Expect, then compare
     Before a @work-session the @person writes in a line or two what they expect it to produce or find; afterwards, what it did produce and how that differs.

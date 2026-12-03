@@ -51,7 +51,7 @@ Having to state an @expectation is the moment the @person notices they started w
     When `dwa start` fails because a @work-session is active (@start-one), an @agent MUST name that @work-session's @goal and ask the @person whether to end it.
 
 [:req #agent-due]
-    When `dwa status --json` shows the running @work-unit `due`, an @agent MUST say, once for that @work-unit and in its next message, that a pause has been due and for how many minutes, and offer to end the @work-unit.
+    When `dwa status --json` shows the running @work-unit `due`, an @agent MUST say, once each time it becomes @due and in its next message, that it has been @due and for how many minutes, and offer to end the @work-unit.
 
 [:req #agent-new-project]
     Before starting a @work-session in a @project that `dwa projects --json` does not list (@project-show names the @folder-project), an @agent MUST offer to put the @project in a @domain, naming the @known-domain|pl, and put it in the @domain the @person names, or in none when they name none.

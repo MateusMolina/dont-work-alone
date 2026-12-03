@@ -1,6 +1,6 @@
 # dwa — work sessions
 
-This document specifies the @work-session|pl in which the @person works: each under a @goal, with an @expectation and, once it ends, a @result, and made of @work-unit|pl with pauses between them.
+This document specifies the @work-session|pl in which the @person works: each under a @goal, with an @expectation and, once it ends, a @result, and made of @work-unit|pl with @pause|pl between them.
 
 ## Concepts
 [#concepts]
@@ -10,7 +10,22 @@ This document specifies the @work-session|pl in which the @person works: each un
     It is running from the moment it starts until it ends; its length is the time from its start to its end, or to the present while it runs.
 
 [:def #due-length] Due Length
-    The length of a @work-unit after which a pause is due.
+    The time a @work-unit is meant to last, before any @extension.
+
+[:def #pause] Pause
+    The span of an active @work-session from the end of one of its @work-unit|pl until the next starts; its length is the time from that end to the next start, or to the present while it lasts.
+
+[:def #pause-length] Pause Length
+    The time a @pause is meant to last, before any @extension.
+
+[:def #extension] Extension
+    The whole minutes, more or fewer, that `dwa extend` has added to the time a @work-unit or a @pause is meant to last.
+
+[:def #due] Due
+    A running @work-unit is due, and with it a @pause, once its length is at least the @due-length plus its @extension.
+
+[:def #over] Over
+    A @pause is over once its length is at least the @pause-length plus its @extension.
 
 [:def #work-session] Work Session
     One or more @work-unit|pl, one after another with pauses between them, under one @goal and with one @expectation.
@@ -51,6 +66,17 @@ This document specifies the @work-session|pl in which the @person works: each un
 
 [:req #unit-open-ended]
     A running @work-unit MUST keep running until a command ends it, whatever its length.
+
+## Extending a work unit or a pause
+[#extending]
+
+[:req #extend]
+    `dwa extend <minutes>`, `<minutes>` a whole number that may be negative, MUST add it to the @extension of the running @work-unit, or while none runs to that of the active @work-session's @pause.
+
+[:req #extend-fail]
+    `dwa extend` MUST fail when no @work-session is active, when `<minutes>` is not a whole number, or when the @due-length, or while no @work-unit runs the @pause-length, plus the new @extension would be less than one minute.
+
+An @extension is for the one @work-unit or @pause: the next starts from the @due-length or the @pause-length again.
 
 ## Ending a work session
 [#ending]

@@ -8,43 +8,85 @@ This document specifies the @pane: the terminal interface the @person keeps open
 [:def #pane] Pane
     The @frontend that `dwa` opens in a terminal when run with no arguments.
 
-## Today
-[#today]
+[:def #domains-menu] Domains Menu
+    A panel that floats over the right of the @pane and holds the lines of today (@menu-lines), one of them selected.
 
-[:req #pane-today]
-    The @pane MUST show one line for each object of `today` in @status-json, in its order, starting with its `domain`, or `(none)` for no @domain.
-
-[:req #pane-circles]
-    After the name, a line of today in the @pane MUST show a `●` for each @work-unit that counts in it for the current @day, in one group per number of `sessions` (@status-today), the groups separated by one space, leaving out every group that holds neither a `●` nor a `◐` (@pane-running).
-
-[:req #pane-running]
-    While a @work-unit of the active @work-session runs, the line of its @domain, or of no @domain, MUST show a `◐` at the end of that @work-session's group.
-
-[:req #pane-to-go]
-    A line with a `target` MUST show, after the groups and one space, one `○` for each @work-unit by which `done`, with the running @work-unit counted as one when it shows a `◐`, falls short of `target`, and then, after one more space, `done/target`.
-
-[:req #pane-free]
-    The line of a @domain of @strategy `free` in which no @work-unit counts for the current @day MUST show how many @day|pl ago its `last_day` was, or that it has none.
-
-With a @target of 6, three @work-unit|pl in one @work-session, one in the next and a third @work-session's first @work-unit running, the line reads `work ●●● ● ◐ ○ 4/6`.
+[:def #splash] Splash
+    A screen of the @pane, and so no @alert, that takes the place of all the @pane shows but why a key failed (@pane-fail), to say that the running @work-unit is @due or a @pause is @over.
 
 ## Keys
 [#keys]
 
-[:req #pane-select]
-    In the @pane, `↑` and `↓` MUST select a line of today.
+[:req #pane-key-order]
+    A key in the @pane MUST act as the first of these that applies says: while the @pane asks the @person something, it goes into the answer; on a @splash, it does what the @splash offers it for, and any other key only closes the @splash (@splash-close); while the @domains-menu is open, `↑`, `↓`, `+`, `-` and `Enter` do what the requirements of the @domains-menu say; and otherwise a key does what the other requirements of this section say.
 
-[:req #pane-target-keys]
-    In the @pane, on the line of a @domain of @strategy `daily`, `+` MUST set its @target on the current @day (@target-today) to one more than it has, or to 1 when it has none, and `-` to one less when it is above 0; on any other line, and for `-` at 0 or none, they MUST change nothing.
+[:req #pane-keys]
+    In the @pane, while a @work-session is active, `x` MUST end the running @work-unit (@unit-stop), `u` MUST start the next one (@unit-start), and `e` MUST ask for a @result and end the active @work-session with it (@end-result), or without one when the answer is empty (@end).
 
-[:req #pane-domain-key]
-    In the @pane, `d` MUST ask for a @domain and put in it (@project-domain-set) the @project of the active @work-session, or, when none is active, the @folder-project of the folder the @pane runs in.
+[:req #pane-extend]
+    In the @pane, while the @domains-menu is closed, `+` and `-` MUST extend the running @work-unit, or while none runs the active @work-session's @pause, by 5 minutes and by -5 (@extend).
 
 [:req #pane-start]
     In the @pane, while no @work-session is active, `s` MUST ask for a @goal, an @expectation, a @task-ref and a @project, and start a @work-session with them as `dwa start` does, an empty @project giving the @folder-project of the folder the @pane runs in.
 
 [:req #pane-fail]
-    When what a key of the @pane does fails as its command would (@cmd-exit), the @pane MUST show why and leave the @state unchanged.
+    When what a key of the @pane does fails as its command would (@cmd-exit), or the @pane cannot yet write the @state, the @pane MUST show why and leave the @state unchanged.
 
-How the @pane shows the active @work-session, and its keys for the other commands, such as ending a @work-unit or a @work-session, are left to the implementation.
+How the @pane shows the active @work-session, and its other keys, such as for a @result given later or for @quiet, are left to the implementation.
+
+## Domains menu
+[#menu]
+
+[:req #menu-default]
+    The @domains-menu MUST be open when the @pane opens while no @work-session is active, open when the active @work-session ends, and close when a @work-session starts.
+
+[:req #menu-toggle]
+    Between those moments, the @domains-menu MUST stay as it is but for `d`, which MUST open it when it is closed and close it when it is open.
+
+While a @work-session is active the @pane is for it, and today's lines are a `d` away; while none is, they are what the @pane shows first.
+
+[:req #menu-lines]
+    The @domains-menu MUST show one line for each object of `today` in @status-json, in its order, starting with its `domain`, or `(none)` for no @domain.
+
+[:req #menu-circles]
+    After the name, a line of the @domains-menu MUST show a `●` for each @work-unit that counts in it for the current @day, in one group per number of `sessions` (@status-today), the groups separated by one space, leaving out every group that holds neither a `●` nor a `◐` (@menu-running).
+
+[:req #menu-running]
+    While a @work-unit of the active @work-session runs, the line of its @domain, or of no @domain, MUST show a `◐` at the end of that @work-session's group.
+
+[:req #menu-to-go]
+    A line with a `target` MUST show, after the groups and one space, one `○` for each @work-unit by which `done`, with the running @work-unit counted as one when it shows a `◐`, falls short of `target`, and then, after one more space, `done/target`.
+
+[:req #menu-free]
+    The line of a @domain of @strategy `free` in which no @work-unit counts for the current @day MUST show how many @day|pl ago its `last_day` was, or that it has none.
+
+With a @target of 6, three @work-unit|pl in one @work-session, one in the next and a third @work-session's first @work-unit running, the line reads `work ●●● ● ◐ ○ 4/6`.
+
+[:req #menu-select]
+    While the @domains-menu is open, `↑` and `↓` MUST select a line of it.
+
+[:req #menu-target-keys]
+    While the @domains-menu is open, on the line of a @domain of @strategy `daily`, `+` MUST set its @target on the current @day (@target-today) to one more than it has, or to 1 when it has none, and `-` to one less when it is above 0; on any other line, and for `-` at 0 or none, they MUST change nothing.
+
+[:req #menu-project]
+    While the @domains-menu is open, `Enter` MUST ask for a @domain, offering the selected one as the answer, and put in the @domain given (@project-domain-set) the @project of the active @work-session, or, when none is active, the @folder-project of the folder the @pane runs in.
+
+## Splash
+[#splash-screen]
+
+[:req #splash-due]
+    While the running @work-unit is @due, the @pane MUST show a @splash, but as @splash-hold says, with the @goal of its @work-session, the @work-unit's length and `due_minutes` (@status-active), offering `x` and `+` (@pane-keys, @pane-extend).
+
+[:req #splash-over]
+    While the active @work-session's @pause is @over, the @pane MUST show a @splash, but as @splash-hold says, with the @goal of the @work-session, the @pause's length and `over_minutes` (@status-active), offering `u`, `e` and `+` (@pane-keys, @pane-extend).
+
+[:req #splash-hold]
+    The @pane MUST NOT show a @splash while it asks the @person something, nor, while the @pane stays open, one the @person closed in it, for the same @work-unit or @pause, whose @extension has not changed since.
+
+[:req #splash-close]
+    On a @splash, a key it does not offer MUST close it in that @pane and leave the @state unchanged.
+
+A @splash goes away by itself when what it says no longer holds, as when an @agent ends the @work-unit or the @person starts the next one from another @frontend: it shows only while it holds.
+Once a @splash shows, the time it reports is up, so it offers `+` but not `-`: shortening is for before, with `-` in the @pane or `dwa extend` with fewer minutes.
+
 No conformance case can drive the @pane, so a person's inspection covers the requirements of this document.
