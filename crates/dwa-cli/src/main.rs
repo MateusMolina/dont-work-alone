@@ -77,9 +77,6 @@ pub enum Cmd {
         /// As JSON, for scripts and agents
         #[arg(long)]
         json: bool,
-        /// `plain` or `tmux` (one line, for status bars)
-        #[arg(long, short, default_value = "plain")]
-        format: status::Format,
     },
     /// Work sessions started in a range of days
     Sessions {

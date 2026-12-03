@@ -24,7 +24,7 @@ dwa stop               # end the work unit: take a pause
 dwa unit               # start the next one
 dwa end --result "Two of three held; they assume no network at all"
 dwa result "..."       # or add the result later
-dwa status             # one line; --json for scripts, agents and status lines
+dwa status             # the state in one line; --json for scripts and agents
 dwa                    # the terminal interface
 ```
 
@@ -43,6 +43,13 @@ dwa                    # the terminal interface
 
 `s` start · `x` stop the unit · `u` next unit · `e` end · `r` add a result · `z` quiet for an
 hour · `q` quit. It reads the state every second, so it shows what other panes and agents did.
+
+## Status lines
+
+dwa ships none. `dwa status --json` gives everything one is built from: the active session (goal,
+expectation, domain, project, task, units, and the running unit's minutes and whether a pause is
+due), today's work units and targets per domain, the goal of a session still awaiting its result,
+and the end of a quiet period. Its keys are fixed by `@session/status-json`.
 
 ## Where the state lives
 
@@ -64,8 +71,6 @@ changes are kept on both sides until `dwa sync resolve --keep local|remote`.
 
 ```tmux
 bind D split-window -h -l 38 dwa
-set -g status-interval 5
-set -g status-right '#(dwa status -f tmux) '
 set -g monitor-bell on
 set -g bell-action other
 ```
@@ -82,8 +87,6 @@ The repository is a plugin marketplace. Its plugin `dwa` (in [`claude/`](claude)
 claude plugin marketplace add MateusMolina/dont-work-alone   # or the path of a checkout
 claude plugin install dwa@dont-work-alone
 ```
-
-For the status line, print `dwa status` (the same line as tmux) from your status line script.
 
 ## Layout
 

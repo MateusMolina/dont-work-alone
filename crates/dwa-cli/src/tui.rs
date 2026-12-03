@@ -201,7 +201,7 @@ fn draw(f: &mut Frame, app: &App) {
             _ => {}
         }
     }
-    let title = app.status.as_ref().map(|st| status::render(st, false)).unwrap_or_default();
+    let title = app.status.as_ref().map(status::render).unwrap_or_default();
     f.render_widget(
         Paragraph::new(lines).wrap(Wrap { trim: false }).block(Block::bordered().title(" dwa ").title_bottom(Line::from(Span::styled(title, dim)))),
         main,

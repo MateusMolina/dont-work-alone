@@ -108,11 +108,11 @@ pub fn run(svc: &Svc, cmd: Cmd) -> Result<()> {
                 println!("quiet until {}", rfc3339(svc.clock(), until));
             }
         }
-        Cmd::Status { json, format } => {
+        Cmd::Status { json } => {
             if json {
                 print_json(&svc.status_json()?);
             } else {
-                println!("{}", status::line(svc, format)?);
+                println!("{}", status::line(svc)?);
             }
         }
         Cmd::Sessions { from, to, json } => {
