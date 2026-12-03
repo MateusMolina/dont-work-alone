@@ -1,0 +1,24 @@
+# dwa — alerts and quiet
+
+This document specifies how dwa draws the @person's attention, and the @quiet in which it does not.
+
+## Concepts
+[#concepts]
+
+[:def #alert] Alert
+    A sound or a pop-up by which dwa draws the @person's attention, such as when a pause falls due.
+
+[:def #quiet] Quiet
+    The span during which dwa gives no @alert, from the moment the @person asks for it until the time they give.
+
+## Quiet
+[#quiet-mode]
+
+[:req #quiet-set]
+    `dwa quiet <minutes>` MUST make dwa @quiet until that many minutes from the present, and `dwa quiet off` MUST end the current @quiet span.
+
+[:req #quiet-silent]
+    While dwa is @quiet, it MUST give no @alert.
+
+What dwa shows in a @frontend is no @alert, so the @person still sees a pause fall due while dwa is @quiet.
+No conformance case can hear a sound or see a pop-up, so a person's inspection covers @quiet-silent.

@@ -1,0 +1,19 @@
+# dwa — reports
+
+This document specifies what dwa hands out about past work: the @work-session|pl of a range of @day|pl, and the time spent per @project and @task-ref.
+
+## Past work sessions
+[#past]
+
+[:req #sessions-list]
+    `dwa sessions --from <day> --to <day> --json` MUST print a JSON array with one object per @work-session that started on a @day in that range, ordered by start, each with the keys `start` (a @timestamp), `domain` (`null` for none), `project`, `task`, `goal`, `expectation`, `result` (`null` for none), `units` (the number of its @work-unit|pl) and `minutes` (the total length of those that have ended, in whole minutes, rounded down).
+
+dwa hands out the record; reviewing it, comparing each @expectation with its @result and finding patterns, is the work of the @person or of an @agent they ask (@reviews).
+
+## Time spent
+[#time]
+
+[:req #time-report]
+    `dwa time --from <day> --to <day> --json` MUST print a JSON array with one object per @project, ordered by name with no @project last, of the @work-unit|pl that have ended and started on a @day in that range, each with the keys `project` (`null` for none), `minutes` (the total length of those @work-unit|pl in whole minutes, rounded down) and `tasks`: an array with one object per @task-ref, ordered by it with none last, with the keys `task` (`null` for none) and `minutes`.
+
+dwa keeps every @work-unit with its start, end and @work-session, so other reports, such as an export for billing, can be added without changing what is recorded.

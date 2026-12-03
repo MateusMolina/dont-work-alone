@@ -1,0 +1,70 @@
+# dwa — domains and targets
+
+This document specifies the @domain|pl the @person groups their @project|pl in for counting, the @strategy by which each @domain counts a @day, and the @target it has for a @day.
+
+## Concepts
+[#concepts]
+
+[:def #domain] Domain
+    A group of @project|pl whose @work-unit|pl the @person counts together, such as work or music, named by a text.
+
+[:def #known-domain] Known Domain
+    A @domain whose @strategy, @default-target or @target on the current @day a command has set, or that a @project or a @work-session is in.
+
+[:def #strategy] Strategy
+    How a @domain counts its @work-unit|pl on a @day: `daily` or `free` (@targets).
+
+[:def #default-target] Default Target
+    The @target the @person means a @domain to have on a usual @day.
+
+[:def #target] Target
+    The number of @work-unit|pl the @person means to complete in a @domain on one @day.
+
+A @target counts @work-unit|pl, not @work-session|pl: it budgets time, and a @work-session can hold one @work-unit or many.
+What a @work-session produced is its @result; how many @work-session|pl a @day held shows in how its @work-unit|pl group (@status-today).
+
+## The domain of a work session
+[#domain-of-session]
+
+[:req #session-domain]
+    A @work-session MUST start in the @domain its @project is in at that moment, or in none when that @project is in none or it records no @project.
+
+[:req #session-domain-switch]
+    When a @project is put in another @domain, or in none (@project-domain-set), the active @work-session of that @project MUST move with it, and every @work-session of it that has ended MUST stay in the @domain it was in.
+
+A @work-session that has ended keeps its @domain, so moving a finished side project into another @domain does not rewrite the @day|pl it was counted on; the active one moves, so a wrong @domain can be put right mid-session.
+
+## Counting work units
+[#counting]
+
+[:req #unit-count]
+    A @work-unit that has ended MUST count for the @day it started on, in its @work-session's @domain, or in none when that @work-session is in none.
+
+## Strategies and targets
+[#targets]
+
+[:req #domain-name]
+    `dwa target` and `dwa strategy` MUST fail for an empty `<domain>`.
+
+[:req #strategy-default]
+    A @domain MUST have the @strategy `daily` until `dwa strategy` sets another.
+
+[:req #strategy-set]
+    `dwa strategy <domain> <strategy>` MUST set the @strategy of that @domain for every later command, and MUST fail when `<strategy>` is neither `daily` nor `free`.
+
+[:req #target-set]
+    `dwa target <domain> <n>` MUST set the @default-target of that @domain.
+
+[:req #target-today]
+    `dwa target <domain> <n> --today` MUST set the @target of that @domain on the current @day, and leave its @default-target as it is.
+
+[:req #target-day]
+    The @target of a @domain of @strategy `daily` on a @day MUST be the one set for that @day (@target-today), or else its @default-target, or else none.
+
+[:req #target-free]
+    A @domain of @strategy `free` MUST have no @target on any @day.
+
+[:req #target-free-set]
+    `dwa target` MUST fail for a @domain of @strategy `free`.
+
+`free` is for a part of life, such as a hobby, where any time given is already enough and a number to keep up with would only discourage (@uc-hobby): dwa shows what was done and how long ago it last was, and nothing to fall short of.

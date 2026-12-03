@@ -1,0 +1,75 @@
+# dwa — agents
+
+This document specifies what an @agent does with dwa: it starts, pauses and ends @work-session|pl for the @person with the commands they use themselves, and reviews past ones with them.
+In this repository the Claude Code plugin in `claude/` implements it: its `/ws` skill and its session-start hook.
+
+## Concepts
+[#concepts]
+
+[:def #agent] Agent
+    A program that acts for the @person in one of their @project|pl with dwa's commands, such as a Claude Code session.
+
+## At the start of an agent session
+[#told]
+
+[:req #agent-told]
+    Every new @agent session MUST be told what `dwa status --json` prints, and that a @work-session starts only with a @goal and an @expectation the @person stated.
+
+[:req #agent-told-quiet]
+    When dwa is missing or `dwa status --json` fails, a new @agent session MUST start as it would without dwa: told nothing about it, and shown no error.
+
+## The person's words
+[#words]
+
+[:req #agent-own-words]
+    An @agent MUST NOT write a @goal, an @expectation or a @result for the @person: each is the @person's own text, which the @agent passes on as they stated it.
+
+[:req #agent-ask-expectation]
+    An @agent asked to start a @work-session MUST NOT start it until the @person has stated both its @goal and its @expectation, and MUST ask for whichever is missing.
+
+[:req #agent-ask-result]
+    An @agent asked to end a @work-session MUST ask for its @result, showing its @expectation, and MUST end it without one when the @person would rather give it later (@result-later).
+
+Having to state an @expectation is the moment the @person notices they started without a plan (@uc-expect), so an @agent never supplies one.
+
+## Acting for the person
+[#acting]
+
+[:req #agent-commands]
+    An @agent MUST do with dwa's commands what the @person asks of dwa, and MUST NOT change the @state unasked.
+
+[:req #agent-errors]
+    When a dwa command fails, an @agent MUST tell the @person why, as dwa printed it.
+
+[:req #agent-folder]
+    An @agent MUST run `dwa start` in the folder of the @project it acts in, unless the @person names another @project.
+
+[:req #agent-task]
+    When the @person names a @task-ref for a @work-session, an @agent SHOULD pass it with `--task`.
+
+[:req #agent-one-session]
+    When `dwa start` fails because a @work-session is active (@start-one), an @agent MUST name that @work-session's @goal and ask the @person whether to end it.
+
+[:req #agent-due]
+    When `dwa status --json` shows the running @work-unit `due`, an @agent MUST say, once for that @work-unit and in its next message, that a pause has been due and for how many minutes, and offer to end the @work-unit.
+
+[:req #agent-new-project]
+    Before starting a @work-session in a @project that `dwa projects --json` does not list (@project-show names the @folder-project), an @agent MUST offer to put the @project in a @domain, naming the @known-domain|pl, and put it in the @domain the @person names, or in none when they name none.
+
+## Reviews
+[#reviews]
+
+[:req #agent-review]
+    Asked to review the @work-session|pl of a range of @day|pl, or of the current @day when the @person names none, an @agent MUST set each one's @expectation beside its @result and name the gap between them.
+
+[:req #agent-review-missing]
+    A review MUST list the @work-session|pl of its range that have no @result, and ask the @person for each, the most recent first (@result-later).
+
+[:req #agent-review-time]
+    A review MUST show the time spent per @project and @task-ref in its range (@time-report).
+
+[:req #agent-review-patterns]
+    A review MUST name at most three patterns across its @work-session|pl, each with the @work-session|pl that show it, and MUST NOT grade the @work-session|pl or the @person.
+
+The review is the @person's to draw conclusions from (@uc-expect): the @agent presents, it does not judge.
+No conformance case can drive an @agent, so a person's inspection covers the requirements of this document.

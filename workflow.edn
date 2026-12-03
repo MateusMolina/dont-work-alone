@@ -6,7 +6,7 @@
 {:areas {:spec ["spec/*.medl"]
          :test ["test/corpus/**"]
          :inspection ["test/inspections.medl"]
-         :impl ["crates/**"]}
+         :impl ["crates/**" "claude/**"]}
  ;; implementation tests per part of the impl area (@workflow/impl-test-run)
  :impl-tests {"crates/**" "cargo test --workspace && bb corpus"}
  ;; how history marks a change made by an agent (@workflow/spec-human)

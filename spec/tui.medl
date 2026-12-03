@@ -1,0 +1,50 @@
+# dwa — the pane
+
+This document specifies the @pane: the terminal interface the @person keeps open beside their @agent sessions.
+
+## Concepts
+[#concepts]
+
+[:def #pane] Pane
+    The @frontend that `dwa` opens in a terminal when run with no arguments.
+
+## Today
+[#today]
+
+[:req #pane-today]
+    The @pane MUST show one line for each object of `today` in @status-json, in its order, starting with its `domain`, or `(none)` for no @domain.
+
+[:req #pane-circles]
+    After the name, a line of today in the @pane MUST show a `●` for each @work-unit that counts in it for the current @day, in one group per number of `sessions` (@status-today), the groups separated by one space, leaving out every group that holds neither a `●` nor a `◐` (@pane-running).
+
+[:req #pane-running]
+    While a @work-unit of the active @work-session runs, the line of its @domain, or of no @domain, MUST show a `◐` at the end of that @work-session's group.
+
+[:req #pane-to-go]
+    A line with a `target` MUST show, after the groups and one space, one `○` for each @work-unit by which `done`, with the running @work-unit counted as one when it shows a `◐`, falls short of `target`, and then, after one more space, `done/target`.
+
+[:req #pane-free]
+    The line of a @domain of @strategy `free` in which no @work-unit counts for the current @day MUST show how many @day|pl ago its `last_day` was, or that it has none.
+
+With a @target of 6, three @work-unit|pl in one @work-session, one in the next and a third @work-session's first @work-unit running, the line reads `work ●●● ● ◐ ○ 4/6`.
+
+## Keys
+[#keys]
+
+[:req #pane-select]
+    In the @pane, `↑` and `↓` MUST select a line of today.
+
+[:req #pane-target-keys]
+    In the @pane, on the line of a @domain of @strategy `daily`, `+` MUST set its @target on the current @day (@target-today) to one more than it has, or to 1 when it has none, and `-` to one less when it is above 0; on any other line, and for `-` at 0 or none, they MUST change nothing.
+
+[:req #pane-domain-key]
+    In the @pane, `d` MUST ask for a @domain and put in it (@project-domain-set) the @project of the active @work-session, or, when none is active, the @folder-project of the folder the @pane runs in.
+
+[:req #pane-start]
+    In the @pane, while no @work-session is active, `s` MUST ask for a @goal, an @expectation, a @task-ref and a @project, and start a @work-session with them as `dwa start` does, an empty @project giving the @folder-project of the folder the @pane runs in.
+
+[:req #pane-fail]
+    When what a key of the @pane does fails as its command would (@cmd-exit), the @pane MUST show why and leave the @state unchanged.
+
+How the @pane shows the active @work-session, and its keys for the other commands, such as ending a @work-unit or a @work-session, are left to the implementation.
+No conformance case can drive the @pane, so a person's inspection covers the requirements of this document.

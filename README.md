@@ -49,7 +49,7 @@ hour · `q` quit. It reads the state every second, so it shows what other panes 
 dwa ships none. `dwa status --json` gives everything one is built from: the active session (goal,
 expectation, domain, project, task, units, and the running unit's minutes and whether a pause is
 due), today's work units and targets per domain, the goal of a session still awaiting its result,
-and the end of a quiet period. Its keys are fixed by `@session/status-json`.
+and the end of a quiet period. Its keys are fixed by `@status/status-json`.
 
 ## Where the state lives
 
@@ -91,7 +91,7 @@ claude plugin install dwa@dont-work-alone
 ## Layout
 
 ```
-spec/                  the specification (session.medl, usecases.medl) and the workflow (process/)
+spec/                  the specification, one document per component (dwa.medl lists them), and the workflow (process/)
 test/corpus/           the conformance corpus: cases.edn per section, run by tools/corpus.clj
 crates/dwa-core        work sessions, units, days, reports (no I/O)
 crates/dwa-store       the SQLite store

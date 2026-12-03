@@ -1,48 +1,9 @@
 # dwa — work sessions
 
-This document specifies how dwa records the time a @person gives to their work: @work-unit|pl grouped into @work-session|pl, each with a @goal, an @expectation and a @result, counted against a @target for each @day.
-dwa is one shared @state.
-The @person, and every agent acting for them, read and change it with the same commands, from any folder, and every @frontend shows the same @state.
-
-The keywords `MUST`, `MUST NOT`, `SHOULD`, `SHOULD NOT` and `MAY` are used as in RFC 2119.
-Only requirements are normative; everything else here is rationale.
-
-## Principles
-[#principles]
-
-Three principles steer every change to this document.
-They are rationale, not requirements.
-
-- **The body sets the pause.** A pause falls due after a @due-length of focused work, which is what the @person's body needs, not what the timer allows. dwa says when a pause is due and records the time spent; it never ends a @work-unit by itself.
-- **References, not copies.** What a @work-session works on lives in its @project: its issues, its text, its history. dwa keeps only a reference to it, so nothing it holds can drift from the repository.
-- **Nothing needs an agent.** Whatever an agent, such as a Claude session in one of the @person's repositories, can do with dwa, the @person can do with the same command, and dwa runs with no agent at all.
+This document specifies the @work-session|pl in which the @person works: each under a @goal, with an @expectation and, once it ends, a @result, and made of @work-unit|pl with pauses between them.
 
 ## Concepts
 [#concepts]
-
-[:def #person] Person
-    The one human whose time dwa records.
-
-[:def #state] State
-    What dwa records: its @work-session|pl, their @work-unit|pl, and the settings and @target|pl of the @person.
-
-[:def #frontend] Frontend
-    A program that shows or changes the @state: the command line, the terminal interface, a status line.
-
-[:def #project] Project
-    A git repository, by the name @project-name gives it.
-
-[:def #task-ref] Task Reference
-    A text that names what in a @project a @work-session works on, such as `dependable-i40#1` for an issue.
-
-[:def #domain] Domain
-    A part of the @person's life that their time is budgeted by, such as work or music, named by a text.
-
-[:def #local-time] Local Time
-    The time of day and date at which dwa takes the present to be, in the offset @test-local gives.
-
-[:def #day] Day
-    The span of @local-time from one day-start hour to the next.
 
 [:def #work-unit] Work Unit
     A span of focused work in a @work-session.
@@ -52,7 +13,7 @@ They are rationale, not requirements.
     The length of a @work-unit after which a pause is due.
 
 [:def #work-session] Work Session
-    One or more @work-unit|pl, one after another with pauses between them, in one @domain, under one @goal and with one @expectation.
+    One or more @work-unit|pl, one after another with pauses between them, under one @goal and with one @expectation.
     It is active from the moment it starts until it ends.
 
 [:def #goal] Goal
@@ -63,24 +24,6 @@ They are rationale, not requirements.
 
 [:def #result] Result
     What a @work-session produced or found, and how that differs from its @expectation.
-
-[:def #target] Target
-    The number of @work-unit|pl the @person means to complete in a @domain on each @day.
-
-[:def #alert] Alert
-    A sound or a pop-up by which dwa draws the @person's attention, such as when a pause falls due.
-
-[:def #quiet] Quiet
-    The span during which dwa gives no @alert, from the moment the @person asks for it until the time they give.
-
-## Commands
-[#commands]
-
-[:req #cmd-exit]
-    A command MUST exit with status 0 when it succeeds, and with a non-zero status, after printing why, when it fails.
-
-[:req #cmd-atomic]
-    A command that fails MUST leave the @state unchanged.
 
 ## Starting a work session
 [#starting]
@@ -93,18 +36,6 @@ They are rationale, not requirements.
 
 [:req #start-one]
     `dwa start` MUST fail while a @work-session is active, and print that @work-session's @goal.
-
-[:req #start-domain]
-    A @work-session MUST be in the @domain given with `--domain`, or in the @domain `work` when none is given.
-
-[:req #start-project]
-    A @work-session MUST record the @project given with `--project`; without it, the @project of the innermost git repository that holds the working directory; and none when no repository holds it.
-
-[:req #project-name]
-    The name of a repository's @project MUST be the last two path segments of the URL of its remote `origin`, joined by `/` and without a `.git` suffix, for HTTPS, SSH and `host:path` URLs alike, or the name of its root folder when it has no remote `origin`.
-
-[:req #start-task]
-    A @work-session MUST record the @task-ref given with `--task` exactly as given, and none when it is missing or empty.
 
 ## Work units
 [#units]
@@ -121,9 +52,6 @@ They are rationale, not requirements.
 [:req #unit-open-ended]
     A running @work-unit MUST keep running until a command ends it, whatever its length.
 
-[:req #unit-count]
-    A @work-unit that has ended MUST count towards the @target of its @work-session's @domain on the @day it started.
-
 ## Ending a work session
 [#ending]
 
@@ -135,76 +63,3 @@ They are rationale, not requirements.
 
 [:req #result-later]
     `dwa result <result>` MUST record that @result for the @work-session that ended most recently without one, and MUST fail when there is none.
-
-## Settings
-[#settings]
-
-[:req #setting-defaults]
-    The @due-length MUST be 45 minutes, and the day-start hour of a @day 4, until the @person sets another.
-
-[:req #setting-set]
-    `dwa config set due-length <minutes>` MUST set the @due-length, and `dwa config set day-start <hour>` the day-start hour, for every later command.
-
-[:req #target-set]
-    `dwa target <domain> <n>` MUST set the @target of that @domain for every @day until it is set again.
-
-## Status
-[#status]
-
-[:req #status-json]
-    `dwa status --json` MUST print one JSON object with exactly these keys:
-    - `active`: `null` when no @work-session is active, otherwise an object with the keys `goal`, `expectation`, `domain`, `project` and `task` (`null` when it has none), `units` (the number of its @work-unit|pl, the running one included), and `unit`: `null` when no @work-unit is running, otherwise an object with `minutes` (its length in whole minutes, rounded down), `due` (whether its length is at least the @due-length) and `due_minutes` (the whole minutes since its length reached the @due-length, or `0`);
-    - `today`: an array with one object per @domain that has a @target or a @work-unit counting towards the current @day (@unit-count), ordered by @domain name, with the keys `domain`, `done` (the number of those @work-unit|pl) and `target` (`null` when it has none);
-    - `awaiting_result`: the @goal of the @work-session that ended most recently without a @result, or `null` when there is none;
-    - `quiet_until`: the end of the current @quiet span in RFC 3339 in @local-time, or `null` when dwa is not @quiet.
-
-## Quiet
-[#quiet-mode]
-
-[:req #quiet-set]
-    `dwa quiet <minutes>` MUST make dwa @quiet until that many minutes from the present, and `dwa quiet off` MUST end the current @quiet span.
-
-[:req #quiet-silent]
-    While dwa is @quiet, it MUST give no @alert.
-
-What dwa shows in a @frontend is no @alert, so the @person still sees a pause fall due while dwa is @quiet.
-No conformance case can hear a sound or see a pop-up, so a person's inspection covers @quiet-silent.
-
-## Past work sessions
-[#past]
-
-[:req #sessions-list]
-    `dwa sessions --from <day> --to <day> --json` MUST print a JSON array with one object per @work-session that started on a @day in that range, ordered by start, each with the keys `start` (in RFC 3339 in @local-time), `domain`, `project`, `task`, `goal`, `expectation`, `result` (`null` for none), `units` (the number of its @work-unit|pl) and `minutes` (the total length of those that have ended, in whole minutes, rounded down).
-
-dwa hands out the record; reviewing it, comparing each @expectation with its @result and finding patterns, is the work of the @person or of an agent they ask.
-
-## Shared state
-[#shared]
-
-[:req #state-everywhere]
-    Every command MUST act on the same @state whichever working directory and @frontend it is run from; only @start-project depends on the working directory.
-
-[:req #state-live]
-    A change to the @state made by one @frontend MUST be shown by every other running @frontend within 5 seconds, without restarting it.
-
-No conformance case can wait on a long-running @frontend, so a person's inspection covers @state-live.
-
-## Time spent
-[#time]
-
-[:req #time-report]
-    `dwa time --from <day> --to <day> --json` MUST print a JSON array with one object per @project, ordered by name with no @project last, of the @work-unit|pl that have ended and started on a @day in that range, each with the keys `project` (`null` for none), `minutes` (the total length of those @work-unit|pl in whole minutes, rounded down) and `tasks`: an array with one object per @task-ref, ordered by it with none last, with the keys `task` (`null` for none) and `minutes`.
-
-dwa keeps every @work-unit with its start, end and @work-session, so other reports, such as an export for billing, can be added without changing what is recorded.
-
-## Testing
-[#testing]
-
-[:req #test-now]
-    When the environment variable `DWA_NOW` is set, dwa MUST take the time it holds, in RFC 3339, as the present, and MUST fail on every command when it holds no such time.
-
-[:req #test-local]
-    @local-time MUST be in the offset of `DWA_NOW` when it is set, and in the time zone of the machine otherwise.
-
-[:req #test-home]
-    When the environment variable `DWA_HOME` is set, dwa MUST keep all of its @state in the folder it names and read no @state from anywhere else.

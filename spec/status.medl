@@ -1,0 +1,19 @@
+# dwa — status
+
+This document specifies `dwa status --json`: the present @state in one JSON object, from which every @frontend and status line is built.
+
+[:req #status-json]
+    `dwa status --json` MUST print one JSON object with exactly these keys:
+    - `active`: `null` when no @work-session is active, otherwise an object with the keys `goal`, `expectation`, `domain`, `project` and `task` (each `null` when it has none), `units` (the number of its @work-unit|pl, the running one included), and `unit`: `null` when no @work-unit is running, otherwise an object with `minutes` (its length in whole minutes, rounded down), `due` (whether its length is at least the @due-length) and `due_minutes` (the whole minutes since its length reached the @due-length, or `0`);
+    - `today`: an array with one object per @known-domain, ordered by name, and after them one for no @domain when a @work-unit counts for the current @day in none (@unit-count) or the active @work-session is in none, each as @status-today gives it;
+    - `awaiting_result`: the @goal of the @work-session that ended most recently without a @result, or `null` when there is none;
+    - `quiet_until`: the end of the current @quiet span as a @timestamp, or `null` when dwa is not @quiet.
+
+[:req #status-today]
+    Each object of `today` in @status-json MUST have exactly these keys, for its @domain, or for no @domain:
+    - `domain`: its name, or `null` for none;
+    - `strategy`: its @strategy, or `null` for none;
+    - `done`: the number of @work-unit|pl that count for the current @day in it (@unit-count);
+    - `sessions`: an array with one number per @work-session in it that holds such a @work-unit or is active, in the order they started: the number of its @work-unit|pl that count for the current @day in it;
+    - `target`: its @target on the current @day, or `null` when it has none;
+    - `last_day`: the @day of the latest @work-unit that counts in it, or `null` when none does.

@@ -1,0 +1,44 @@
+# dwa — projects
+
+This document specifies the @project a @work-session is for, the @task-ref that names what in it the @work-session works on, and the @domain a @project is in.
+
+## Concepts
+[#concepts]
+
+[:def #project] Project
+    Something the @person works on, named by a text: a git repository, by the name @project-name gives it, or any other name the @person gives it.
+
+[:def #folder-project] Folder Project
+    The @project of the innermost git repository that holds a folder, or none when no repository holds it.
+
+[:def #task-ref] Task Reference
+    A text that names what in a @project a @work-session works on, such as `dependable-i40#1` for an issue.
+
+## The project of a work session
+[#session-project]
+
+[:req #start-project]
+    A @work-session MUST record the @project given with `--project`, or without it the @folder-project of the working directory.
+
+[:req #project-name]
+    The name of a repository's @project MUST be the last two path segments of the URL of its remote `origin`, joined by `/` and without a `.git` suffix, for HTTPS, SSH and `host:path` URLs alike, or the name of its root folder when it has no remote `origin`.
+
+[:req #start-task]
+    A @work-session MUST record the @task-ref given with `--task` exactly as given, and none when it is missing or empty.
+
+## The domain of a project
+[#project-domain]
+
+A @domain is only for counting (@unit-count): a @project needs none, and the @work-session|pl of a @project in no @domain are recorded all the same.
+
+[:req #project-domain-one]
+    A @project MUST be in at most one @domain, and in none until @project-domain-set puts it in one.
+
+[:req #project-domain-set]
+    `dwa project [<project>] --domain <domain>` MUST put the @project given, or without one the @folder-project of the working directory, in that @domain for every later command, or in none when `<domain>` is empty, and MUST fail when neither names a @project.
+
+[:req #project-show]
+    `dwa project [<project>] --json` MUST print one JSON object with the keys `project` and `domain` (`null` for none) for the @project given, or without one the @folder-project of the working directory, and MUST fail when neither names a @project.
+
+[:req #projects-list]
+    `dwa projects --json` MUST print a JSON array with one object per @project that a @work-session records or that is in a @domain, ordered by name, each with the keys `project` and `domain` (`null` for none).
