@@ -1,4 +1,4 @@
-//! Names of projects (@session/project-name).
+//! Names of projects (@project/project-name).
 
 /// The project name for a remote URL: its last two path segments joined by `/`, without a
 /// `.git` suffix, for HTTPS, SSH and `host:path` URLs alike. `None` when it has no path.

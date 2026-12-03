@@ -2,7 +2,7 @@
          "bare" {}}
  :cases
  [{:name "the-same-state-from-every-folder"
-   :satisfy [session/state-everywhere]
+   :satisfy [dwa/state-everywhere]
    :steps [{:at "2026-12-03T09:00:00Z" :in "notes" :run ["start" "--goal" "G" "--expect" "E"]}
            {:at "2026-12-03T09:10:00Z" :run ["status" "--json"] :json-has {"active" {"goal" "G" "project" "alice/notes" "unit" {"minutes" 10}}}}
            {:in "bare" :run ["stop"]}

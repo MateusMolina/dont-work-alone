@@ -18,7 +18,8 @@ pub enum Claim<T> {
 }
 
 pub trait Store {
-    /// Starts a work session and its first unit at `at`, unless a session is active.
+    /// Starts a work session and its first unit at `at`, unless a session is active, in the
+    /// domain its project is in at that moment.
     fn start_session(&self, s: &NewSession, at: Ts) -> Result<Claim<WorkSession>>;
     fn active_session(&self) -> Result<Option<WorkSession>>;
     fn units(&self, session_id: Id) -> Result<Vec<Unit>>;
@@ -39,9 +40,28 @@ pub trait Store {
     /// Marks the unit as alerted; `false` when it already was (another pane alerted).
     fn mark_alerted(&self, unit_id: Id) -> Result<bool>;
 
+    /// Puts `project` in `domain`, or in none, and the project's active session with it.
+    fn set_project_domain(&self, project: &str, domain: Option<&str>) -> Result<()>;
+    fn project_domain(&self, project: &str) -> Result<Option<String>>;
+    /// Every project a session records or a domain holds, by name, with its domain.
+    fn projects(&self) -> Result<Vec<(String, Option<String>)>>;
+    /// The domains of all sessions, each once.
+    fn session_domains(&self) -> Result<Vec<String>>;
+    /// The start of the latest ended unit per domain (`None`: sessions in no domain).
+    fn last_units(&self) -> Result<Vec<(Option<String>, Ts)>>;
+
+    fn set_strategy(&self, domain: &str, strategy: Strategy) -> Result<()>;
+    /// Every strategy a command set, by domain name.
+    fn strategies(&self) -> Result<Vec<(String, Strategy)>>;
+
+    /// Sets a domain's default target.
     fn set_target(&self, domain: &str, target: u32) -> Result<()>;
-    /// Every domain's target, by domain name.
+    /// Every domain's default target, by domain name.
     fn targets(&self) -> Result<Vec<(String, u32)>>;
+    /// Sets a domain's target on the day `day` (`YYYY-MM-DD`).
+    fn set_day_target(&self, domain: &str, day: &str, target: u32) -> Result<()>;
+    /// The targets set for the day `day`, by domain name.
+    fn day_targets(&self, day: &str) -> Result<Vec<(String, u32)>>;
 
     fn setting(&self, key: &str) -> Result<Option<String>>;
     fn set_setting(&self, key: &str, value: Option<&str>) -> Result<()>;

@@ -1,0 +1,95 @@
+{:repos {"notes" {:origin "https://github.com/alice/notes.git"}}
+ :cases
+ [{:name "a-project-is-in-one-domain-or-none"
+   :satisfy [project/project-domain-one project/project-domain-set project/project-show dwa/cmd-exit dwa/cmd-atomic]
+   :steps [{:at "2026-12-03T09:00:00Z" :in "notes" :run ["project" "--json"] :json {"project" "alice/notes" "domain" nil}}
+           {:in "notes" :run ["project" "--domain" "work"]}
+           {:in "notes" :run ["project" "--json"] :json {"project" "alice/notes" "domain" "work"}}
+           {:run ["project" "alice/notes" "--json"] :json {"project" "alice/notes" "domain" "work"}}
+           {:in "notes" :run ["project" "--domain" "music"]}
+           {:run ["project" "alice/notes" "--json"] :json {"project" "alice/notes" "domain" "music"}}
+           {:run ["status" "--json"] :json-has {"today" [{"domain" "music" "strategy" "daily" "done" 0 "sessions" [] "target" nil "last_day" nil}]}}
+           {:in "notes" :run ["project" "--domain" ""]}
+           {:run ["project" "alice/notes" "--json"] :json {"project" "alice/notes" "domain" nil}}
+           {:run ["status" "--json"] :json-has {"today" []}}
+           ;; outside any repository, and naming no project
+           {:run ["project" "--json"] :exit :fail :err? true}
+           {:run ["project" "--domain" "work"] :exit :fail :err? true}
+           {:run ["status" "--json"] :json-has {"today" []}}]}
+
+  {:name "projects-a-session-records-or-a-domain-holds"
+   :satisfy [project/projects-list]
+   :steps [{:at "2026-12-03T09:00:00Z" :in "notes" :run ["start" "--goal" "G" "--expect" "E"]}
+           {:run ["end"]}
+           {:run ["project" "zeta" "--domain" "work"]}
+           {:run ["project" "beta" "--domain" ""]}
+           {:run ["start" "--goal" "G" "--expect" "E" "--project" "alpha"]}
+           {:run ["end"]}
+           {:run ["projects" "--json"]
+            :json [{"project" "alice/notes" "domain" nil} {"project" "alpha" "domain" nil} {"project" "zeta" "domain" "work"}]}]}
+
+  {:name "a-switch-moves-the-active-session-only"
+   :satisfy [domain/session-domain-switch project/project-domain-set]
+   :steps [{:at "2026-12-03T09:00:00Z" :run ["project" "p" "--domain" "work"]}
+           {:run ["start" "--goal" "A" "--expect" "E" "--project" "p"]}
+           {:at "2026-12-03T09:30:00Z" :run ["end"]}
+           {:at "2026-12-03T10:00:00Z" :run ["start" "--goal" "B" "--expect" "E" "--project" "p"]}
+           {:at "2026-12-03T10:10:00Z" :run ["project" "p" "--domain" "music"]}
+           {:run ["status" "--json"]
+            :json-has {"active" {"goal" "B" "domain" "music"}
+                       "today" [{"domain" "music" "strategy" "daily" "done" 0 "sessions" [0] "target" nil "last_day" nil}
+                                {"domain" "work" "strategy" "daily" "done" 1 "sessions" [1] "target" nil "last_day" "2026-12-03"}]}}
+           {:at "2026-12-03T10:30:00Z" :run ["end"]}
+           {:run ["sessions" "--from" "2026-12-03" "--to" "2026-12-03" "--json"]
+            :json [{"start" "2026-12-03T09:00:00+00:00" "domain" "work" "project" "p" "task" nil "goal" "A" "expectation" "E"
+                    "result" nil "units" 1 "minutes" 30}
+                   {"start" "2026-12-03T10:00:00+00:00" "domain" "music" "project" "p" "task" nil "goal" "B" "expectation" "E"
+                    "result" nil "units" 1 "minutes" 30}]}
+           {:at "2026-12-03T11:00:00Z" :run ["start" "--goal" "C" "--expect" "E" "--project" "p"]}
+           {:run ["project" "p" "--domain" ""]}
+           {:run ["status" "--json"] :json-has {"active" {"goal" "C" "domain" nil}}}]}
+
+  {:name "a-domain-is-daily-until-set-free"
+   :satisfy [domain/strategy-default domain/strategy-set domain/domain-name dwa/cmd-exit dwa/cmd-atomic]
+   :steps [{:at "2026-12-03T09:00:00Z" :run ["target" "music" "2"]}
+           {:run ["status" "--json"] :json-has {"today" [{"domain" "music" "strategy" "daily" "done" 0 "sessions" [] "target" 2 "last_day" nil}]}}
+           {:run ["strategy" "music" "free"]}
+           {:run ["status" "--json"] :json-has {"today" [{"domain" "music" "strategy" "free" "done" 0 "sessions" [] "target" nil "last_day" nil}]}}
+           {:run ["strategy" "music" "lazy"] :exit :fail :err? true}
+           {:run ["strategy" "" "free"] :exit :fail :err? true}
+           {:run ["target" "" "3"] :exit :fail :err? true}
+           {:run ["target" "" "3" "--today"] :exit :fail}
+           {:run ["status" "--json"] :json-has {"today" [{"domain" "music" "strategy" "free" "done" 0 "sessions" [] "target" nil "last_day" nil}]}}
+           {:run ["strategy" "music" "daily"]}
+           {:run ["status" "--json"] :json-has {"today" [{"domain" "music" "strategy" "daily" "done" 0 "sessions" [] "target" 2 "last_day" nil}]}}]}
+
+  {:name "a-free-domain-has-no-target"
+   :satisfy [domain/target-free domain/target-free-set dwa/cmd-atomic]
+   :steps [{:at "2026-12-03T09:00:00Z" :run ["target" "music" "3"]}
+           {:run ["target" "music" "1" "--today"]}
+           {:run ["strategy" "music" "free"]}
+           {:run ["status" "--json"] :json-has {"today" [{"domain" "music" "strategy" "free" "done" 0 "sessions" [] "target" nil "last_day" nil}]}}
+           {:run ["target" "music" "4"] :exit :fail :err? true}
+           {:run ["target" "music" "2" "--today"] :exit :fail :err? true}
+           {:at "2026-12-04T09:00:00Z" :run ["status" "--json"] :json-has {"today" [{"domain" "music" "strategy" "free" "done" 0 "sessions" [] "target" nil "last_day" nil}]}}
+           {:run ["strategy" "music" "daily"]}
+           {:run ["status" "--json"] :json-has {"today" [{"domain" "music" "strategy" "daily" "done" 0 "sessions" [] "target" 3 "last_day" nil}]}}]}
+
+  {:name "a-day-has-its-own-target-or-the-default"
+   :satisfy [domain/target-set domain/target-today domain/target-day]
+   :steps [{:at "2026-12-03T09:00:00Z" :run ["target" "work" "4"]}
+           {:run ["target" "work" "2" "--today"]}
+           {:run ["status" "--json"] :json-has {"today" [{"domain" "work" "strategy" "daily" "done" 0 "sessions" [] "target" 2 "last_day" nil}]}}
+           {:run ["target" "work" "5"]}
+           {:run ["status" "--json"] :json-has {"today" [{"domain" "work" "strategy" "daily" "done" 0 "sessions" [] "target" 2 "last_day" nil}]}}
+           {:at "2026-12-04T09:00:00Z" :run ["status" "--json"] :json-has {"today" [{"domain" "work" "strategy" "daily" "done" 0 "sessions" [] "target" 5 "last_day" nil}]}}
+           ;; before the day starts at 4, it is still 2026-12-03
+           {:at "2026-12-04T03:00:00Z" :run ["status" "--json"] :json-has {"today" [{"domain" "work" "strategy" "daily" "done" 0 "sessions" [] "target" 2 "last_day" nil}]}}
+           {:at "2026-12-02T09:00:00Z" :run ["status" "--json"] :json-has {"today" [{"domain" "work" "strategy" "daily" "done" 0 "sessions" [] "target" 5 "last_day" nil}]}}
+           {:run ["target" "work" "many" "--today"] :exit :fail}]}
+
+  {:name "a-day-target-alone-makes-a-domain-known"
+   :satisfy [domain/target-today status/status-today]
+   :steps [{:at "2026-12-03T09:00:00Z" :run ["target" "reading" "1" "--today"]}
+           {:run ["status" "--json"] :json-has {"today" [{"domain" "reading" "strategy" "daily" "done" 0 "sessions" [] "target" 1 "last_day" nil}]}}
+           {:at "2026-12-04T09:00:00Z" :run ["status" "--json"] :json-has {"today" []}}]}]}

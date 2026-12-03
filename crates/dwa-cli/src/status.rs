@@ -6,8 +6,8 @@ use anyhow::Result;
 use dwa_core::service::StatusView;
 use dwa_core::time::fmt_clock;
 
-fn progress(st: &StatusView, domain: &str) -> Option<String> {
-    let d = st.today.iter().find(|d| d.domain == domain)?;
+fn progress(st: &StatusView, domain: Option<&str>) -> Option<String> {
+    let d = st.today.iter().find(|d| d.domain.as_deref() == domain)?;
     Some(match d.target {
         Some(t) => format!("{}/{t}", d.done),
         None => format!("{} WU", d.done),
@@ -18,11 +18,11 @@ fn progress(st: &StatusView, domain: &str) -> Option<String> {
 pub fn render(st: &StatusView) -> String {
     let mut out = match &st.active {
         Some(a) => {
-            let prog = progress(st, &a.session.domain).map(|p| format!(" · {p}")).unwrap_or_default();
+            let prog = progress(st, a.session.domain.as_deref()).map(|p| format!(" · {p}")).unwrap_or_default();
             let goal = format!(" · {}", a.session.goal);
             match a.running {
                 Some(r) if r.due => format!("! pause due +{}", fmt_clock(r.due_for)) + &prog + &goal,
-                Some(r) => format!("● {} {}", a.session.domain, fmt_clock(r.length)) + &prog + &goal,
+                Some(r) => format!("● {}{}", a.session.domain.as_deref().map(|d| format!("{d} ")).unwrap_or_default(), fmt_clock(r.length)) + &prog + &goal,
                 None => "‖ pause".to_string() + &prog + &goal,
             }
         }
@@ -31,7 +31,7 @@ pub fn render(st: &StatusView) -> String {
                 .today
                 .iter()
                 .filter(|d| d.target.is_some() || d.done > 0)
-                .filter_map(|d| progress(st, &d.domain).map(|p| format!("{} {p}", d.domain)))
+                .filter_map(|d| progress(st, d.domain.as_deref()).map(|p| format!("{} {p}", d.domain.as_deref().unwrap_or("(none)"))))
                 .collect();
             let mut s = if parts.is_empty() { "dwa".to_string() } else { parts.join(" · ") };
             if st.awaiting_result.is_some() {

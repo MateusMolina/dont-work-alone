@@ -68,11 +68,12 @@ fn minutes(secs: i64) -> String {
 pub fn run(svc: &Svc, cmd: Cmd) -> Result<()> {
     match cmd {
         Cmd::Tui | Cmd::Sync { .. } => unreachable!("handled in main"),
-        Cmd::Start { goal, expect, domain, project, task } => {
-            let project = project.filter(|p| !p.trim().is_empty()).or_else(project::current);
-            let s = svc.start(StartArgs { goal, expectation: expect, domain, project, task })?;
-            let at = s.project.as_deref().map(|p| format!(" in {p}")).unwrap_or_default();
-            println!("started: {} ({}{at}); first work unit running", s.goal, s.domain);
+        Cmd::Start { goal, expect, project, task } => {
+            let project = project::given_or_current(project);
+            let s = svc.start(StartArgs { goal, expectation: expect, project, task })?;
+            let ctx: Vec<&str> = [s.domain.as_deref(), s.project.as_deref()].into_iter().flatten().collect();
+            let ctx = if ctx.is_empty() { String::new() } else { format!(" ({})", ctx.join(" · ")) };
+            println!("started: {}{ctx}; first work unit running", s.goal);
         }
         Cmd::Stop => {
             let u = svc.stop_unit()?;
@@ -94,9 +95,40 @@ pub fn run(svc: &Svc, cmd: Cmd) -> Result<()> {
             let s = svc.add_result(&text.join(" "))?;
             println!("result recorded for: {}", s.goal);
         }
-        Cmd::Target { domain, n } => {
-            let n = svc.set_target(&domain, &n)?;
-            println!("{domain}: {n} work units a day");
+        Cmd::Target { domain, n, today } => {
+            let n = svc.set_target(&domain, &n, today)?;
+            if today {
+                println!("{domain}: {n} work units today");
+            } else {
+                println!("{domain}: {n} work units a day");
+            }
+        }
+        Cmd::Strategy { domain, strategy } => {
+            let s = svc.set_strategy(&domain, &strategy)?;
+            println!("{domain}: {}", s.name());
+        }
+        Cmd::Project { project, domain, json } => {
+            let project = project::given_or_current(project);
+            let project = match domain {
+                Some(d) => Some(svc.set_project_domain(project, &d)?.0),
+                None => project,
+            };
+            let v = svc.project_json(project)?;
+            if json {
+                print_json(&v);
+            } else {
+                println!("{}: {}", v["project"].as_str().unwrap_or("-"), v["domain"].as_str().unwrap_or("no domain"));
+            }
+        }
+        Cmd::Projects { json } => {
+            let v = svc.projects_json()?;
+            if json {
+                print_json(&v);
+            } else {
+                for p in v.as_array().into_iter().flatten() {
+                    println!("{}  {}", p["project"].as_str().unwrap_or("-"), p["domain"].as_str().unwrap_or("-"));
+                }
+            }
         }
         Cmd::Quiet { minutes } => {
             if minutes.trim().eq_ignore_ascii_case("off") {

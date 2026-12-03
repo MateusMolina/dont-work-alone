@@ -1,21 +1,55 @@
 {:cases
  [{:name "everything-at-once"
-   :satisfy [session/status-json]
+   :satisfy [status/status-json status/status-today]
    :steps [{:at "2026-12-03T08:00:00Z" :run ["target" "work" "4"]}
-           {:run ["start" "--goal" "A" "--expect" "E"]}
+           {:run ["project" "p" "--domain" "work"]}
+           {:run ["start" "--goal" "A" "--expect" "E" "--project" "p"]}
            {:at "2026-12-03T08:30:00Z" :run ["end"]}
            {:at "2026-12-03T09:00:00Z" :run ["quiet" "60"]}
            {:run ["start" "--goal" "B" "--expect" "F" "--project" "p" "--task" "t"]}
            {:at "2026-12-03T09:20:00Z" :run ["status" "--json"]
             :json {"active" {"goal" "B" "expectation" "F" "domain" "work" "project" "p" "task" "t"
                              "units" 1 "unit" {"minutes" 20 "due" false "due_minutes" 0}}
-                   "today" [{"domain" "work" "done" 1 "target" 4}]
+                   "today" [{"domain" "work" "strategy" "daily" "done" 1 "sessions" [1 0] "target" 4 "last_day" "2026-12-03"}]
                    "awaiting_result" "A"
                    "quiet_until" "2026-12-03T10:00:00+00:00"}}]}
 
-  {:name "today-lists-domains-with-a-target-or-a-unit"
-   :satisfy [session/status-json session/unit-count]
+  {:name "today-lists-every-known-domain-then-none"
+   :satisfy [status/status-json status/status-today domain/unit-count domain/strategy-default]
    :steps [{:at "2026-12-03T08:00:00Z" :run ["target" "work" "2"]}
-           {:run ["start" "--goal" "G" "--expect" "E" "--domain" "guitar"]}
+           {:run ["project" "g" "--domain" "guitar"]}
+           {:run ["strategy" "music" "free"]}
+           {:run ["status" "--json"]
+            :json-has {"today" [{"domain" "guitar" "strategy" "daily" "done" 0 "sessions" [] "target" nil "last_day" nil}
+                                {"domain" "music" "strategy" "free" "done" 0 "sessions" [] "target" nil "last_day" nil}
+                                {"domain" "work" "strategy" "daily" "done" 0 "sessions" [] "target" 2 "last_day" nil}]}}
+           {:run ["start" "--goal" "G" "--expect" "E" "--project" "g"]}
            {:at "2026-12-03T08:20:00Z" :run ["end"]}
-           {:run ["status" "--json"] :json-has {"today" [{"domain" "guitar" "done" 1 "target" nil} {"domain" "work" "done" 0 "target" 2}]}}]}]}
+           {:at "2026-12-03T09:00:00Z" :run ["start" "--goal" "H" "--expect" "E"]}
+           {:at "2026-12-03T09:30:00Z" :run ["stop"]}
+           {:run ["status" "--json"]
+            :json-has {"today" [{"domain" "guitar" "strategy" "daily" "done" 1 "sessions" [1] "target" nil "last_day" "2026-12-03"}
+                                {"domain" "music" "strategy" "free" "done" 0 "sessions" [] "target" nil "last_day" nil}
+                                {"domain" "work" "strategy" "daily" "done" 0 "sessions" [] "target" 2 "last_day" nil}
+                                {"domain" nil "strategy" nil "done" 1 "sessions" [1] "target" nil "last_day" "2026-12-03"}]}}
+           {:run ["end"]}
+           {:at "2026-12-04T09:00:00Z" :run ["status" "--json"]
+            :json-has {"today" [{"domain" "guitar" "strategy" "daily" "done" 0 "sessions" [] "target" nil "last_day" "2026-12-03"}
+                                {"domain" "music" "strategy" "free" "done" 0 "sessions" [] "target" nil "last_day" nil}
+                                {"domain" "work" "strategy" "daily" "done" 0 "sessions" [] "target" 2 "last_day" nil}]}}]}
+
+  {:name "sessions-group-the-units-of-the-day"
+   :satisfy [status/status-today domain/unit-count]
+   :steps [{:at "2026-12-03T02:00:00Z" :run ["project" "p" "--domain" "work"]}
+           ;; the first unit starts before the day starts at 4: it counts for the day before
+           {:at "2026-12-03T03:00:00Z" :run ["start" "--goal" "A" "--expect" "E" "--project" "p"]}
+           {:at "2026-12-03T03:40:00Z" :run ["stop"]}
+           {:at "2026-12-03T04:10:00Z" :run ["unit"]}
+           {:at "2026-12-03T04:50:00Z" :run ["stop"]}
+           {:at "2026-12-03T05:00:00Z" :run ["unit"]}
+           {:at "2026-12-03T05:30:00Z" :run ["end"]}
+           {:at "2026-12-03T06:00:00Z" :run ["start" "--goal" "B" "--expect" "E" "--project" "p"]}
+           {:at "2026-12-03T06:20:00Z" :run ["end"]}
+           {:at "2026-12-03T07:00:00Z" :run ["start" "--goal" "C" "--expect" "E" "--project" "p"]}
+           {:at "2026-12-03T07:10:00Z" :run ["status" "--json"]
+            :json-has {"today" [{"domain" "work" "strategy" "daily" "done" 3 "sessions" [2 1 0] "target" nil "last_day" "2026-12-03"}]}}]}]}

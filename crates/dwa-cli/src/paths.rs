@@ -4,7 +4,7 @@
 //! The config file sits outside the state (`dwa config` settings live inside `dwa.db`, so they
 //! can't say where `dwa.db` is). A folder you chose is never created: when it's missing, the
 //! drive holding it is probably unplugged, and a fresh empty database there would split your
-//! history. With `DWA_HOME` set, dwa reads nothing outside that folder (@session/test-home).
+//! history. With `DWA_HOME` set, dwa reads nothing outside that folder (@dwa/test-home).
 
 use anyhow::{bail, Context, Result};
 use std::path::{Path, PathBuf};

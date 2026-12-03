@@ -1,4 +1,4 @@
-//! The project of the working directory (@session/start-project, @session/project-name).
+//! The folder project of the working directory (@project/folder-project, @project/project-name).
 
 use std::path::Path;
 use std::process::Command;
@@ -26,4 +26,10 @@ pub fn of_dir(dir: &Path) -> Option<String> {
 /// The project of the working directory.
 pub fn current() -> Option<String> {
     of_dir(&std::env::current_dir().ok()?)
+}
+
+/// The project given, or without one (or an empty one) the working directory's
+/// (@project/start-project, @project/project-domain-set, @project/project-show).
+pub fn given_or_current(given: Option<String>) -> Option<String> {
+    given.filter(|p| !p.trim().is_empty()).or_else(current)
 }

@@ -1,4 +1,4 @@
-//! Core logic of Don't Work Alone (spec/session.medl).
+//! Core logic of Don't Work Alone (spec/*.medl).
 //!
 //! This crate performs no I/O. Storage ([`store::Store`]) and time ([`time::Clock`]) are
 //! traits implemented elsewhere, so every frontend shares the same behaviour through

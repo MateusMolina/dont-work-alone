@@ -1,7 +1,7 @@
 {:repos {"notes" {:origin "https://github.com/alice/notes.git"}}
  :cases
  [{:name "time-per-project-and-task"
-   :satisfy [session/time-report]
+   :satisfy [report/time-report]
    :steps [;; counts for 2026-12-02 (before the day starts at 4), not for 2026-12-03
            {:at "2026-12-03T03:00:00Z" :in "notes" :run ["start" "--goal" "G" "--expect" "E" "--task" "dwa#1"]}
            {:at "2026-12-03T03:30:00Z" :run ["end"]}

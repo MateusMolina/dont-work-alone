@@ -1,6 +1,6 @@
 {:cases
  [{:name "quiet-for-some-minutes-and-off"
-   :satisfy [session/quiet-set session/status-json]
+   :satisfy [alert/quiet-set status/status-json]
    :steps [{:at "2026-12-03T09:00:00Z" :run ["quiet" "30"]}
            {:at "2026-12-03T09:10:00Z" :run ["status" "--json"] :json-has {"quiet_until" "2026-12-03T09:30:00+00:00"}}
            {:at "2026-12-03T09:31:00Z" :run ["status" "--json"] :json-has {"quiet_until" nil}}
@@ -11,12 +11,17 @@
            {:run ["status" "--json"] :json-has {"quiet_until" nil}}]}
 
   {:name "quiet-needs-minutes"
-   :satisfy [session/quiet-set session/cmd-exit session/cmd-atomic]
+   :satisfy [alert/quiet-set dwa/cmd-exit dwa/cmd-atomic]
    :steps [{:at "2026-12-03T09:00:00Z" :run ["quiet" "0"] :exit :fail :err? true}
            {:run ["quiet" "a-while"] :exit :fail}
            {:run ["status" "--json"] :json-has {"quiet_until" nil}}]}
 
+  {:name "quiet-until-a-timestamp-to-the-second"
+   :satisfy [alert/quiet-set status/status-json]
+   :steps [{:at "2026-12-03T09:00:00.7Z" :run ["quiet" "30"]}
+           {:run ["status" "--json"] :json-has {"quiet_until" "2026-12-03T09:30:00+00:00"}}]}
+
   {:name "quiet-in-local-time"
-   :satisfy [session/quiet-set session/test-local]
+   :satisfy [alert/quiet-set dwa/test-local]
    :steps [{:at "2026-12-03T09:00:00+01:00" :run ["quiet" "90"]}
            {:run ["status" "--json"] :json-has {"quiet_until" "2026-12-03T10:30:00+01:00"}}]}]}

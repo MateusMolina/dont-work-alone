@@ -1,4 +1,4 @@
-//! `dwa`: the command line and terminal interface of Don't Work Alone (spec/session.medl).
+//! `dwa`: the command line and terminal interface of Don't Work Alone (spec/*.medl).
 
 mod cmd;
 mod notify;
@@ -17,9 +17,9 @@ use dwa_store::SqliteStore;
 
 pub type Svc = Service<SqliteStore>;
 
-/// Holds the folder of all of dwa's state; nothing is read from anywhere else (@session/test-home).
+/// Holds the folder of all of dwa's state; nothing is read from anywhere else (@dwa/test-home).
 pub const HOME_ENV: &str = "DWA_HOME";
-/// Holds the present, in RFC 3339 (@session/test-now).
+/// Holds the present, in RFC 3339 (@dwa/test-now).
 pub const NOW_ENV: &str = "DWA_NOW";
 
 /// With `DWA_HOME` set, dwa stays inside that folder: no config file, no sync.
@@ -46,10 +46,8 @@ pub enum Cmd {
         /// What you expect the session to produce or find
         #[arg(long, short)]
         expect: Option<String>,
-        /// The domain (default: work)
-        #[arg(long, short)]
-        domain: Option<String>,
-        /// The project (default: the git repository of the working directory)
+        /// The project (default: the git repository of the working directory); the session
+        /// is in the project's domain
         #[arg(long, short)]
         project: Option<String>,
         /// What in the project it works on, such as an issue (`dwa#1`)
@@ -68,8 +66,32 @@ pub enum Cmd {
     },
     /// Record the result of the session that ended most recently without one
     Result { text: Vec<String> },
-    /// Set a domain's target: work units per day
-    Target { domain: String, n: String },
+    /// Set a domain's default target: work units per day (`--today`: today's only)
+    Target {
+        domain: String,
+        n: String,
+        /// Only for the current day
+        #[arg(long)]
+        today: bool,
+    },
+    /// Set how a domain counts its day: `daily` (against a target) or `free` (no target)
+    Strategy { domain: String, strategy: String },
+    /// Show a project's domain, or put it in one (`--domain ""`: in none)
+    Project {
+        /// The project (default: the git repository of the working directory)
+        project: Option<String>,
+        /// The domain to put it in; empty for none
+        #[arg(long)]
+        domain: Option<String>,
+        /// As JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// The projects dwa knows, with their domains
+    Projects {
+        #[arg(long)]
+        json: bool,
+    },
     /// No sounds or pop-ups for that many minutes (`off` ends it)
     Quiet { minutes: String },
     /// The current state
@@ -118,7 +140,13 @@ pub enum Cmd {
 fn writes(cmd: &Cmd) -> bool {
     !matches!(
         cmd,
-        Cmd::Status { .. } | Cmd::Sessions { .. } | Cmd::Time { .. } | Cmd::Where | Cmd::Config(cmd::ConfigCmd::Get { .. })
+        Cmd::Status { .. }
+            | Cmd::Sessions { .. }
+            | Cmd::Time { .. }
+            | Cmd::Projects { .. }
+            | Cmd::Project { domain: None, .. }
+            | Cmd::Where
+            | Cmd::Config(cmd::ConfigCmd::Get { .. })
     )
 }
 
@@ -151,7 +179,7 @@ fn main() {
 }
 
 fn main_result(cli: Cli) -> Result<()> {
-    // Every command fails on an invalid DWA_NOW, before it touches anything (@session/test-now).
+    // Every command fails on an invalid DWA_NOW, before it touches anything (@dwa/test-now).
     clock()?;
     match cli.command {
         // `data_dir` lives outside the data, so it can be changed even when the data folder is missing.

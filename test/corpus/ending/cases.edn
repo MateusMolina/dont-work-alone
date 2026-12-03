@@ -1,12 +1,12 @@
 {:cases
  [{:name "end-ends-the-session-and-its-unit"
-   :satisfy [session/end session/status-json]
+   :satisfy [session/end status/status-json]
    :steps [{:at "2026-12-03T09:00:00Z" :run ["start" "--goal" "G" "--expect" "E"]}
            {:at "2026-12-03T09:45:00Z" :run ["end"]}
            {:at "2026-12-03T09:50:00Z" :run ["status" "--json"]
-            :json {"active" nil "today" [{"domain" "work" "done" 1 "target" nil}] "awaiting_result" "G" "quiet_until" nil}}
+            :json {"active" nil "today" [{"domain" nil "strategy" nil "done" 1 "sessions" [1] "target" nil "last_day" "2026-12-03"}] "awaiting_result" "G" "quiet_until" nil}}
            {:run ["sessions" "--from" "2026-12-03" "--to" "2026-12-03" "--json"]
-            :json [{"start" "2026-12-03T09:00:00+00:00" "domain" "work" "project" nil "task" nil "goal" "G" "expectation" "E"
+            :json [{"start" "2026-12-03T09:00:00+00:00" "domain" nil "project" nil "task" nil "goal" "G" "expectation" "E"
                     "result" nil "units" 1 "minutes" 45}]}]}
 
   {:name "end-after-stop"
@@ -14,9 +14,9 @@
    :steps [{:at "2026-12-03T09:00:00Z" :run ["start" "--goal" "G" "--expect" "E"]}
            {:at "2026-12-03T09:45:00Z" :run ["stop"]}
            {:at "2026-12-03T10:00:00Z" :run ["end"]}
-           {:run ["status" "--json"] :json-has {"active" nil "today" [{"domain" "work" "done" 1 "target" nil}]}}
+           {:run ["status" "--json"] :json-has {"active" nil "today" [{"domain" nil "strategy" nil "done" 1 "sessions" [1] "target" nil "last_day" "2026-12-03"}]}}
            {:run ["sessions" "--from" "2026-12-03" "--to" "2026-12-03" "--json"]
-            :json [{"start" "2026-12-03T09:00:00+00:00" "domain" "work" "project" nil "task" nil "goal" "G" "expectation" "E"
+            :json [{"start" "2026-12-03T09:00:00+00:00" "domain" nil "project" nil "task" nil "goal" "G" "expectation" "E"
                     "result" nil "units" 1 "minutes" 45}]}]}
 
   {:name "end-with-a-result"
@@ -25,11 +25,11 @@
            {:at "2026-12-03T09:30:00Z" :run ["end" "--result" "Found it"]}
            {:run ["status" "--json"] :json-has {"awaiting_result" nil}}
            {:run ["sessions" "--from" "2026-12-03" "--to" "2026-12-03" "--json"]
-            :json [{"start" "2026-12-03T09:00:00+00:00" "domain" "work" "project" nil "task" nil "goal" "G" "expectation" "E"
+            :json [{"start" "2026-12-03T09:00:00+00:00" "domain" nil "project" nil "task" nil "goal" "G" "expectation" "E"
                     "result" "Found it" "units" 1 "minutes" 30}]}]}
 
   {:name "a-result-later-goes-to-the-latest-session-without-one"
-   :satisfy [session/result-later session/status-json session/cmd-exit]
+   :satisfy [session/result-later status/status-json dwa/cmd-exit]
    :steps [{:at "2026-12-03T09:00:00Z" :run ["start" "--goal" "A" "--expect" "E"]}
            {:at "2026-12-03T09:45:00Z" :run ["end"]}
            {:at "2026-12-03T10:00:00Z" :run ["start" "--goal" "B" "--expect" "E"]}
@@ -41,7 +41,7 @@
            {:run ["status" "--json"] :json-has {"awaiting_result" nil}}
            {:run ["result" "R3"] :exit :fail :err? true}
            {:run ["sessions" "--from" "2026-12-03" "--to" "2026-12-03" "--json"]
-            :json [{"start" "2026-12-03T09:00:00+00:00" "domain" "work" "project" nil "task" nil "goal" "A" "expectation" "E"
+            :json [{"start" "2026-12-03T09:00:00+00:00" "domain" nil "project" nil "task" nil "goal" "A" "expectation" "E"
                     "result" "R2" "units" 1 "minutes" 45}
-                   {"start" "2026-12-03T10:00:00+00:00" "domain" "work" "project" nil "task" nil "goal" "B" "expectation" "E"
+                   {"start" "2026-12-03T10:00:00+00:00" "domain" nil "project" nil "task" nil "goal" "B" "expectation" "E"
                     "result" "R1" "units" 1 "minutes" 30}]}]}]}

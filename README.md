@@ -30,8 +30,13 @@ dwa                    # the terminal interface
 
 - A work unit runs until you end it. After 45 minutes (`dwa config set due-length 50`) a pause
   is due: dwa says so, and alerts once (a bell, and an OS pop-up), but never ends it for you.
-- `--domain music` puts a session in another domain (default `work`); `dwa target work 4` sets
-  how many work units a day you mean to complete there.
+- A session is in the domain of its project, and a project is in none until you put it in one:
+  `dwa project --domain work` (in the repository; `dwa project <name> --domain work` from
+  anywhere, `--domain ""` for none). `dwa projects` lists them. A session started without a
+  repository or `--project` is in no domain.
+- `dwa target work 4` sets how many work units a day you mean to complete in a domain;
+  `dwa target work 2 --today` changes only today's. `dwa strategy guitar free` drops the target
+  for a domain where any time given is enough: dwa then shows what you did and how long ago.
 - `--task dwa#12` names what the session works on; `--project` overrides the repository.
 - `dwa quiet 90` keeps dwa from alerting for 90 minutes; `dwa quiet off` ends it.
 - `dwa sessions --from 2026-12-01 --to 2026-12-07` lists the sessions with their expectations
@@ -42,14 +47,24 @@ dwa                    # the terminal interface
 ## The terminal interface
 
 `s` start · `x` stop the unit · `u` next unit · `e` end · `r` add a result · `z` quiet for an
-hour · `q` quit. It reads the state every second, so it shows what other panes and agents did.
+hour · `↑` `↓` pick a domain, `+` `-` change its target for today · `d` put the project in a
+domain · `q` quit. It reads the state every second, so it shows what other panes and agents did.
+
+Each domain has a line: a `●` per work unit done today, grouped by work session, `◐` for the
+running one, `○` for each still to go to the target:
+
+```
+work   ●●● ● ◐ ○ 4/6
+guitar 12 days ago
+```
 
 ## Status lines
 
 dwa ships none. `dwa status --json` gives everything one is built from: the active session (goal,
 expectation, domain, project, task, units, and the running unit's minutes and whether a pause is
-due), today's work units and targets per domain, the goal of a session still awaiting its result,
-and the end of a quiet period. Its keys are fixed by `@status/status-json`.
+due), today per domain (strategy, work units done, grouped by session, target, last day), the goal
+of a session still awaiting its result, and the end of a quiet period. Its keys are fixed by
+`@status/status-json` and `@status/status-today`.
 
 ## Where the state lives
 
@@ -80,7 +95,8 @@ set -g bell-action other
 The repository is a plugin marketplace. Its plugin `dwa` (in [`claude/`](claude)) adds:
 
 - the `/dwa:ws` skill: Claude starts, pauses and ends work sessions with the same commands, always
-  with your own goal, expectation and result, and reviews past sessions against their expectations;
+  with your own goal, expectation and result, offers to put a new project in a domain, and reviews
+  past sessions against their expectations (`spec/agent.medl`);
 - a session-start hook that tells every new Claude session, in any repository, what `dwa status --json` says.
 
 ```sh
@@ -96,5 +112,5 @@ test/corpus/           the conformance corpus: cases.edn per section, run by too
 crates/dwa-core        work sessions, units, days, reports (no I/O)
 crates/dwa-store       the SQLite store
 crates/dwa-cli         the `dwa` command, the terminal interface, sync
-claude/                the Claude Code plugin (the /dwa:ws skill, the session-start hook)
+claude/                the Claude Code plugin (the /dwa:ws skill, the session-start hook; spec/agent.medl)
 ```

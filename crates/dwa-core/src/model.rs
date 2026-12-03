@@ -1,17 +1,15 @@
-//! What dwa records (spec/session.medl, Concepts).
+//! What dwa records (spec/session.medl, spec/project.medl, spec/domain.medl: Concepts).
 
 use crate::time::Ts;
 
 pub type Id = i64;
 
-/// The domain a work session is in when none is given (@session/start-domain).
-pub const DEFAULT_DOMAIN: &str = "work";
-
-/// A work session: one or more work units in one domain, under one goal and expectation.
+/// A work session: one or more work units under one goal and expectation, in the domain of
+/// its project when it started (@domain/session-domain), or in none.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorkSession {
     pub id: Id,
-    pub domain: String,
+    pub domain: Option<String>,
     pub project: Option<String>,
     pub task: Option<String>,
     pub goal: String,
@@ -28,10 +26,9 @@ impl WorkSession {
     }
 }
 
-/// What starting a work session records, besides the time.
+/// What starting a work session records, besides the time; its domain is its project's.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct NewSession {
-    pub domain: String,
     pub project: Option<String>,
     pub task: Option<String>,
     pub goal: String,
@@ -56,5 +53,32 @@ impl Unit {
     /// Its length in seconds: to its end, or to `now` while it runs.
     pub fn length(&self, now: Ts) -> i64 {
         (self.ended_at.unwrap_or(now) - self.started_at).max(0)
+    }
+}
+
+/// How a domain counts its work units on a day (@domain/strategy).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Strategy {
+    /// Against a target (@domain/target-day).
+    #[default]
+    Daily,
+    /// With no target (@domain/target-free).
+    Free,
+}
+
+impl Strategy {
+    pub fn name(self) -> &'static str {
+        match self {
+            Strategy::Daily => "daily",
+            Strategy::Free => "free",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Strategy> {
+        match s.trim() {
+            "daily" => Some(Strategy::Daily),
+            "free" => Some(Strategy::Free),
+            _ => None,
+        }
     }
 }

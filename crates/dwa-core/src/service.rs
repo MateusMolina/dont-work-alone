@@ -1,4 +1,4 @@
-//! What every command does (spec/session.medl). Frontends parse and print; this decides.
+//! What every command does (spec/*.medl). Frontends parse and print; this decides.
 
 use crate::model::*;
 use crate::store::{Claim, Store};
@@ -6,7 +6,7 @@ use crate::time::{rfc3339, Clock, Day, Ts};
 use crate::{Error, Result};
 use chrono::NaiveDate;
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Setting keys (`dwa config set <key> <value>`).
 pub mod keys {
@@ -32,7 +32,6 @@ pub mod keys {
 pub struct StartArgs {
     pub goal: Option<String>,
     pub expectation: Option<String>,
-    pub domain: Option<String>,
     pub project: Option<String>,
     pub task: Option<String>,
 }
@@ -54,11 +53,20 @@ pub struct ActiveView {
     pub running: Option<UnitView>,
 }
 
+/// A domain's current day (@status/status-today); `domain: None` is no domain.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DomainDay {
-    pub domain: String,
+    pub domain: Option<String>,
+    /// `None` for no domain.
+    pub strategy: Option<Strategy>,
+    /// Ended units that count for the current day.
     pub done: u32,
+    /// Per session in the domain with such a unit, or active, in the order they started:
+    /// how many of its units count.
+    pub sessions: Vec<u32>,
     pub target: Option<u32>,
+    /// The day of the latest unit that counts in it.
+    pub last_day: Option<NaiveDate>,
 }
 
 /// Everything `dwa status` shows.
@@ -108,7 +116,7 @@ impl<S: Store> Service<S> {
         Ok(self.store.setting(key)?.unwrap_or_else(|| default.to_string()))
     }
 
-    /// Sets a setting, or with `None` goes back to its default (@session/setting-set).
+    /// Sets a setting, or with `None` goes back to its default (@dwa/setting-set).
     pub fn set_setting(&self, key: &str, value: Option<&str>) -> Result<()> {
         keys::default_of(key).ok_or_else(|| Error::invalid(format!("unknown setting '{key}' (one of: {})", keys::USER.join(", "))))?;
         if let Some(v) = value {
@@ -152,13 +160,13 @@ impl<S: Store> Service<S> {
 
     // --- sessions and units ---------------------------------------------------------------
 
-    /// @session/start, @session/start-expectation, @session/start-one, @session/start-domain,
-    /// @session/start-task. The project is decided by the caller (@session/start-project).
+    /// @session/start, @session/start-expectation, @session/start-one, @project/start-task;
+    /// in its project's domain (@domain/session-domain, in the store). The project is decided
+    /// by the caller (@project/start-project).
     pub fn start(&self, a: StartArgs) -> Result<WorkSession> {
         let goal = nonempty(a.goal).ok_or_else(|| Error::invalid("a work session needs a goal (--goal)"))?;
         let expectation = nonempty(a.expectation).ok_or_else(|| Error::invalid("a work session needs an expectation (--expect)"))?;
         let new = NewSession {
-            domain: nonempty(a.domain).unwrap_or_else(|| DEFAULT_DOMAIN.to_string()),
             project: nonempty(a.project),
             task: nonempty(a.task),
             goal,
@@ -199,19 +207,75 @@ impl<S: Store> Service<S> {
         self.store.add_result(result)?.ok_or_else(|| Error::invalid("no ended work session is awaiting a result"))
     }
 
-    /// @session/target-set
-    pub fn set_target(&self, domain: &str, target: &str) -> Result<u32> {
-        if domain.trim().is_empty() {
+    // --- projects, domains, targets ----------------------------------------------------
+
+    /// @domain/domain-name
+    fn domain_name(domain: &str) -> Result<&str> {
+        let d = domain.trim();
+        if d.is_empty() {
             return Err(Error::invalid("the domain is empty"));
         }
+        Ok(d)
+    }
+
+    /// @project/project-domain-set: puts `project` in `domain`, or in none when it is empty;
+    /// the active session of the project moves with it (@domain/session-domain-switch).
+    pub fn set_project_domain(&self, project: Option<String>, domain: &str) -> Result<(String, Option<String>)> {
+        let project = Self::project_named(project)?;
+        let domain = Some(domain.trim()).filter(|d| !d.is_empty()).map(str::to_string);
+        self.store.set_project_domain(&project, domain.as_deref())?;
+        Ok((project, domain))
+    }
+
+    fn project_named(project: Option<String>) -> Result<String> {
+        nonempty(project)
+            .map(|p| p.trim().to_string())
+            .ok_or_else(|| Error::invalid("no project: name one, or run this in a git repository"))
+    }
+
+    /// @project/project-show
+    pub fn project_json(&self, project: Option<String>) -> Result<Value> {
+        let project = Self::project_named(project)?;
+        let domain = self.store.project_domain(&project)?;
+        Ok(json!({"project": project, "domain": domain}))
+    }
+
+    /// @project/projects-list
+    pub fn projects_json(&self) -> Result<Value> {
+        let out: Vec<Value> = self.store.projects()?.into_iter().map(|(p, d)| json!({"project": p, "domain": d})).collect();
+        Ok(Value::Array(out))
+    }
+
+    fn strategy_of(&self, domain: &str) -> Result<Strategy> {
+        Ok(self.store.strategies()?.into_iter().find(|(d, _)| d == domain).map(|(_, s)| s).unwrap_or_default())
+    }
+
+    /// @domain/strategy-set, @domain/strategy-default
+    pub fn set_strategy(&self, domain: &str, strategy: &str) -> Result<Strategy> {
+        let domain = Self::domain_name(domain)?;
+        let s = Strategy::parse(strategy).ok_or_else(|| Error::invalid(format!("a strategy is `daily` or `free`, not '{strategy}'")))?;
+        self.store.set_strategy(domain, s)?;
+        Ok(s)
+    }
+
+    /// @domain/target-set, and with `today` @domain/target-today; @domain/target-free-set.
+    pub fn set_target(&self, domain: &str, target: &str, today: bool) -> Result<u32> {
+        let domain = Self::domain_name(domain)?;
         let n: u32 = target.trim().parse().map_err(|_| Error::invalid(format!("a target is a whole number of work units, not '{target}'")))?;
-        self.store.set_target(domain.trim(), n)?;
+        if self.strategy_of(domain)? == Strategy::Free {
+            return Err(Error::invalid(format!("{domain} is free: it has no target (`dwa strategy {domain} daily` first)")));
+        }
+        if today {
+            self.store.set_day_target(domain, &self.today()?.key(), n)?;
+        } else {
+            self.store.set_target(domain, n)?;
+        }
         Ok(n)
     }
 
     // --- quiet ----------------------------------------------------------------------------
 
-    /// @session/quiet-set: quiet for `minutes` from now, or with `None` not quiet any more.
+    /// @alert/quiet-set: quiet for `minutes` from now, or with `None` not quiet any more.
     pub fn set_quiet(&self, minutes: Option<i64>) -> Result<Option<Ts>> {
         match minutes {
             Some(m) if m <= 0 => Err(Error::invalid("quiet needs a positive number of minutes")),
@@ -232,7 +296,7 @@ impl<S: Store> Service<S> {
         Ok(until.filter(|u| *u > self.now()))
     }
 
-    /// @session/quiet-silent: the running unit whose pause just fell due, if dwa should alert
+    /// @alert/quiet-silent: the running unit whose pause just fell due, if dwa should alert
     /// now. Marks it alerted, so one pane alerts once, whichever pane asks first. While quiet
     /// nothing is marked, so the alert comes once the quiet span ends.
     pub fn take_due_alert(&self) -> Result<Option<(WorkSession, UnitView)>> {
@@ -261,21 +325,51 @@ impl<S: Store> Service<S> {
         Ok(Some(ActiveView { session, units: units.len(), running }))
     }
 
-    /// @session/unit-count: per domain, the ended units that started today, with the targets.
+    /// @status/status-today: every known domain (@domain/known-domain), by name, then no
+    /// domain when a unit counts there today or the active session is there. A unit counts
+    /// once it has ended, for the day it started on (@domain/unit-count).
     pub fn today_by_domain(&self) -> Result<Vec<DomainDay>> {
         let h = self.day_start()?;
         let day = self.today()?;
-        let mut rows: BTreeMap<String, DomainDay> = BTreeMap::new();
-        for (domain, target) in self.store.targets()? {
-            rows.insert(domain.clone(), DomainDay { domain, done: 0, target: Some(target) });
-        }
+        let key = day.key();
+        let strategies: BTreeMap<String, Strategy> = self.store.strategies()?.into_iter().collect();
+        let defaults: BTreeMap<String, u32> = self.store.targets()?.into_iter().collect();
+        let day_targets: BTreeMap<String, u32> = self.store.day_targets(&key)?.into_iter().collect();
+        let mut known: BTreeSet<String> = BTreeSet::new();
+        known.extend(strategies.keys().cloned());
+        known.extend(defaults.keys().cloned());
+        known.extend(day_targets.keys().cloned());
+        known.extend(self.store.projects()?.into_iter().filter_map(|(_, d)| d));
+        known.extend(self.store.session_domains()?);
+
+        // Per domain: (session id, its start) -> units that count today.
+        let mut groups: BTreeMap<Option<String>, BTreeMap<(Ts, Id), u32>> = BTreeMap::new();
         for (u, s) in self.store.units_started(day.start, day.end(self.clock(), h))? {
             if u.is_running() {
                 continue;
             }
-            rows.entry(s.domain.clone()).or_insert_with(|| DomainDay { domain: s.domain.clone(), done: 0, target: None }).done += 1;
+            *groups.entry(s.domain.clone()).or_default().entry((s.started_at, s.id)).or_default() += 1;
         }
-        Ok(rows.into_values().collect())
+        let active = self.store.active_session()?;
+        if let Some(a) = &active {
+            groups.entry(a.domain.clone()).or_default().entry((a.started_at, a.id)).or_default();
+        }
+        let last: BTreeMap<Option<String>, Ts> = self.store.last_units()?.into_iter().collect();
+        let row = |domain: Option<String>| -> DomainDay {
+            let sessions: Vec<u32> = groups.get(&domain).map(|g| g.values().copied().collect()).unwrap_or_default();
+            let strategy = domain.as_ref().map(|d| strategies.get(d).copied().unwrap_or_default());
+            let target = match (&domain, strategy) {
+                (Some(d), Some(Strategy::Daily)) => day_targets.get(d).or_else(|| defaults.get(d)).copied(),
+                _ => None,
+            };
+            let last_day = last.get(&domain).map(|t| Day::of(self.clock(), *t, h).date);
+            DomainDay { done: sessions.iter().sum(), sessions, strategy, target, last_day, domain }
+        };
+        let mut rows: Vec<DomainDay> = known.into_iter().map(|d| row(Some(d))).collect();
+        if groups.contains_key(&None) {
+            rows.push(row(None));
+        }
+        Ok(rows)
     }
 
     pub fn status(&self) -> Result<StatusView> {
@@ -287,7 +381,7 @@ impl<S: Store> Service<S> {
         })
     }
 
-    /// @session/status-json
+    /// @status/status-json
     pub fn status_json(&self) -> Result<Value> {
         let st = self.status()?;
         let active = st.active.as_ref().map(|a| {
@@ -302,7 +396,20 @@ impl<S: Store> Service<S> {
                 "unit": unit,
             })
         });
-        let today: Vec<Value> = st.today.iter().map(|d| json!({"domain": d.domain, "done": d.done, "target": d.target})).collect();
+        let today: Vec<Value> = st
+            .today
+            .iter()
+            .map(|d| {
+                json!({
+                    "domain": d.domain,
+                    "strategy": d.strategy.map(Strategy::name),
+                    "done": d.done,
+                    "sessions": d.sessions,
+                    "target": d.target,
+                    "last_day": d.last_day.map(|d| d.format("%Y-%m-%d").to_string()),
+                })
+            })
+            .collect();
         Ok(json!({
             "active": active,
             "today": today,
@@ -311,7 +418,7 @@ impl<S: Store> Service<S> {
         }))
     }
 
-    /// @session/sessions-list
+    /// @report/sessions-list
     pub fn sessions_json(&self, from: &str, to: &str) -> Result<Value> {
         let (start, end) = self.day_range(from, to)?;
         let mut out = Vec::new();
@@ -333,7 +440,7 @@ impl<S: Store> Service<S> {
         Ok(Value::Array(out))
     }
 
-    /// @session/time-report
+    /// @report/time-report
     pub fn time_json(&self, from: &str, to: &str) -> Result<Value> {
         let (start, end) = self.day_range(from, to)?;
         // Per project: the project, its seconds and its tasks; no project last.

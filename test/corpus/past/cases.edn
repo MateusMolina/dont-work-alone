@@ -1,27 +1,28 @@
 {:cases
  [{:name "sessions-of-a-range-of-days"
-   :satisfy [session/sessions-list]
+   :satisfy [report/sessions-list]
    :steps [{:at "2026-12-03T03:00:00Z" :run ["start" "--goal" "Late" "--expect" "E"]}
            {:at "2026-12-03T03:20:00Z" :run ["end"]}
            {:at "2026-12-03T09:00:00Z" :run ["start" "--goal" "A" "--expect" "EA"]}
            {:at "2026-12-03T09:45:00Z" :run ["stop"]}
            {:at "2026-12-03T10:00:00Z" :run ["unit"]}
            {:at "2026-12-03T10:30:00Z" :run ["end" "--result" "RA"]}
-           {:at "2026-12-04T03:00:00Z" :run ["start" "--goal" "B" "--expect" "EB" "--project" "p" "--task" "t" "--domain" "music"]}
+           {:at "2026-12-04T02:00:00Z" :run ["project" "p" "--domain" "music"]}
+           {:at "2026-12-04T03:00:00Z" :run ["start" "--goal" "B" "--expect" "EB" "--project" "p" "--task" "t"]}
            {:at "2026-12-04T03:20:00Z" :run ["sessions" "--from" "2026-12-03" "--to" "2026-12-03" "--json"]
-            :json [{"start" "2026-12-03T09:00:00+00:00" "domain" "work" "project" nil "task" nil "goal" "A" "expectation" "EA"
+            :json [{"start" "2026-12-03T09:00:00+00:00" "domain" nil "project" nil "task" nil "goal" "A" "expectation" "EA"
                     "result" "RA" "units" 2 "minutes" 75}
                    {"start" "2026-12-04T03:00:00+00:00" "domain" "music" "project" "p" "task" "t" "goal" "B" "expectation" "EB"
                     "result" nil "units" 1 "minutes" 0}]}
            {:run ["sessions" "--from" "2026-12-02" "--to" "2026-12-02" "--json"]
-            :json [{"start" "2026-12-03T03:00:00+00:00" "domain" "work" "project" nil "task" nil "goal" "Late" "expectation" "E"
+            :json [{"start" "2026-12-03T03:00:00+00:00" "domain" nil "project" nil "task" nil "goal" "Late" "expectation" "E"
                     "result" nil "units" 1 "minutes" 20}]}
            {:run ["sessions" "--from" "2026-12-04" "--to" "2026-12-05" "--json"] :json []}]}
 
   {:name "sessions-in-local-time"
-   :satisfy [session/sessions-list session/test-local]
+   :satisfy [report/sessions-list dwa/test-local]
    :steps [{:at "2026-12-03T09:00:00+01:00" :run ["start" "--goal" "G" "--expect" "E"]}
            {:at "2026-12-03T09:30:00+01:00" :run ["end"]}
            {:run ["sessions" "--from" "2026-12-03" "--to" "2026-12-03" "--json"]
-            :json [{"start" "2026-12-03T09:00:00+01:00" "domain" "work" "project" nil "task" nil "goal" "G" "expectation" "E"
+            :json [{"start" "2026-12-03T09:00:00+01:00" "domain" nil "project" nil "task" nil "goal" "G" "expectation" "E"
                     "result" nil "units" 1 "minutes" 30}]}]}]}

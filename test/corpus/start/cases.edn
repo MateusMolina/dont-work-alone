@@ -5,15 +5,16 @@
          "outer/inner" {:origin "ssh://git@host:22/team/inner.git"}}
  :cases
  [{:name "starts-a-session-and-its-first-unit"
-   :satisfy [session/start session/start-domain session/start-project session/start-task session/status-json]
+   :satisfy [session/start domain/session-domain project/start-project project/start-task status/status-json status/status-today]
    :steps [{:at "2026-12-03T09:00:00Z" :run ["start" "--goal" "G" "--expect" "E"]}
            {:at "2026-12-03T09:10:00Z" :run ["status" "--json"]
-            :json {"active" {"goal" "G" "expectation" "E" "domain" "work" "project" nil "task" nil
+            :json {"active" {"goal" "G" "expectation" "E" "domain" nil "project" nil "task" nil
                              "units" 1 "unit" {"minutes" 10 "due" false "due_minutes" 0}}
-                   "today" [] "awaiting_result" nil "quiet_until" nil}}]}
+                   "today" [{"domain" nil "strategy" nil "done" 0 "sessions" [0] "target" nil "last_day" nil}]
+                   "awaiting_result" nil "quiet_until" nil}}]}
 
   {:name "needs-a-goal-and-an-expectation"
-   :satisfy [session/start-expectation session/cmd-exit session/cmd-atomic]
+   :satisfy [session/start-expectation dwa/cmd-exit dwa/cmd-atomic]
    :steps [{:at "2026-12-03T09:00:00Z" :run ["start" "--goal" "G"] :exit :fail :err? true}
            {:run ["start" "--expect" "E"] :exit :fail :err? true}
            {:run ["start" "--goal" "" "--expect" "E"] :exit :fail}
@@ -22,18 +23,34 @@
            {:run ["status" "--json"] :json {"active" nil "today" [] "awaiting_result" nil "quiet_until" nil}}]}
 
   {:name "one-active-session"
-   :satisfy [session/start-one session/cmd-exit session/cmd-atomic]
+   :satisfy [session/start-one dwa/cmd-exit dwa/cmd-atomic]
    :steps [{:at "2026-12-03T09:00:00Z" :run ["start" "--goal" "First" "--expect" "E"]}
            {:at "2026-12-03T09:05:00Z" :run ["start" "--goal" "Second" "--expect" "E"] :exit :fail :err-has "First"}
            {:run ["status" "--json"] :json-has {"active" {"goal" "First" "units" 1 "unit" {"minutes" 5}}}}]}
 
-  {:name "domain-given"
-   :satisfy [session/start-domain]
-   :steps [{:at "2026-12-03T09:00:00Z" :run ["start" "--goal" "G" "--expect" "E" "--domain" "music"]}
-           {:run ["status" "--json"] :json-has {"active" {"domain" "music"}}}]}
+  {:name "a-session-starts-in-its-projects-domain"
+   :satisfy [domain/session-domain project/project-domain-set]
+   :steps [{:at "2026-12-03T09:00:00Z" :run ["project" "p" "--domain" "music"]}
+           {:run ["start" "--goal" "G" "--expect" "E" "--project" "p"]}
+           {:run ["status" "--json"] :json-has {"active" {"project" "p" "domain" "music"}}}
+           {:run ["end"]}
+           {:in "notes" :run ["start" "--goal" "G" "--expect" "E"]}
+           {:run ["status" "--json"] :json-has {"active" {"project" "alice/notes" "domain" nil}}}
+           {:run ["end"]}
+           {:run ["start" "--goal" "G" "--expect" "E"]}
+           {:run ["status" "--json"] :json-has {"active" {"project" nil "domain" nil}}}
+           {:run ["end"]}
+           {:in "notes" :run ["project" "--domain" "work"]}
+           {:in "notes" :run ["start" "--goal" "G" "--expect" "E"]}
+           {:run ["status" "--json"] :json-has {"active" {"project" "alice/notes" "domain" "work"}}}]}
+
+  {:name "start-takes-no-domain"
+   :satisfy [domain/session-domain dwa/cmd-exit dwa/cmd-atomic]
+   :steps [{:at "2026-12-03T09:00:00Z" :run ["start" "--goal" "G" "--expect" "E" "--domain" "music"] :exit :fail :err? true}
+           {:run ["status" "--json"] :json {"active" nil "today" [] "awaiting_result" nil "quiet_until" nil}}]}
 
   {:name "task-as-given-or-none"
-   :satisfy [session/start-task]
+   :satisfy [project/start-task]
    :steps [{:at "2026-12-03T09:00:00Z" :run ["start" "--goal" "G" "--expect" "E" "--task" "Fix #2: the parser "]}
            {:run ["status" "--json"] :json-has {"active" {"task" "Fix #2: the parser "}}}
            {:run ["end"]}
@@ -41,7 +58,7 @@
            {:run ["status" "--json"] :json-has {"active" {"task" nil}}}]}
 
   {:name "project-of-the-working-directory"
-   :satisfy [session/start-project session/project-name]
+   :satisfy [project/start-project project/project-name]
    :steps [{:at "2026-12-03T09:00:00Z" :in "notes" :run ["start" "--goal" "G" "--expect" "E"]}
            {:run ["status" "--json"] :json-has {"active" {"project" "alice/notes"}}}
            {:run ["end"]}
@@ -58,7 +75,7 @@
            {:run ["status" "--json"] :json-has {"active" {"project" "team/inner"}}}]}
 
   {:name "project-given-wins"
-   :satisfy [session/start-project]
+   :satisfy [project/start-project]
    :steps [{:at "2026-12-03T09:00:00Z" :in "notes" :run ["start" "--goal" "G" "--expect" "E" "--project" "other"]}
            {:run ["status" "--json"] :json-has {"active" {"project" "other"}}}
            {:run ["end"]}

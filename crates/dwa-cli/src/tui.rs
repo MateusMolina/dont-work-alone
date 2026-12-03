@@ -1,12 +1,14 @@
-//! The terminal interface: a narrow pane beside the editor and the agents.
+//! The pane (spec/tui.medl): a narrow terminal interface beside the editor and the agents.
 //!
 //! It keeps no state of its own: every second it reads the state again, so a change made
-//! by another pane or an agent's command shows within a second (@session/state-live).
+//! by another pane or an agent's command shows within a second (@dwa/state-live).
 
 use crate::sync::{Live, State};
 use crate::{notify, project, status, Svc};
 use anyhow::Result;
-use dwa_core::service::{StartArgs, StatusView};
+use chrono::NaiveDate;
+use dwa_core::model::Strategy;
+use dwa_core::service::{ActiveView, DomainDay, StartArgs, StatusView};
 use dwa_core::time::{fmt_clock, rfc3339};
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
 use ratatui::layout::{Constraint, Layout};
@@ -22,20 +24,24 @@ enum Ask {
     Goal,
     Expect { goal: String },
     Task { goal: String, expect: String },
-    Domain { goal: String, expect: String, task: String },
+    /// `folder`: the pane's folder project, looked up once.
+    Project { goal: String, expect: String, task: String, folder: Option<String> },
+    /// The domain to put `project` in (@tui/pane-domain-key).
+    Domain { project: String },
     EndResult,
     Result,
 }
 
 impl Ask {
-    fn prompt(&self) -> &'static str {
+    fn prompt(&self) -> String {
         match self {
-            Ask::Goal => "goal",
-            Ask::Expect { .. } => "you expect",
-            Ask::Task { .. } => "task (optional)",
-            Ask::Domain { .. } => "domain (empty: work)",
-            Ask::EndResult => "result (empty: later)",
-            Ask::Result => "result",
+            Ask::Goal => "goal".into(),
+            Ask::Expect { .. } => "you expect".into(),
+            Ask::Task { .. } => "task (optional)".into(),
+            Ask::Project { folder, .. } => format!("project (empty: {})", folder.as_deref().unwrap_or("none")),
+            Ask::Domain { project } => format!("domain of {project} (empty: none)"),
+            Ask::EndResult => "result (empty: later)".into(),
+            Ask::Result => "result".into(),
         }
     }
 }
@@ -44,6 +50,8 @@ struct App {
     svc: Svc,
     sync: Option<Live>,
     status: Option<StatusView>,
+    /// The selected line of today (@tui/pane-select).
+    sel: usize,
     ask: Option<(Ask, String)>,
     flash: String,
     quit: bool,
@@ -59,7 +67,10 @@ impl App {
             Err(e) => self.flash = format!("{e}"),
         }
         match self.svc.status() {
-            Ok(st) => self.status = Some(st),
+            Ok(st) => {
+                self.sel = self.sel.min(st.today.len().saturating_sub(1));
+                self.status = Some(st);
+            }
             Err(e) => self.flash = format!("{e}"),
         }
     }
@@ -82,11 +93,17 @@ impl App {
                 self.ask = Some((ask, String::new()));
             }
             Ask::Expect { goal } => self.ask = Some((Ask::Task { goal, expect: text }, String::new())),
-            Ask::Task { goal, expect } => self.ask = Some((Ask::Domain { goal, expect, task: text }, String::new())),
-            Ask::Domain { goal, expect, task } => {
-                let a = StartArgs { goal: Some(goal), expectation: Some(expect), domain: Some(text), project: project::current(), task: Some(task) };
+            Ask::Task { goal, expect } => self.ask = Some((Ask::Project { goal, expect, task: text, folder: project::current() }, String::new())),
+            // @tui/pane-start
+            Ask::Project { goal, expect, task, folder } => {
+                let project = Some(text).filter(|p| !p.is_empty()).or(folder);
+                let a = StartArgs { goal: Some(goal), expectation: Some(expect), project, task: Some(task) };
                 let r = self.svc.start(a);
                 self.done(r, |s| format!("started: {}", s.goal));
+            }
+            Ask::Domain { project } => {
+                let r = self.svc.set_project_domain(Some(project), &text);
+                self.done(r, |(p, d)| format!("{p}: {}", d.as_deref().unwrap_or("no domain")));
             }
             Ask::EndResult => {
                 let r = self.svc.end(Some(text));
@@ -157,9 +174,82 @@ impl App {
                     None => "quiet: off".into(),
                 });
             }
+            KeyCode::Up => self.sel = self.sel.saturating_sub(1),
+            KeyCode::Down => {
+                let n = self.status.as_ref().map_or(0, |s| s.today.len());
+                self.sel = (self.sel + 1).min(n.saturating_sub(1));
+            }
+            KeyCode::Char(c @ ('+' | '=' | '-')) => self.change_target(c != '-'),
+            KeyCode::Char('d') => self.ask_domain(),
             _ => {}
         }
     }
+
+    /// @tui/pane-target-keys: today's target of the selected daily domain, one up or down.
+    fn change_target(&mut self, up: bool) {
+        let Some(d) = self.status.as_ref().and_then(|s| s.today.get(self.sel)) else { return };
+        let (Some(domain), Some(Strategy::Daily)) = (d.domain.clone(), d.strategy) else { return };
+        let n = match (up, d.target) {
+            (true, t) => t.unwrap_or(0) + 1,
+            (false, Some(t)) if t > 0 => t - 1,
+            (false, _) => return,
+        };
+        let r = self.svc.set_target(&domain, &n.to_string(), true);
+        self.done(r, |n| format!("{domain}: {n} work units today"));
+    }
+
+    /// @tui/pane-domain-key: the active session's project, or the pane's folder's.
+    fn ask_domain(&mut self) {
+        let project = match self.status.as_ref().and_then(|s| s.active.as_ref()) {
+            Some(a) => a.session.project.clone(),
+            None => project::current(),
+        };
+        match project {
+            Some(project) => self.ask = Some((Ask::Domain { project }, String::new())),
+            // @tui/pane-fail: as `dwa project --domain` would fail
+            None => self.flash = "✗ no project: name one, or run this in a git repository".into(),
+        }
+    }
+}
+
+/// How long ago `last` was, from `today`, in days (@tui/pane-free).
+fn ago(today: NaiveDate, last: Option<NaiveDate>) -> String {
+    match last.map(|l| (today - l).num_days()) {
+        None => "never".into(),
+        Some(0) => "today".into(),
+        Some(1) => "1 day ago".into(),
+        Some(n) => format!("{n} days ago"),
+    }
+}
+
+/// A line of today, after the domain's name padded to `width` (@tui/pane-today,
+/// @tui/pane-circles, @tui/pane-running, @tui/pane-to-go, @tui/pane-free).
+pub fn day_line(d: &DomainDay, active: Option<&ActiveView>, today: NaiveDate, width: usize) -> String {
+    let name = d.domain.as_deref().unwrap_or("(none)");
+    // The active session is the last of `sessions` when it is in this domain.
+    let running = active.is_some_and(|a| a.running.is_some() && a.session.domain == d.domain);
+    let last = d.sessions.len().saturating_sub(1);
+    let groups: Vec<String> = d
+        .sessions
+        .iter()
+        .enumerate()
+        .map(|(i, n)| "●".repeat(*n as usize) + if running && i == last { "◐" } else { "" })
+        .filter(|g| !g.is_empty())
+        .collect();
+    let mut parts = vec![format!("{name:<width$}")];
+    if !groups.is_empty() {
+        parts.push(groups.join(" "));
+    }
+    if let Some(t) = d.target {
+        let to_go = t.saturating_sub(d.done + u32::from(running));
+        if to_go > 0 {
+            parts.push("○".repeat(to_go as usize));
+        }
+        parts.push(format!("{}/{t}", d.done));
+    } else if d.strategy == Some(Strategy::Free) && d.done == 0 {
+        parts.push(ago(today, d.last_day));
+    }
+    parts.join(" ")
 }
 
 fn draw(f: &mut Frame, app: &App) {
@@ -178,7 +268,7 @@ fn draw(f: &mut Frame, app: &App) {
                 lines.push(Line::from(Span::styled(head, style)));
                 lines.push(Line::from(vec![Span::styled("goal    ", dim), Span::raw(a.session.goal.clone())]));
                 lines.push(Line::from(vec![Span::styled("expect  ", dim), Span::raw(a.session.expectation.clone())]));
-                let mut ctx = vec![a.session.domain.clone()];
+                let mut ctx: Vec<String> = a.session.domain.iter().cloned().collect();
                 ctx.extend(a.session.project.clone());
                 ctx.extend(a.session.task.clone());
                 ctx.push(format!("unit {}", a.units));
@@ -187,15 +277,16 @@ fn draw(f: &mut Frame, app: &App) {
             None => lines.push(Line::from(Span::styled("no work session", dim))),
         }
         lines.push(Line::raw(""));
-        let today: Vec<String> = st
-            .today
-            .iter()
-            .map(|d| match d.target {
-                Some(t) => format!("{} {}/{t}", d.domain, d.done),
-                None => format!("{} {}", d.domain, d.done),
-            })
-            .collect();
-        lines.push(Line::from(vec![Span::styled("today   ", dim), Span::raw(if today.is_empty() { "-".into() } else { today.join(" · ") })]));
+        let day = app.svc.today().map(|d| d.date).unwrap_or_default();
+        let width = st.today.iter().map(|d| d.domain.as_deref().unwrap_or("(none)").chars().count()).max().unwrap_or(0);
+        if st.today.is_empty() {
+            lines.push(Line::from(vec![Span::styled("today   ", dim), Span::raw("-")]));
+        }
+        for (i, d) in st.today.iter().enumerate() {
+            let text = day_line(d, st.active.as_ref(), day, width);
+            let style = if i == app.sel { Style::default().add_modifier(Modifier::REVERSED) } else { Style::default() };
+            lines.push(Line::from(Span::styled(text, style)));
+        }
         if let Some(s) = &st.awaiting_result {
             lines.push(Line::from(vec![Span::styled("result? ", dim), Span::raw(s.goal.clone())]));
         }
@@ -233,13 +324,13 @@ fn draw(f: &mut Frame, app: &App) {
     } else if asking {
         "y take over · n leave it open there"
     } else {
-        "s start · x stop unit · u next unit · e end · r result · z quiet · q quit"
+        "s start · x stop unit · u next unit · e end · r result · z quiet · ↑↓ +- today's target · d domain · q quit"
     };
     f.render_widget(Paragraph::new(help).style(dim).wrap(Wrap { trim: true }), keys);
 }
 
 pub fn run(svc: Svc, sync: Option<Live>) -> (Result<()>, Option<Live>) {
-    let mut app = App { svc, sync, status: None, ask: None, flash: String::new(), quit: false, last_read: Instant::now() };
+    let mut app = App { svc, sync, status: None, sel: 0, ask: None, flash: String::new(), quit: false, last_read: Instant::now() };
     app.read();
     let mut terminal = ratatui::init();
     let mut last_tick = app.svc.now();
@@ -275,4 +366,66 @@ pub fn run(svc: Svc, sync: Option<Live>) -> (Result<()>, Option<Live>) {
     })();
     ratatui::restore();
     (result, app.sync.take())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dwa_core::model::{Unit, WorkSession};
+    use dwa_core::service::UnitView;
+
+    fn day(domain: Option<&str>, strategy: Option<Strategy>, sessions: &[u32], target: Option<u32>, last: Option<&str>) -> DomainDay {
+        DomainDay {
+            domain: domain.map(str::to_string),
+            strategy,
+            done: sessions.iter().sum(),
+            sessions: sessions.to_vec(),
+            target,
+            last_day: last.map(|l| NaiveDate::parse_from_str(l, "%Y-%m-%d").unwrap()),
+        }
+    }
+
+    fn active(domain: Option<&str>, running: bool) -> ActiveView {
+        let session = WorkSession {
+            id: 1,
+            domain: domain.map(str::to_string),
+            project: None,
+            task: None,
+            goal: "g".into(),
+            expectation: "e".into(),
+            result: None,
+            started_at: 0,
+            ended_at: None,
+        };
+        let unit = Unit { id: 1, session_id: 1, started_at: 0, ended_at: None };
+        ActiveView { session, units: 1, running: running.then_some(UnitView { unit, length: 60, due: false, due_for: 0 }) }
+    }
+
+    fn today() -> NaiveDate {
+        NaiveDate::from_ymd_opt(2026, 12, 3).unwrap()
+    }
+
+    #[test]
+    fn circles_grouped_by_session_with_the_running_unit_and_what_is_to_go() {
+        let d = day(Some("work"), Some(Strategy::Daily), &[3, 1, 0], Some(6), None);
+        assert_eq!(day_line(&d, Some(&active(Some("work"), true)), today(), 4), "work ●●● ● ◐ ○ 4/6");
+        // Between units, the active session's empty group isn't shown.
+        assert_eq!(day_line(&d, Some(&active(Some("work"), false)), today(), 4), "work ●●● ● ○○ 4/6");
+        // A running unit in another domain doesn't show here.
+        assert_eq!(day_line(&d, Some(&active(Some("music"), true)), today(), 6), "work   ●●● ● ○○ 4/6");
+        let none = day(None, None, &[1], None, Some("2026-12-03"));
+        assert_eq!(day_line(&none, Some(&active(None, true)), today(), 6), "(none) ●◐");
+        let met = day(Some("work"), Some(Strategy::Daily), &[2, 3], Some(4), None);
+        assert_eq!(day_line(&met, None, today(), 4), "work ●● ●●● 5/4");
+    }
+
+    #[test]
+    fn a_free_domain_shows_how_long_ago() {
+        let free = |last| day(Some("guitar"), Some(Strategy::Free), &[], None, last);
+        assert_eq!(day_line(&free(Some("2026-11-21")), None, today(), 6), "guitar 12 days ago");
+        assert_eq!(day_line(&free(Some("2026-12-02")), None, today(), 6), "guitar 1 day ago");
+        assert_eq!(day_line(&free(None), None, today(), 6), "guitar never");
+        let practised = day(Some("guitar"), Some(Strategy::Free), &[2], None, Some("2026-12-03"));
+        assert_eq!(day_line(&practised, None, today(), 6), "guitar ●●");
+    }
 }

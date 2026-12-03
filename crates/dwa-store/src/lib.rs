@@ -13,7 +13,7 @@ use std::path::Path;
 const SCHEMA: &str = r#"
 CREATE TABLE work_session (
     id          INTEGER PRIMARY KEY,
-    domain      TEXT NOT NULL,
+    domain      TEXT,
     project     TEXT,
     task        TEXT,
     goal        TEXT NOT NULL,
@@ -41,8 +41,49 @@ CREATE TABLE setting (
 );
 "#;
 
+/// What version 2 added: projects in domains, strategies, a day's own target. Run on a new
+/// file after [`SCHEMA`], and on a version 1 file after [`MIGRATE_V1`].
+const SCHEMA_V2: &str = r#"
+CREATE TABLE project (
+    name        TEXT PRIMARY KEY,
+    domain      TEXT NOT NULL
+);
+CREATE TABLE strategy (
+    domain      TEXT PRIMARY KEY,
+    strategy    TEXT NOT NULL
+);
+CREATE TABLE day_target (
+    domain      TEXT NOT NULL,
+    day         TEXT NOT NULL,
+    target      INTEGER NOT NULL,
+    PRIMARY KEY (domain, day)
+);
+"#;
+
 /// `PRAGMA application_id` of a dwa database ("dwa1"); older databases have none and are wiped.
 const APP_ID: i64 = 0x6477_6131;
+/// `PRAGMA user_version` of the current schema.
+const VERSION: i64 = 2;
+
+/// Version 1 to 2: a work session's domain may be none (@domain/session-domain), so the
+/// column loses NOT NULL (SQLite rebuilds the table for that), and the version 2 tables.
+const MIGRATE_V1: &str = r#"
+CREATE TABLE work_session_v2 (
+    id          INTEGER PRIMARY KEY,
+    domain      TEXT,
+    project     TEXT,
+    task        TEXT,
+    goal        TEXT NOT NULL,
+    expectation TEXT NOT NULL,
+    result      TEXT,
+    started_at  INTEGER NOT NULL,
+    ended_at    INTEGER
+);
+INSERT INTO work_session_v2 SELECT id, domain, project, task, goal, expectation, result, started_at, ended_at FROM work_session;
+DROP TABLE work_session;
+ALTER TABLE work_session_v2 RENAME TO work_session;
+CREATE INDEX work_session_started ON work_session(started_at);
+"#;
 
 pub struct SqliteStore {
     conn: Connection,
@@ -123,8 +164,23 @@ impl SqliteStore {
                 tx.execute_batch(&format!("DROP TABLE \"{}\";", t.replace('"', "\"\""))).q()?;
             }
             tx.execute_batch(SCHEMA).q()?;
+            tx.execute_batch(SCHEMA_V2).q()?;
             tx.pragma_update(None, "application_id", APP_ID).q()?;
-            tx.pragma_update(None, "user_version", 1).q()?;
+            tx.pragma_update(None, "user_version", VERSION).q()?;
+            tx.commit().q()?;
+            conn.execute_batch("PRAGMA foreign_keys = ON;").q()?;
+        }
+        let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).q()?;
+        if version < 2 {
+            conn.execute_batch("PRAGMA foreign_keys = OFF;").q()?;
+            let tx = rusqlite::Transaction::new_unchecked(&conn, TransactionBehavior::Immediate).q()?;
+            // Another process may have migrated meanwhile.
+            let version: i64 = tx.query_row("PRAGMA user_version", [], |r| r.get(0)).q()?;
+            if version < 2 {
+                tx.execute_batch(MIGRATE_V1).q()?;
+                tx.execute_batch(SCHEMA_V2).q()?;
+                tx.pragma_update(None, "user_version", VERSION).q()?;
+            }
             tx.commit().q()?;
             conn.execute_batch("PRAGMA foreign_keys = ON;").q()?;
         }
@@ -148,8 +204,9 @@ impl Store for SqliteStore {
                 return Ok(Claim::Busy(busy));
             }
             c.execute(
-                "INSERT INTO work_session (domain, project, task, goal, expectation, started_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                params![s.domain, s.project, s.task, s.goal, s.expectation, at],
+                "INSERT INTO work_session (domain, project, task, goal, expectation, started_at) \
+                 VALUES ((SELECT domain FROM project WHERE name = ?1), ?1, ?2, ?3, ?4, ?5)",
+                params![s.project, s.task, s.goal, s.expectation, at],
             )
             .q()?;
             let id = c.last_insert_rowid();
@@ -267,6 +324,91 @@ impl Store for SqliteStore {
         Ok(self.conn.execute("UPDATE work_unit SET alerted = 1 WHERE id = ?1 AND alerted = 0", [unit_id]).q()? == 1)
     }
 
+    fn set_project_domain(&self, project: &str, domain: Option<&str>) -> Result<()> {
+        self.write(|c| {
+            match domain {
+                Some(d) => c.execute(
+                    "INSERT INTO project (name, domain) VALUES (?1, ?2) ON CONFLICT(name) DO UPDATE SET domain = excluded.domain",
+                    params![project, d],
+                ),
+                None => c.execute("DELETE FROM project WHERE name = ?1", [project]),
+            }
+            .q()?;
+            // @domain/session-domain-switch: the active session moves; ended ones stay.
+            c.execute("UPDATE work_session SET domain = ?1 WHERE ended_at IS NULL AND project = ?2", params![domain, project]).q()?;
+            Ok(())
+        })
+    }
+
+    fn project_domain(&self, project: &str) -> Result<Option<String>> {
+        self.conn.query_row("SELECT domain FROM project WHERE name = ?1", [project], |r| r.get(0)).optional().q()
+    }
+
+    fn projects(&self) -> Result<Vec<(String, Option<String>)>> {
+        let mut st = self
+            .conn
+            .prepare(
+                "SELECT n.name, p.domain FROM \
+                   (SELECT project AS name FROM work_session WHERE project IS NOT NULL UNION SELECT name FROM project) n \
+                 LEFT JOIN project p ON p.name = n.name ORDER BY n.name",
+            )
+            .q()?;
+        let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).q()?;
+        rows.collect::<rusqlite::Result<_>>().q()
+    }
+
+    fn session_domains(&self) -> Result<Vec<String>> {
+        let mut st = self.conn.prepare("SELECT DISTINCT domain FROM work_session WHERE domain IS NOT NULL").q()?;
+        let rows = st.query_map([], |r| r.get(0)).q()?;
+        rows.collect::<rusqlite::Result<_>>().q()
+    }
+
+    fn last_units(&self) -> Result<Vec<(Option<String>, Ts)>> {
+        let mut st = self
+            .conn
+            .prepare(
+                "SELECT s.domain, MAX(u.started_at) FROM work_unit u JOIN work_session s ON s.id = u.session_id \
+                 WHERE u.ended_at IS NOT NULL GROUP BY s.domain",
+            )
+            .q()?;
+        let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).q()?;
+        rows.collect::<rusqlite::Result<_>>().q()
+    }
+
+    fn set_strategy(&self, domain: &str, strategy: Strategy) -> Result<()> {
+        self.conn
+            .execute(
+                "INSERT INTO strategy (domain, strategy) VALUES (?1, ?2) ON CONFLICT(domain) DO UPDATE SET strategy = excluded.strategy",
+                params![domain, strategy.name()],
+            )
+            .q()?;
+        Ok(())
+    }
+
+    fn strategies(&self) -> Result<Vec<(String, Strategy)>> {
+        let mut st = self.conn.prepare("SELECT domain, strategy FROM strategy ORDER BY domain").q()?;
+        let rows = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).q()?;
+        let rows: Vec<(String, String)> = rows.collect::<rusqlite::Result<_>>().q()?;
+        Ok(rows.into_iter().map(|(d, s)| (d, Strategy::parse(&s).unwrap_or_default())).collect())
+    }
+
+    fn set_day_target(&self, domain: &str, day: &str, target: u32) -> Result<()> {
+        self.conn
+            .execute(
+                "INSERT INTO day_target (domain, day, target) VALUES (?1, ?2, ?3) \
+                 ON CONFLICT(domain, day) DO UPDATE SET target = excluded.target",
+                params![domain, day, target],
+            )
+            .q()?;
+        Ok(())
+    }
+
+    fn day_targets(&self, day: &str) -> Result<Vec<(String, u32)>> {
+        let mut st = self.conn.prepare("SELECT domain, target FROM day_target WHERE day = ?1 ORDER BY domain").q()?;
+        let rows = st.query_map([day], |r| Ok((r.get(0)?, r.get(1)?))).q()?;
+        rows.collect::<rusqlite::Result<_>>().q()
+    }
+
     fn set_target(&self, domain: &str, target: u32) -> Result<()> {
         self.conn
             .execute("INSERT INTO target (domain, target) VALUES (?1, ?2) ON CONFLICT(domain) DO UPDATE SET target = excluded.target", params![domain, target])
@@ -326,6 +468,36 @@ mod tests {
         s.set_setting("due-length", Some("50")).unwrap();
         drop(s);
         assert_eq!(SqliteStore::open(&path).unwrap().setting("due-length").unwrap().as_deref(), Some("50"));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_version_1_database_keeps_its_sessions() {
+        let path = std::env::temp_dir().join(format!("dwa-v1-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        {
+            let c = Connection::open(&path).unwrap();
+            c.execute_batch(&SCHEMA.replace("domain      TEXT,", "domain      TEXT NOT NULL,")).unwrap();
+            c.pragma_update(None, "application_id", APP_ID).unwrap();
+            c.pragma_update(None, "user_version", 1).unwrap();
+            c.execute_batch(
+                "INSERT INTO work_session (domain, project, goal, expectation, result, started_at, ended_at) VALUES ('work', 'p', 'g', 'e', 'r', 10, 20);                  INSERT INTO work_unit (session_id, started_at, ended_at) VALUES (1, 10, 20);                  INSERT INTO target (domain, target) VALUES ('work', 4);",
+            )
+            .unwrap();
+        }
+        let s = SqliteStore::open(&path).unwrap();
+        let v: i64 = s.conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(v, VERSION);
+        let old = s.sessions_started(0, 100).unwrap();
+        assert_eq!(old.len(), 1);
+        assert_eq!(old[0].domain.as_deref(), Some("work"));
+        assert_eq!(s.units(old[0].id).unwrap().len(), 1);
+        assert_eq!(s.targets().unwrap(), vec![("work".to_string(), 4)]);
+        // A session in no domain fits now.
+        let new = NewSession { project: Some("q".into()), goal: "g".into(), expectation: "e".into(), ..Default::default() };
+        let Claim::Done(started) = s.start_session(&new, 30).unwrap() else { panic!("no session started") };
+        assert_eq!(started.domain, None);
+        drop(s);
         let _ = std::fs::remove_file(&path);
     }
 
