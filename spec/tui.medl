@@ -21,7 +21,9 @@ This document specifies the @pane: the terminal interface the @person keeps open
     A key in the @pane MUST act as the first of these that applies says: while the @pane asks the @person something, it goes into the answer; on a @splash, it does what the @splash offers it for, and any other key only closes the @splash (@splash-close); while the @domains-menu is open, `↑`, `↓`, `+`, `-` and `Enter` do what the requirements of the @domains-menu say; and otherwise a key does what the other requirements of this section say.
 
 [:req #pane-keys]
-    In the @pane, while a @work-session is active, `x` MUST end the running @work-unit (@unit-stop), `u` MUST start the next one (@unit-start), and `e` MUST ask for a @result and end the active @work-session with it (@end-result), or without one when the answer is empty (@end).
+    In the @pane, while a @work-session is active, `Space` MUST end the running @work-unit (@unit-stop) when the @pane shows one running, and otherwise start the next one (@unit-start), and `e` MUST ask for a @result and end the active @work-session with it (@end-result), or without one when the answer is empty (@end).
+
+`Space` does what the @pane shows it is for: when another @frontend has ended or started a @work-unit since, its command fails (@pane-fail) rather than undo that.
 
 [:req #pane-extend]
     In the @pane, while the @domains-menu is closed, `+` and `-` MUST extend the running @work-unit, or while none runs the active @work-session's @pause, by 5 minutes and by -5 (@extend).
@@ -75,10 +77,10 @@ With a @target of 6, three @work-unit|pl in one @work-session, one in the next a
 [#splash-screen]
 
 [:req #splash-due]
-    While the running @work-unit is @due, the @pane MUST show a @splash, but as @splash-hold says, with the @goal of its @work-session, the @work-unit's length and `due_minutes` (@status-active), offering `x` and `+` (@pane-keys, @pane-extend).
+    While the running @work-unit is @due, the @pane MUST show a @splash, but as @splash-hold says, with the @goal of its @work-session, the @work-unit's length and `due_minutes` (@status-active), offering `Space` and `+` (@pane-keys, @pane-extend).
 
 [:req #splash-over]
-    While the active @work-session's @pause is @over, the @pane MUST show a @splash, but as @splash-hold says, with the @goal of the @work-session, the @pause's length and `over_minutes` (@status-active), offering `u`, `e` and `+` (@pane-keys, @pane-extend).
+    While the active @work-session's @pause is @over, the @pane MUST show a @splash, but as @splash-hold says, with the @goal of the @work-session, the @pause's length and `over_minutes` (@status-active), offering `Space`, `e` and `+` (@pane-keys, @pane-extend).
 
 [:req #splash-hold]
     The @pane MUST NOT show a @splash while it asks the @person something, nor, while the @pane stays open, one the @person closed in it, for the same @work-unit or @pause, whose @extension has not changed since.
