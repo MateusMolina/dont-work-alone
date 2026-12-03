@@ -1,6 +1,6 @@
-# medl — specification workflow
+# dwa — specification workflow
 
-;; A copy of medl's spec/workflow.medl at 11ba98f (2026-12-02), MateusMolina/medl. Do not edit here: change it in medl and copy it again.
+;; Started from medl's spec/workflow.medl at 11ba98f (2026-12-02), MateusMolina/medl. This project's own from here on: it may drift from medl's.
 
 This document specifies how a project whose @specification is written in medl keeps it, its tests and its implementation in step.
 The @specification is a set of @requirement|pl.

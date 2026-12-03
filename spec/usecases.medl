@@ -1,0 +1,37 @@
+# dwa — use cases
+
+The situations dwa is for, as the @person lives them.
+They are rationale: each requirement of the specification should serve at least one of them, and a use case no requirement serves shows what is still missing.
+
+[:usecase #uc-parallel] Projects that run beside the person, and projects that need them
+    The @person works on several @project|pl in parallel, each in its own repository, with an agent session open in each.
+    Some run semi-autonomously: in a tool such as a specification language or this application, agents take most steps, and the @person decides, reviews and approves, now and then.
+    Others depend on the @person's deep focus: in research, agents explore and review beside them, but the @person reads, thinks and writes; the same holds for a project where the @person writes the code and an agent assists.
+    The @person's time is one budget across all of them: a @work-session belongs to one @project, and a @day's @target counts @work-unit|pl from every @project of its @domain.
+    dwa does not tell the two kinds of @project apart; the @person sees from the time per @project where their focus went.
+
+[:usecase #uc-shared] The person and the agents share one record
+    The @person keeps dwa open in a terminal pane beside the agent sessions of several @project|pl, possibly in other terminal sessions.
+    They start a @work-session from the pane, or ask the agent in a repository to start it, giving their @goal and @expectation either way.
+    Every agent session, in every repository, knows which @work-session runs, its @goal and how long the running @work-unit has gone, and so does each session's status line.
+    Without any agent, the pane and the command line do everything.
+
+[:usecase #uc-body] The body sets the pause
+    After about 45 minutes of focus the @person should pause, because their body needs it.
+    Some @work-unit|pl end earlier, when the work reaches a natural stop; some go on longer, when the @person is deep in it and decides to.
+    dwa tells them when a pause is due and keeps telling them, but never cuts the @work-unit short, and records the time actually spent.
+
+[:usecase #uc-expect] Expect, then compare
+    Before a @work-session the @person writes in a line or two what they expect it to produce or find; afterwards, what it did produce and how that differs.
+    The gap between the two is what they learn from: later, alone or with an agent in the @project's repository, they review a day or a week of @work-session|pl by it.
+    dwa keeps and hands out the record; the review is the @person's, or an agent's they ask for it.
+    The @person sometimes starts without a plan; having to state an @expectation is the moment they notice.
+
+[:usecase #uc-time] Time per project and task
+    The @person wants to know how much time went into each @project, and into each task within it, over a week or a month: out of interest, and for a company project, to account for the hours.
+    Tasks live where the @project keeps them, such as the issues of its repository; the @person names one when starting a @work-session, and dwa adds up the time by that name.
+
+[:usecase #uc-target] A day's target that bends
+    On a normal workday the @person means to complete a number of @work-unit|pl in their work @domain.
+    Meetings, teaching or travel leave less room on some days, and more on others, so the @target is easy to change and missing it is not a failure.
+    During meetings dwa must not disturb them with sounds or pop-ups, without their having to switch anything off.
