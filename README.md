@@ -49,13 +49,13 @@ dwa                    # the terminal interface
 
 ## The terminal interface
 
-`s` start · `x` stop the unit · `u` next unit · `e` end · `+` `-` the unit or the pause 5
+`s` start · `space` pause, or start the next unit · `e` end · `+` `-` the unit or the pause 5
 minutes more or less · `r` add a result · `z` quiet for an hour · `d` today's domains · `q` quit.
 It reads the state every second, so it shows what other panes and agents did.
 
-When a unit is due, a splash fills the pane: `x` takes the pause, `+` gives 5 minutes more.
-When the pause is over: `u` starts the next unit, `e` ends the session, `+` gives 5 minutes
-more. Any other key closes it until the unit's or the pause's time changes.
+When a unit is due, a splash fills the pane: `space` takes the pause, `+` gives 5 minutes
+more. When the pause is over: `space` starts the next unit, `e` ends the session, `+` gives 5
+minutes more. Any other key closes it until the unit's or the pause's time changes.
 
 `d` opens the domains menu over the right of the pane; it is open while no session runs. In it,
 `↑` `↓` pick a domain, `+` `-` change its target for today, and `Enter` puts the project in a

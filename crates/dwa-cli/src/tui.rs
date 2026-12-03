@@ -239,8 +239,8 @@ impl App {
         }
         if let Some(s) = self.splash() {
             match (s.kind, code) {
-                (SplashKind::Due, KeyCode::Char('x')) => self.stop_unit(),
-                (SplashKind::Over, KeyCode::Char('u')) => self.start_unit(),
+                (SplashKind::Due, KeyCode::Char(' ')) => self.stop_unit(),
+                (SplashKind::Over, KeyCode::Char(' ')) => self.start_unit(),
                 (SplashKind::Over, KeyCode::Char('e')) => self.ask_result(),
                 (_, KeyCode::Char('+' | '=')) => self.extend(STEP),
                 // @tui/splash-close
@@ -266,8 +266,9 @@ impl App {
             // @tui/menu-toggle
             KeyCode::Char('d') => self.menu = !self.menu,
             KeyCode::Char('s') if !active && self.can_write() => self.ask = Some((Ask::Goal, String::new())),
-            KeyCode::Char('x') => self.stop_unit(),
-            KeyCode::Char('u') => self.start_unit(),
+            // @tui/pane-keys: by what the pane shows; if that changed meanwhile, the command fails.
+            KeyCode::Char(' ') if self.active().is_some_and(|a| a.running.is_some()) => self.stop_unit(),
+            KeyCode::Char(' ') if active => self.start_unit(),
             KeyCode::Char('e') if active => self.ask_result(),
             KeyCode::Char('+' | '=') => self.extend(STEP),
             KeyCode::Char('-') => self.extend(-STEP),
@@ -286,7 +287,7 @@ impl App {
         }
     }
 
-    /// @tui/pane-keys: `x`
+    /// @tui/pane-keys: `Space` while a unit runs
     fn stop_unit(&mut self) {
         if self.can_write() {
             let r = self.svc.stop_unit();
@@ -294,7 +295,7 @@ impl App {
         }
     }
 
-    /// @tui/pane-keys: `u`
+    /// @tui/pane-keys: `Space` while none runs
     fn start_unit(&mut self) {
         if self.can_write() {
             let r = self.svc.start_unit();
@@ -482,7 +483,7 @@ fn help(app: &App) -> String {
     }
     match app.active() {
         Some(a) => {
-            keys.push(if a.running.is_some() { "x stop unit" } else { "u next unit" });
+            keys.push(if a.running.is_some() { "space pause" } else { "space next unit" });
             if !app.menu {
                 keys.push("+- 5 min");
             }
@@ -572,8 +573,8 @@ fn draw_splash(f: &mut Frame, app: &App, s: Splash) {
     let area = f.area();
     let Some(a) = app.active() else { return };
     let (what, over, length, bg, keys) = match (s.kind, a.running, a.pause) {
-        (SplashKind::Due, Some(r), _) => ("PAUSE DUE", r.due_for, format!("work unit {}", mins(r.length)), Color::Yellow, "x pause · + 5 min more · other keys: back"),
-        (SplashKind::Over, _, Some(p)) => ("PAUSE OVER", p.over_for, format!("pause {}", mins(p.length)), ACCENT, "u next unit · e end · + 5 min more · other keys: back"),
+        (SplashKind::Due, Some(r), _) => ("PAUSE DUE", r.due_for, format!("work unit {}", mins(r.length)), Color::Yellow, "space pause · + 5 min more · other keys: back"),
+        (SplashKind::Over, _, Some(p)) => ("PAUSE OVER", p.over_for, format!("pause {}", mins(p.length)), ACCENT, "space next unit · e end · + 5 min more · other keys: back"),
         _ => return,
     };
     let base = Style::default().fg(Color::Black).bg(bg);
@@ -813,16 +814,35 @@ mod tests {
         assert_eq!(app.splash(), None, "- isn't offered: it closes the splash");
         assert_eq!(unit_extension(&app), 5);
         app.closed = None;
-        key(&mut app, 'x');
-        assert!(app.active().unwrap().running.is_none(), "x ends the unit");
+        key(&mut app, ' ');
+        assert!(app.active().unwrap().running.is_none(), "space ends the unit");
         later(&mut app, &clock, 10);
         assert_eq!(app.splash().map(|s| s.kind), Some(SplashKind::Over));
         key(&mut app, 'e');
         assert!(matches!(app.ask, Some((Ask::EndResult, _))));
         assert_eq!(app.splash(), None, "never while the pane asks something");
         app.on_key(KeyCode::Esc, KeyModifiers::NONE);
-        key(&mut app, 'u');
-        assert!(app.active().unwrap().running.is_some(), "u starts the next unit");
+        key(&mut app, ' ');
+        assert!(app.active().unwrap().running.is_some(), "space starts the next unit");
+    }
+
+    #[test]
+    fn space_pauses_and_resumes_by_what_the_pane_shows() {
+        let (mut app, clock) = pane();
+        key(&mut app, ' ');
+        assert!(app.active().is_none() && app.ask.is_none(), "no session: space does nothing");
+        start(&mut app);
+        later(&mut app, &clock, 10);
+        key(&mut app, ' ');
+        assert!(app.active().unwrap().running.is_none(), "a pause");
+        key(&mut app, ' ');
+        assert_eq!(app.active().unwrap().units, 2, "the next unit");
+        // Another frontend ends the unit before this pane reads it: space fails, starts nothing.
+        app.svc.stop_unit().unwrap();
+        key(&mut app, ' ');
+        assert!(app.flash.starts_with('✗'), "{}", app.flash);
+        assert_eq!(app.active().unwrap().units, 2);
+        assert!(app.active().unwrap().running.is_none());
     }
 
     #[test]
