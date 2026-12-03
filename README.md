@@ -1,7 +1,7 @@
 # Don't Work Alone
 
 Focus sessions for meaningful work, as a CLI/TUI that lives in a tmux pane.
-Spec: [`spec.medl`](spec.medl) · Implementation plan: [`plan.medl`](plan.medl) · Idle world: [`idle.medl`](idle.medl)
+Specification: [`spec/`](spec), kept by the workflow in [`spec/workflow.medl`](spec/workflow.medl).
 
 ## Build
 
@@ -169,7 +169,7 @@ dwa ticket close 3
 
 ## The idle world
 
-An ASCII world sits under the timer and grows from your focus ([`idle.medl`](idle.medl)).
+An ASCII world sits under the timer and grows from your focus.
 You don't design it: pick a seed theme and the *keeper* (an agent) builds it, with sprites,
 animations, paths, rules and controls, all as data. The world grows from your focus through its
 goals; the keeper tends it in the background now and then, when there's a reason (suggestions you
