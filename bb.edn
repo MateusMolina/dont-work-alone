@@ -1,0 +1,17 @@
+;; The workflow's checks, run from medl's source in a sibling checkout (../medl).
+{:paths ["../medl/src"]
+ :tasks
+ {open         {:doc "Requirements open since the last unfold: bb open [--since <rev>] [--edn]"
+                :task (do (require 'medl.workflow) (System/exit (apply (resolve 'medl.workflow/open-cmd) *command-line-args*)))}
+  trace        {:doc "Requirements no test or inspection covers: bb trace [--edn]"
+                :task (do (require 'medl.workflow) (System/exit (apply (resolve 'medl.workflow/trace-cmd) *command-line-args*)))}
+  index        {:doc "The relation graph of the specification and the corpus, as EDN"
+                :task (do (require 'medl.workflow) (System/exit ((resolve 'medl.workflow/index-cmd))))}
+  corpus-index {:doc "The indexer: the corpus's tests and their :satisfy relations, as medl text"
+                :task (do (require 'medl.workflow) (System/exit ((resolve 'medl.workflow/corpus-index-cmd))))}
+  impl-test    {:doc "The implementation tests of every impl part the working tree changes"
+                :task (do (require 'medl.workflow) (System/exit (apply (resolve 'medl.workflow/impl-test-cmd) *command-line-args*)))}
+  check-commit {:doc "Check a commit message against the staged changes (the commit-msg hook)"
+                :task (do (require 'medl.workflow) (System/exit ((resolve 'medl.workflow/check-commit) (first *command-line-args*))))}
+  medl         {:doc "medl's command: bb medl parse <file.medl>"
+                :task (do (require 'medl.cli) (apply (resolve 'medl.cli/-main) *command-line-args*))}}}

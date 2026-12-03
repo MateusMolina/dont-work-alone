@@ -1,0 +1,15 @@
+;; The specification workflow's project config. The workflow is medl's
+;; (workflow.medl, a copy of medl's spec/workflow.medl; see the note at its top).
+;; Areas: which files each change kind may touch. Files in no area (docs,
+;; tooling, this file, workflow.medl) are free in every kind.
+{:areas {:spec ["spec/*.medl"]
+         :test ["test/corpus/**"]
+         :inspection ["test/inspections.medl"]
+         :impl ["crates/**"]}
+ ;; implementation tests per part of the impl area (@workflow/impl-test-run)
+ :impl-tests {"crates/**" "cargo test --workspace"}
+ ;; how history marks a change made by an agent (@workflow/spec-human)
+ :agent-pattern "(?im)^Co-Authored-By:.*(Claude|noreply@anthropic[.]com)"
+ ;; the indexer (@workflow/indexer): medl's, which reads a case directory's
+ ;; satisfy.edn, or the :satisfy of each case in its cases.edn
+ :indexer "bb corpus-index"}
