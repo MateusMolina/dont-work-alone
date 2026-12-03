@@ -1,5 +1,6 @@
-;; The specification workflow's project config (spec/workflow.medl, this
-;; project's own, started from medl's).
+;; The specification workflow's project config (spec/process/workflow.medl, this
+;; project's own, started from medl's; outside the spec area, since no code
+;; here implements it: medl's tool does, and medl's corpus covers it).
 ;; Areas: which files each change kind may touch. Files in no area (docs,
 ;; tooling, this file) are free in every kind.
 {:areas {:spec ["spec/*.medl"]

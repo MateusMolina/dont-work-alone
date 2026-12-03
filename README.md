@@ -1,7 +1,7 @@
 # Don't Work Alone
 
 Focus sessions for meaningful work, as a CLI/TUI that lives in a tmux pane.
-Specification: [`spec/`](spec), kept by the workflow in [`spec/workflow.medl`](spec/workflow.medl).
+Specification: [`spec/`](spec), kept by the workflow in [`spec/process/workflow.medl`](spec/process/workflow.medl).
 
 ## Build
 
