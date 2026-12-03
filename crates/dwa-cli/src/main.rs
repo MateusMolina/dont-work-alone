@@ -108,6 +108,9 @@ pub enum Cmd {
         /// Push quietly (started by dwa after a command that wrote)
         #[arg(long, hide = true)]
         background: bool,
+        /// Push and give up the lease (started by a TUI that quit)
+        #[arg(long, hide = true)]
+        closing: bool,
     },
 }
 
@@ -153,7 +156,7 @@ fn main_result(cli: Cli) -> Result<()> {
     match cli.command {
         // `data_dir` lives outside the data, so it can be changed even when the data folder is missing.
         Some(Cmd::Config(c)) if cmd::is_machine_config(&c) => cmd::machine_config(c),
-        Some(Cmd::Sync { action, background }) => sync::command(action, background),
+        Some(Cmd::Sync { action, background, closing }) => sync::command(action, background, closing),
         command => run(command),
     }
 }
@@ -163,10 +166,7 @@ fn run(command: Option<Cmd>) -> Result<()> {
     loc.check()?;
     match command {
         None | Some(Cmd::Tui) => {
-            let live = match sync::start_tui(&loc)? {
-                sync::Start::Go(live) => live,
-                sync::Start::Declined => return Ok(()),
-            };
+            let live = sync::start_tui(&loc)?;
             let svc = match open() {
                 Ok(svc) => svc,
                 Err(e) => {

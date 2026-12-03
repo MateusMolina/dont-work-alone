@@ -116,12 +116,21 @@ impl App {
             }
             return;
         }
+        let sync = self.sync.as_ref().map(|l| l.state());
+        if let (Some(State::Ask { .. }), Some(live)) = (&sync, &self.sync) {
+            match code {
+                KeyCode::Char('y' | 'Y') => live.answer(true),
+                KeyCode::Char('n' | 'N' | 'q') | KeyCode::Esc => live.answer(false),
+                _ => {}
+            }
+            return;
+        }
         if code == KeyCode::Char('q') {
             self.quit = true;
             return;
         }
-        if self.sync.as_ref().is_some_and(|l| l.state() == State::Checking) {
-            // Just woke up: another machine may have written meanwhile.
+        if sync.is_some_and(|s| s.blocks_writes()) {
+            // Just opened or woke up: another machine may have written meanwhile.
             self.flash = "waiting for sync to check the remote…".into();
             return;
         }
@@ -198,6 +207,14 @@ fn draw(f: &mut Frame, app: &App) {
         match s {
             State::Trouble(e) => lines.push(Line::from(Span::styled(format!("sync: {e}"), dim))),
             State::Checking => lines.push(Line::from(Span::styled("sync: checking…", dim))),
+            State::Ask { machine, since, last } => {
+                let last = last.map(|t| format!(", last sync {}", crate::sync::when(t))).unwrap_or_default();
+                lines.push(Line::raw(""));
+                lines.push(Line::from(Span::styled(
+                    format!("{machine} has dwa open (since {}{last}). Take over? y/n", crate::sync::when(since)),
+                    Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD),
+                )));
+            }
             _ => {}
         }
     }
@@ -210,8 +227,11 @@ fn draw(f: &mut Frame, app: &App) {
     if let Some((ask, text)) = &app.ask {
         f.render_widget(Paragraph::new(format!("{}: {text}▏", ask.prompt())).style(Style::default().fg(Color::Cyan)), input);
     }
+    let asking = app.sync.as_ref().is_some_and(|l| matches!(l.state(), State::Ask { .. }));
     let help = if app.ask.is_some() {
         "Enter accept · Esc cancel"
+    } else if asking {
+        "y take over · n leave it open there"
     } else {
         "s start · x stop unit · u next unit · e end · r result · z quiet · q quit"
     };
@@ -226,7 +246,7 @@ pub fn run(svc: Svc, sync: Option<Live>) -> (Result<()>, Option<Live>) {
     let result = (|| -> Result<()> {
         while !app.quit {
             if let Some(s) = app.sync.as_ref().map(|l| l.state()) {
-                if matches!(s, State::TakenOver { .. } | State::Conflict(_)) {
+                if s.last() {
                     break;
                 }
             }

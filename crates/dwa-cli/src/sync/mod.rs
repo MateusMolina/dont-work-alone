@@ -18,7 +18,6 @@ use anyhow::{bail, Result};
 use clap::Subcommand;
 pub use engine::Keep;
 use engine::{Conflict, LeaseMode, Outcome, Syncer};
-use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -161,27 +160,42 @@ fn let_go() {
 #[derive(Clone, Debug, PartialEq)]
 pub enum State {
     Ok,
-    /// The computer just woke up: writes wait until the remote has been checked.
+    /// Opening, or the computer just woke up: writes wait until the remote has been checked.
     Checking,
+    /// Another machine has dwa open: the TUI asks whether to take over (`Live::answer`).
+    Ask { machine: String, since: i64, last: Option<i64> },
     /// Couldn't sync (offline, or git said no): retried; changes go out once it works.
     Trouble(String),
     /// Another machine has dwa open, or wrote since: this one must stop writing.
     TakenOver { machine: String, at: i64 },
     Conflict(String),
+    /// The person left dwa open on the other machine: the TUI closes.
+    Declined(String),
+    /// The first sync failed in a way retrying won't fix.
+    Failed(String),
 }
 
 impl State {
-    fn last(&self) -> bool {
-        matches!(self, State::TakenOver { .. } | State::Conflict(_))
+    /// The worker has stopped: nothing more is synced from this TUI.
+    pub fn last(&self) -> bool {
+        matches!(self, State::TakenOver { .. } | State::Conflict(_) | State::Declined(_) | State::Failed(_))
+    }
+
+    /// Writes must wait.
+    pub fn blocks_writes(&self) -> bool {
+        matches!(self, State::Checking | State::Ask { .. }) || self.last()
     }
 }
 
-/// Sync while the TUI is open: a worker thread that pushes changes and watches the lease.
+/// Sync while the TUI is open: a worker thread that brings the remote's data in when the TUI
+/// opens (asking, through the TUI, to take over from another machine), then pushes changes and
+/// watches the lease. Nothing here waits on the network: the TUI shows the local state at once.
 pub struct Live {
     state: Arc<Mutex<State>>,
     stop: Arc<AtomicBool>,
     wake: Arc<AtomicBool>,
-    worker: Option<std::thread::JoinHandle<Syncer>>,
+    take_over: Arc<Mutex<Option<bool>>>,
+    worker: Option<std::thread::JoinHandle<()>>,
 }
 
 impl Live {
@@ -192,22 +206,29 @@ impl Live {
     /// The TUI saw the clock jump (the computer slept): check the remote before writing.
     pub fn woke(&self) {
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        if !st.last() {
+        if matches!(*st, State::Ok | State::Trouble(_)) {
             *st = State::Checking;
         }
         self.wake.store(true, Ordering::SeqCst);
     }
 
-    fn spawn(s: Syncer, state: State) -> Live {
-        let state = Arc::new(Mutex::new(state));
+    /// The person's answer to `State::Ask`.
+    pub fn answer(&self, take_over: bool) {
+        *self.take_over.lock().unwrap_or_else(|e| e.into_inner()) = Some(take_over);
+    }
+
+    fn spawn(s: Syncer) -> Live {
+        let state = Arc::new(Mutex::new(State::Checking));
         let stop = Arc::new(AtomicBool::new(false));
         let wake = Arc::new(AtomicBool::new(false));
-        let (st, sp, wk) = (state.clone(), stop.clone(), wake.clone());
+        let take_over = Arc::new(Mutex::new(None));
+        let (st, sp, wk, to) = (state.clone(), stop.clone(), wake.clone(), take_over.clone());
         let worker = std::thread::spawn(move || {
-            work(&s, &st, &sp, &wk);
-            s
+            if open(&s, &st, &sp, &to) {
+                work(&s, &st, &sp, &wk);
+            }
         });
-        Live { state, stop, wake, worker: Some(worker) }
+        Live { state, stop, wake, take_over, worker: Some(worker) }
     }
 }
 
@@ -227,8 +248,70 @@ fn remote_every() -> Duration {
 /// A wall-clock jump this big between two looks means the computer slept.
 pub const WAKE_JUMP: Duration = Duration::from_secs(30);
 
+fn set(state: &Mutex<State>, v: State) {
+    *state.lock().unwrap_or_else(|e| e.into_inner()) = v;
+}
+
+/// The first sync of a TUI: take over from another machine if the person says so, bring in
+/// newer data, claim the lease, then hold the data like every dwa process. False when the
+/// worker should stop.
+fn open(s: &Syncer, state: &Mutex<State>, stop: &AtomicBool, take_over: &Mutex<Option<bool>>) -> bool {
+    let mut mode = LeaseMode::Hold;
+    match s.peek() {
+        Err(e) => {
+            set(state, State::Trouble(format!("{e:#}")));
+            return true;
+        }
+        Ok(Err(e)) => {
+            // Offline: work on the local data; the worker pushes once the remote answers.
+            set(state, State::Trouble(format!("offline ({e}): couldn't check whether another machine has dwa open")));
+            hold_data(s);
+            return true;
+        }
+        Ok(Ok((Some(l), last))) if l.machine != s.machine => {
+            set(state, State::Ask { machine: l.machine.clone(), since: l.since, last: last.map(|c| c.at) });
+            let yes = loop {
+                if stop.load(Ordering::SeqCst) {
+                    return false;
+                }
+                if let Some(a) = *take_over.lock().unwrap_or_else(|e| e.into_inner()) {
+                    break a;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            };
+            if !yes {
+                set(state, State::Declined(l.machine));
+                return false;
+            }
+            set(state, State::Checking);
+            mode = LeaseMode::Claim;
+        }
+        Ok(Ok(_)) => {}
+    }
+    // The TUI has the database open, and that's fine: a restore goes through SQLite.
+    let next = match s.reconcile(mode, true, now()) {
+        Ok(Outcome::Synced { .. }) => State::Ok,
+        Ok(Outcome::Offline(e)) => State::Trouble(e),
+        Ok(Outcome::Held { lease, .. }) => State::Failed(format!("{} opened dwa just now: run dwa again to take over", lease.machine)),
+        Ok(Outcome::RemoteAhead { .. }) => State::Failed("the repo changed while syncing: run dwa again".into()),
+        Ok(Outcome::Conflict(c)) => State::Conflict(conflict_text(&c)),
+        Err(e) => State::Failed(format!("sync: {e:#}")),
+    };
+    let go_on = !next.last();
+    set(state, next);
+    if go_on {
+        hold_data(s);
+    }
+    go_on
+}
+
+fn hold_data(s: &Syncer) {
+    if let Ok(l) = lock::shared(&s.data_lock()) {
+        *DATA.lock().unwrap_or_else(|e| e.into_inner()) = Some(l);
+    }
+}
+
 fn work(s: &Syncer, state: &Mutex<State>, stop: &AtomicBool, wake: &AtomicBool) {
-    let set = |v: State| *state.lock().unwrap_or_else(|e| e.into_inner()) = v;
     let (mut last_local, mut last_remote, mut last_wall) = (Instant::now(), Instant::now(), SystemTime::now());
     while !stop.load(Ordering::SeqCst) {
         std::thread::sleep(Duration::from_millis(250));
@@ -246,7 +329,7 @@ fn work(s: &Syncer, state: &Mutex<State>, stop: &AtomicBool, wake: &AtomicBool) 
                 Ok(false) => continue,
                 Ok(true) => {}
                 Err(e) => {
-                    set(State::Trouble(format!("{e:#}")));
+                    set(state, State::Trouble(format!("{e:#}")));
                     continue;
                 }
             }
@@ -261,104 +344,54 @@ fn work(s: &Syncer, state: &Mutex<State>, stop: &AtomicBool, wake: &AtomicBool) 
             Err(e) => State::Trouble(format!("{e:#}")),
         };
         let last = next.last();
-        set(next);
+        set(state, next);
         if last {
             return;
         }
     }
 }
 
-pub enum Start {
-    Go(Option<Live>),
-    /// Another machine has dwa open and the user left it there.
-    Declined,
-}
-
-/// Before the TUI opens: take over from another machine if needed (asking first), bring in
-/// newer data, claim the lease, then keep syncing in the background.
-pub fn start_tui(loc: &Location) -> Result<Start> {
+/// Before the TUI opens: start syncing in the background. Returns at once.
+pub fn start_tui(loc: &Location) -> Result<Option<Live>> {
     if !enabled(loc) {
-        return Ok(Start::Go(None));
+        return Ok(None);
     }
-    let s = syncer(loc)?;
-    eprint!("{}", dim("syncing…\r"));
-    let _ = std::io::stderr().flush();
-    let mut mode = LeaseMode::Hold;
-    let mut warned = false;
-    match s.peek()? {
-        Err(e) => {
-            eprintln!("{}", yellow(&format!("sync: offline ({e}): couldn't check whether another machine has dwa open")));
-            warned = true;
-        }
-        Ok((Some(l), last)) if l.machine != s.machine => {
-            let last = last.map(|c| format!(", last sync {}", when(c.at))).unwrap_or_default();
-            eprint!("{} has dwa open (since {}{last}). Take over? [y/N] ", bold(&l.machine), when(l.since));
-            let _ = std::io::stderr().flush();
-            let mut answer = String::new();
-            std::io::stdin().lock().read_line(&mut answer)?;
-            if !matches!(answer.trim(), "y" | "Y" | "yes") {
-                println!("Left it open on {}.", l.machine);
-                return Ok(Start::Declined);
-            }
-            mode = LeaseMode::Claim;
-        }
-        Ok(_) => {}
-    }
-    let state = match s.reconcile(mode, true, now())? {
-        Outcome::Synced { .. } => State::Ok,
-        Outcome::Offline(e) => {
-            if !warned {
-                eprintln!("{}", yellow(&format!("sync: couldn't sync ({e}); retrying in the background")));
-            }
-            State::Trouble(e)
-        }
-        Outcome::Held { lease, .. } => bail!("{} opened dwa just now: run dwa again to take over", lease.machine),
-        Outcome::RemoteAhead { .. } => bail!("the repo changed while syncing: run dwa again"),
-        Outcome::Conflict(c) => bail!("{}", conflict_text(&c)),
-    };
-    hold(loc)?;
-    Ok(Start::Go(Some(Live::spawn(s, state))))
+    Ok(Some(Live::spawn(syncer(loc)?)))
 }
 
-/// After the TUI: push what's left and give the lease up (unless another dwa of this machine
-/// is still open, which keeps it).
+/// After the TUI: say why it stopped syncing, if it did; otherwise hand the last push and the
+/// lease to a detached `dwa sync --closing`, so quitting doesn't wait on the network.
 pub fn finish(live: Option<Live>) {
     let Some(mut live) = live else { return };
     live.stop.store(true, Ordering::SeqCst);
-    let Some(s) = live.worker.take().and_then(|w| w.join().ok()) else { return };
+    if let Some(w) = live.worker.take() {
+        let _ = w.join();
+    }
     match live.state() {
-        State::TakenOver { machine, .. } => {
-            println!("{}", dim(&format!("dwa is open on {machine} now: nothing synced from here")));
-            return;
+        State::TakenOver { machine, .. } => println!("{}", dim(&format!("dwa is open on {machine} now: nothing synced from here"))),
+        State::Conflict(text) => println!("{}", yellow(&text)),
+        State::Declined(machine) => println!("Left it open on {machine}."),
+        State::Failed(text) => eprintln!("{}", yellow(&text)),
+        State::Ask { .. } => {}
+        State::Ok | State::Checking | State::Trouble(_) => {
+            let_go();
+            let _ = spawn_detached(&["sync", "--closing"]);
         }
-        State::Conflict(text) => {
-            println!("{}", yellow(&text));
-            return;
-        }
-        _ => {}
     }
-    let_go();
-    let last = lock::try_exclusive(&s.data_lock(), Duration::from_millis(1500)).ok().flatten();
+}
+
+/// `dwa sync --closing`: what a TUI leaves behind. Pushes its last changes, and gives the
+/// lease up unless another dwa of this machine is still open. Problems show the next time
+/// dwa opens or syncs: a conflict is recorded, the rest is found again.
+fn closing(loc: &Location) -> Result<()> {
+    close(&syncer(loc)?)
+}
+
+fn close(s: &Syncer) -> Result<()> {
+    let last = lock::try_exclusive(&s.data_lock(), Duration::from_millis(1500))?;
     let mode = if last.is_some() { LeaseMode::Release } else { LeaseMode::Hold };
-    eprint!("{}", dim("syncing…\r"));
-    let _ = std::io::stderr().flush();
-    let msg = match s.reconcile(mode, false, now()) {
-        Ok(Outcome::Synced { .. }) => None,
-        Ok(Outcome::Offline(e)) => Some(format!("sync: couldn't reach the remote ({e}): your changes go out the next time dwa syncs")),
-        Ok(Outcome::Held { lease, local_changed }) => Some(format!(
-            "dwa is open on {} now{}",
-            lease.machine,
-            if local_changed { ": your last changes stay on this machine" } else { "" }
-        )),
-        Ok(Outcome::RemoteAhead { last }) => Some(format!("{} changed the data since: it comes in when you next open dwa", last.machine)),
-        Ok(Outcome::Conflict(c)) => Some(conflict_text(&c)),
-        Err(e) => Some(format!("sync: {e:#}")),
-    };
-    eprint!("          \r");
-    if let Some(m) = msg {
-        eprintln!("{}", yellow(&m));
-    }
-    drop(last);
+    let _ = s.reconcile(mode, false, now());
+    Ok(())
 }
 
 // ------------------------------------------------------------------ outside the TUI
@@ -420,11 +453,14 @@ pub fn describe(loc: &Location) -> String {
 
 // ------------------------------------------------------------------ `dwa sync`
 
-pub fn command(action: Option<SyncCmd>, background: bool) -> Result<()> {
+pub fn command(action: Option<SyncCmd>, background: bool, closing_tui: bool) -> Result<()> {
     if crate::isolated() {
         bail!("sync is off while DWA_HOME is set: that state stays in its folder");
     }
     let loc = paths::location()?;
+    if closing_tui {
+        return if enabled(&loc) { closing(&loc) } else { Ok(()) };
+    }
     if background {
         if enabled(&loc) {
             hold(&loc)?;
@@ -604,4 +640,117 @@ fn off(loc: &Location) -> Result<()> {
     std::fs::remove_dir_all(mirror(loc))?;
     println!("sync is off on this machine; your data stays in {}", loc.dir().display());
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use engine::Lease;
+    use rusqlite::Connection;
+    use std::process::Command;
+
+    fn git(args: &[&str], at: &Path) {
+        assert!(Command::new("git").args(args).arg(at).output().unwrap().status.success());
+    }
+
+    /// A remote, and machines with a database and a mirror each.
+    struct World(PathBuf);
+
+    impl World {
+        fn new(name: &str) -> World {
+            let root = std::env::temp_dir().join(format!("dwa-live-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&root);
+            std::fs::create_dir_all(&root).unwrap();
+            git(&["init", "-q", "--bare", "-b", "main"], &root.join("remote.git"));
+            World(root)
+        }
+
+        fn syncer(&self, machine: &str) -> Syncer {
+            let dir = self.0.join(machine);
+            if !dir.join(".sync").exists() {
+                std::fs::create_dir_all(&dir).unwrap();
+                assert!(Command::new("git").args(["clone", "-q"]).arg(self.0.join("remote.git")).arg(dir.join(".sync")).output().unwrap().status.success());
+            }
+            Syncer::new(dir.join(".sync"), vec![("dwa.db", dir.join("dwa.db"))], machine.into())
+        }
+
+        fn db(&self, machine: &str) -> Connection {
+            let _ = self.syncer(machine);
+            let c = Connection::open(self.0.join(machine).join("dwa.db")).unwrap();
+            let _: String = c.query_row("PRAGMA journal_mode = WAL", [], |r| r.get(0)).unwrap();
+            c.execute_batch("CREATE TABLE IF NOT EXISTS domain (v TEXT)").unwrap();
+            c
+        }
+    }
+
+    fn rows(c: &Connection) -> Vec<String> {
+        let mut st = c.prepare("SELECT v FROM domain ORDER BY rowid").unwrap();
+        st.query_map([], |r| r.get(0)).unwrap().map(|r| r.unwrap()).collect()
+    }
+
+    fn until(live: &Live, what: impl Fn(&State) -> bool) -> State {
+        let start = Instant::now();
+        loop {
+            let st = live.state();
+            if what(&st) {
+                return st;
+            }
+            assert!(start.elapsed() < Duration::from_secs(30), "stuck at {st:?}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    #[test]
+    fn a_tui_opens_before_the_first_sync_and_brings_newer_data_in() {
+        let w = World::new("open");
+        let laptop = w.db("laptop");
+        laptop.execute("INSERT INTO domain (v) VALUES ('one')", []).unwrap();
+        assert!(matches!(w.syncer("laptop").reconcile(LeaseMode::Ignore, false, 100).unwrap(), Outcome::Synced { pushed: true, .. }));
+        w.syncer("desktop").take_remote("x").unwrap();
+        laptop.execute("INSERT INTO domain (v) VALUES ('two')", []).unwrap();
+        assert!(matches!(w.syncer("laptop").reconcile(LeaseMode::Ignore, false, 200).unwrap(), Outcome::Synced { pushed: true, .. }));
+
+        // The desktop's TUI has its database open from the start, with what it had before.
+        let open_db = w.db("desktop");
+        let live = Live::spawn(w.syncer("desktop"));
+        assert!(live.state().blocks_writes(), "no writes before the remote has been checked");
+        assert_eq!(until(&live, |s| !s.blocks_writes()), State::Ok);
+        assert_eq!(rows(&open_db), ["one", "two"], "the open database shows the remote's data");
+        assert_eq!(w.syncer("desktop").cached_lease().unwrap().map(|l| l.machine), Some("desktop".into()));
+
+        // Quitting: the last push and the lease go in the detached process (here: in line).
+        finish_worker(live);
+        let_go();
+        close(&w.syncer("desktop")).unwrap();
+        assert_eq!(w.syncer("desktop").cached_lease().unwrap(), None, "the lease is given up");
+    }
+
+    #[test]
+    fn a_tui_asks_before_taking_over_from_another_machine() {
+        let w = World::new("ask");
+        w.db("laptop");
+        assert!(matches!(w.syncer("laptop").reconcile(LeaseMode::Hold, false, 100).unwrap(), Outcome::Synced { .. }));
+        w.syncer("desktop").take_remote("x").unwrap();
+
+        let live = Live::spawn(w.syncer("desktop"));
+        let asked = until(&live, |s| matches!(s, State::Ask { .. }));
+        assert!(matches!(asked, State::Ask { ref machine, since: 100, .. } if machine == "laptop"));
+        live.answer(false);
+        assert_eq!(until(&live, State::last), State::Declined("laptop".into()));
+        finish_worker(live);
+
+        let live = Live::spawn(w.syncer("desktop"));
+        until(&live, |s| matches!(s, State::Ask { .. }));
+        live.answer(true);
+        assert_eq!(until(&live, |s| !s.blocks_writes()), State::Ok);
+        let lease = w.syncer("desktop").cached_lease().unwrap().unwrap();
+        assert_eq!(lease.machine, "desktop");
+        let _: Lease = lease;
+        finish_worker(live);
+    }
+
+    fn finish_worker(mut live: Live) {
+        live.stop.store(true, Ordering::SeqCst);
+        live.worker.take().unwrap().join().unwrap();
+    }
 }

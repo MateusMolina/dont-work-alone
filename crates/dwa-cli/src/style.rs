@@ -14,9 +14,6 @@ fn wrap(code: &str, s: &str) -> String {
     }
 }
 
-pub fn bold(s: &str) -> String {
-    wrap("1", s)
-}
 pub fn dim(s: &str) -> String {
     wrap("2", s)
 }
