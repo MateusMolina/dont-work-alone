@@ -1,6 +1,6 @@
 {:cases
  [{:name "everything-at-once"
-   :satisfy [status/status-json status/status-today]
+   :satisfy [status/status-json status/status-active status/status-today]
    :steps [{:at "2026-12-03T08:00:00Z" :run ["target" "work" "4"]}
            {:run ["project" "p" "--domain" "work"]}
            {:run ["start" "--goal" "A" "--expect" "E" "--project" "p"]}
@@ -9,7 +9,7 @@
            {:run ["start" "--goal" "B" "--expect" "F" "--project" "p" "--task" "t"]}
            {:at "2026-12-03T09:20:00Z" :run ["status" "--json"]
             :json {"active" {"goal" "B" "expectation" "F" "domain" "work" "project" "p" "task" "t"
-                             "units" 1 "unit" {"minutes" 20 "due" false "due_minutes" 0}}
+                             "units" 1 "unit" {"minutes" 20 "extension" 0 "due" false "due_minutes" 0} "pause" nil}
                    "today" [{"domain" "work" "strategy" "daily" "done" 1 "sessions" [1 0] "target" 4 "last_day" "2026-12-03"}]
                    "awaiting_result" "A"
                    "quiet_until" "2026-12-03T10:00:00+00:00"}}]}

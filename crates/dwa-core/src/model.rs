@@ -36,13 +36,20 @@ pub struct NewSession {
 }
 
 /// A span of focused work in a work session.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Unit {
     pub id: Id,
     pub session_id: Id,
     pub started_at: Ts,
     /// `None` while the unit runs.
     pub ended_at: Option<Ts>,
+    /// Minutes added to the time it is meant to last (@session/extension).
+    pub extension: i64,
+    /// Minutes added to the time the pause after it is meant to last.
+    pub pause_extension: i64,
+    /// How many times `dwa extend` changed either extension: a pane shows a splash it closed
+    /// again once this moves (@tui/splash-hold).
+    pub extended: i64,
 }
 
 impl Unit {

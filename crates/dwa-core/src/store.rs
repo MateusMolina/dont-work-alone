@@ -7,6 +7,19 @@ use crate::model::*;
 use crate::time::Ts;
 use crate::Result;
 
+/// What `dwa extend` changed (@session/extend).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Extended {
+    /// The running unit's extension, now.
+    Unit(i64),
+    /// The extension of the active session's pause, now.
+    Pause(i64),
+    /// The time it is meant to last would be under a minute (@session/extend-fail).
+    TooShort,
+    /// No session is active.
+    Idle,
+}
+
 /// The outcome of an operation that needs a free slot (no active session, no running unit).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Claim<T> {
@@ -39,6 +52,10 @@ pub trait Store {
     fn units_started(&self, from: Ts, to: Ts) -> Result<Vec<(Unit, WorkSession)>>;
     /// Marks the unit as alerted; `false` when it already was (another pane alerted).
     fn mark_alerted(&self, unit_id: Id) -> Result<bool>;
+    /// Adds `minutes` to the extension of the running unit, or while none runs to that of the
+    /// active session's pause, unless its length in minutes (`due` for a unit, `pause` for a
+    /// pause) plus the new extension would be under one minute. A unit extended can alert again.
+    fn extend(&self, minutes: i64, due: i64, pause: i64) -> Result<Extended>;
 
     /// Puts `project` in `domain`, or in none, and the project's active session with it.
     fn set_project_domain(&self, project: &str, domain: Option<&str>) -> Result<()>;

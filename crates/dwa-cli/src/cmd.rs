@@ -4,6 +4,7 @@ use crate::{paths, project, status, Cmd, Svc};
 use anyhow::{bail, Result};
 use clap::Subcommand;
 use dwa_core::service::{keys, StartArgs};
+use dwa_core::store::Extended;
 use dwa_core::time::{fmt_clock, rfc3339};
 
 #[derive(Subcommand)]
@@ -83,6 +84,11 @@ pub fn run(svc: &Svc, cmd: Cmd) -> Result<()> {
             svc.start_unit()?;
             println!("work unit started");
         }
+        Cmd::Extend { minutes } => match svc.extend(&minutes)? {
+            Extended::Unit(e) => println!("work unit extended: {} min in all", svc.setting(keys::DUE_LENGTH)?.parse::<i64>().unwrap_or(45) + e),
+            Extended::Pause(e) => println!("pause extended: {} min in all", svc.setting(keys::PAUSE_LENGTH)?.parse::<i64>().unwrap_or(10) + e),
+            Extended::TooShort | Extended::Idle => unreachable!("the service fails these"),
+        },
         Cmd::End { result } => {
             let s = svc.end(result)?;
             if s.result.is_some() {

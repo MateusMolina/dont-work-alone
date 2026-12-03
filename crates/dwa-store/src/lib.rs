@@ -4,7 +4,7 @@
 //! processes (the TUI and an agent's command, say) can't both start a session.
 
 use dwa_core::model::*;
-use dwa_core::store::{Claim, Store};
+use dwa_core::store::{Claim, Extended, Store};
 use dwa_core::time::Ts;
 use dwa_core::{Error, Result};
 use rusqlite::{params, Connection, OptionalExtension, Row, TransactionBehavior};
@@ -28,7 +28,10 @@ CREATE TABLE work_unit (
     session_id  INTEGER NOT NULL REFERENCES work_session(id),
     started_at  INTEGER NOT NULL,
     ended_at    INTEGER,
-    alerted     INTEGER NOT NULL DEFAULT 0
+    alerted     INTEGER NOT NULL DEFAULT 0,
+    extension   INTEGER NOT NULL DEFAULT 0,
+    pause_extension INTEGER NOT NULL DEFAULT 0,
+    extended    INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX work_unit_started ON work_unit(started_at);
 CREATE TABLE target (
@@ -63,7 +66,14 @@ CREATE TABLE day_target (
 /// `PRAGMA application_id` of a dwa database ("dwa1"); older databases have none and are wiped.
 const APP_ID: i64 = 0x6477_6131;
 /// `PRAGMA user_version` of the current schema.
-const VERSION: i64 = 2;
+const VERSION: i64 = 3;
+
+/// Version 2 to 3: the extension of each unit and of the pause after it (@session/extension).
+const MIGRATE_V2: &str = r#"
+ALTER TABLE work_unit ADD COLUMN extension INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE work_unit ADD COLUMN pause_extension INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE work_unit ADD COLUMN extended INTEGER NOT NULL DEFAULT 0;
+"#;
 
 /// Version 1 to 2: a work session's domain may be none (@domain/session-domain), so the
 /// column loses NOT NULL (SQLite rebuilds the table for that), and the version 2 tables.
@@ -99,7 +109,7 @@ impl<T> Q<T> for rusqlite::Result<T> {
 }
 
 const SESSION_COLS: &str = "id, domain, project, task, goal, expectation, result, started_at, ended_at";
-const UNIT_COLS: &str = "id, session_id, started_at, ended_at";
+const UNIT_COLS: &str = "id, session_id, started_at, ended_at, extension, pause_extension, extended";
 
 fn session_row(r: &Row) -> rusqlite::Result<WorkSession> {
     Ok(WorkSession {
@@ -116,7 +126,15 @@ fn session_row(r: &Row) -> rusqlite::Result<WorkSession> {
 }
 
 fn unit_row(r: &Row) -> rusqlite::Result<Unit> {
-    Ok(Unit { id: r.get(0)?, session_id: r.get(1)?, started_at: r.get(2)?, ended_at: r.get(3)? })
+    Ok(Unit {
+        id: r.get(0)?,
+        session_id: r.get(1)?,
+        started_at: r.get(2)?,
+        ended_at: r.get(3)?,
+        extension: r.get(4)?,
+        pause_extension: r.get(5)?,
+        extended: r.get(6)?,
+    })
 }
 
 fn active(conn: &Connection) -> Result<Option<WorkSession>> {
@@ -171,16 +189,20 @@ impl SqliteStore {
             conn.execute_batch("PRAGMA foreign_keys = ON;").q()?;
         }
         let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).q()?;
-        if version < 2 {
+        if version < VERSION {
             conn.execute_batch("PRAGMA foreign_keys = OFF;").q()?;
             let tx = rusqlite::Transaction::new_unchecked(&conn, TransactionBehavior::Immediate).q()?;
             // Another process may have migrated meanwhile.
             let version: i64 = tx.query_row("PRAGMA user_version", [], |r| r.get(0)).q()?;
             if version < 2 {
+                // MIGRATE_V1 rebuilds work_session only; work_unit keeps its version 1 columns.
                 tx.execute_batch(MIGRATE_V1).q()?;
                 tx.execute_batch(SCHEMA_V2).q()?;
-                tx.pragma_update(None, "user_version", VERSION).q()?;
             }
+            if version < 3 {
+                tx.execute_batch(MIGRATE_V2).q()?;
+            }
+            tx.pragma_update(None, "user_version", VERSION).q()?;
             tx.commit().q()?;
             conn.execute_batch("PRAGMA foreign_keys = ON;").q()?;
         }
@@ -232,7 +254,7 @@ impl Store for SqliteStore {
                 return Ok(Claim::Busy(s));
             }
             c.execute("INSERT INTO work_unit (session_id, started_at) VALUES (?1, ?2)", params![s.id, at]).q()?;
-            Ok(Claim::Done(Unit { id: c.last_insert_rowid(), session_id: s.id, started_at: at, ended_at: None }))
+            Ok(Claim::Done(Unit { id: c.last_insert_rowid(), session_id: s.id, started_at: at, ..Default::default() }))
         })
     }
 
@@ -294,7 +316,7 @@ impl Store for SqliteStore {
         let mut st = self
             .conn
             .prepare(
-                "SELECT u.id, u.session_id, u.started_at, u.ended_at, \
+                "SELECT u.id, u.session_id, u.started_at, u.ended_at, u.extension, u.pause_extension, u.extended, \
                         s.id, s.domain, s.project, s.task, s.goal, s.expectation, s.result, s.started_at, s.ended_at \
                  FROM work_unit u JOIN work_session s ON s.id = u.session_id \
                  WHERE u.started_at >= ?1 AND u.started_at < ?2 ORDER BY u.started_at, u.id",
@@ -304,15 +326,15 @@ impl Store for SqliteStore {
             .query_map([from, to], |r| {
                 let u = unit_row(r)?;
                 let s = WorkSession {
-                    id: r.get(4)?,
-                    domain: r.get(5)?,
-                    project: r.get(6)?,
-                    task: r.get(7)?,
-                    goal: r.get(8)?,
-                    expectation: r.get(9)?,
-                    result: r.get(10)?,
-                    started_at: r.get(11)?,
-                    ended_at: r.get(12)?,
+                    id: r.get(7)?,
+                    domain: r.get(8)?,
+                    project: r.get(9)?,
+                    task: r.get(10)?,
+                    goal: r.get(11)?,
+                    expectation: r.get(12)?,
+                    result: r.get(13)?,
+                    started_at: r.get(14)?,
+                    ended_at: r.get(15)?,
                 };
                 Ok((u, s))
             })
@@ -322,6 +344,36 @@ impl Store for SqliteStore {
 
     fn mark_alerted(&self, unit_id: Id) -> Result<bool> {
         Ok(self.conn.execute("UPDATE work_unit SET alerted = 1 WHERE id = ?1 AND alerted = 0", [unit_id]).q()? == 1)
+    }
+
+    fn extend(&self, minutes: i64, due: i64, pause: i64) -> Result<Extended> {
+        self.write(|c| {
+            let Some(s) = active(c)? else { return Ok(Extended::Idle) };
+            if let Some(u) = running(c)? {
+                let ext = u.extension + minutes;
+                if due + ext < 1 {
+                    return Ok(Extended::TooShort);
+                }
+                c.execute("UPDATE work_unit SET extension = ?1, extended = extended + (?3 <> 0), alerted = 0 WHERE id = ?2", params![ext, u.id, minutes]).q()?;
+                return Ok(Extended::Unit(ext));
+            }
+            // The pause after the session's latest ended unit.
+            let last = c
+                .query_row(
+                    &format!("SELECT {UNIT_COLS} FROM work_unit WHERE session_id = ?1 AND ended_at IS NOT NULL ORDER BY ended_at DESC, id DESC LIMIT 1"),
+                    [s.id],
+                    unit_row,
+                )
+                .optional()
+                .q()?;
+            let Some(u) = last else { return Ok(Extended::Idle) };
+            let ext = u.pause_extension + minutes;
+            if pause + ext < 1 {
+                return Ok(Extended::TooShort);
+            }
+            c.execute("UPDATE work_unit SET pause_extension = ?1, extended = extended + (?3 <> 0) WHERE id = ?2", params![ext, u.id, minutes]).q()?;
+            Ok(Extended::Pause(ext))
+        })
     }
 
     fn set_project_domain(&self, project: &str, domain: Option<&str>) -> Result<()> {
@@ -471,13 +523,49 @@ mod tests {
         let _ = std::fs::remove_file(&path);
     }
 
+    /// The work units of versions 1 and 2, without extensions.
+    fn without_extensions(schema: &str) -> String {
+        schema.replace(
+            ",
+    extension   INTEGER NOT NULL DEFAULT 0,
+    pause_extension INTEGER NOT NULL DEFAULT 0,
+    extended    INTEGER NOT NULL DEFAULT 0",
+            "",
+        )
+    }
+
+    #[test]
+    fn a_version_2_database_gains_extensions() {
+        let path = std::env::temp_dir().join(format!("dwa-v2-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        {
+            let c = Connection::open(&path).unwrap();
+            let v2 = without_extensions(SCHEMA);
+            assert_ne!(v2, SCHEMA);
+            c.execute_batch(&v2).unwrap();
+            c.execute_batch(SCHEMA_V2).unwrap();
+            c.pragma_update(None, "application_id", APP_ID).unwrap();
+            c.pragma_update(None, "user_version", 2).unwrap();
+            c.execute_batch("INSERT INTO work_session (goal, expectation, started_at) VALUES ('g', 'e', 10); INSERT INTO work_unit (session_id, started_at) VALUES (1, 10);")
+                .unwrap();
+        }
+        let s = SqliteStore::open(&path).unwrap();
+        let v: i64 = s.conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(v, VERSION);
+        assert_eq!(s.extend(5, 45, 10).unwrap(), Extended::Unit(5));
+        let u = s.units(1).unwrap()[0];
+        assert_eq!((u.extension, u.pause_extension, u.extended), (5, 0, 1));
+        drop(s);
+        let _ = std::fs::remove_file(&path);
+    }
+
     #[test]
     fn a_version_1_database_keeps_its_sessions() {
         let path = std::env::temp_dir().join(format!("dwa-v1-{}.db", std::process::id()));
         let _ = std::fs::remove_file(&path);
         {
             let c = Connection::open(&path).unwrap();
-            c.execute_batch(&SCHEMA.replace("domain      TEXT,", "domain      TEXT NOT NULL,")).unwrap();
+            c.execute_batch(&without_extensions(&SCHEMA.replace("domain      TEXT,", "domain      TEXT NOT NULL,"))).unwrap();
             c.pragma_update(None, "application_id", APP_ID).unwrap();
             c.pragma_update(None, "user_version", 1).unwrap();
             c.execute_batch(

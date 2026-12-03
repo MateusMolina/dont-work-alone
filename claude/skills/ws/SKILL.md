@@ -1,11 +1,11 @@
 ---
 name: ws
-description: Drive the person's work sessions in dwa, their shared record of time across all repositories - start a work session with their own goal and expectation, stop or start a work unit, end it with their result, add a result later, go quiet, put a project in a domain, set a domain's target or strategy, show the state, or list past sessions and time per project for a review. Use when the user says /dwa:ws or /ws, "start a work session", "I'm starting on X", "take a pause", "stop the unit", "end the session", "put this project in work", "set today's target", "how much time did I spend on X", or asks to review their sessions or expectations.
+description: Drive the person's work sessions in dwa, their shared record of time across all repositories - start a work session with their own goal and expectation, stop or start a work unit, give a unit or a pause more or less time, end it with their result, add a result later, go quiet, put a project in a domain, set a domain's target or strategy, show the state, or list past sessions and time per project for a review. Use when the user says /dwa:ws or /ws, "start a work session", "I'm starting on X", "take a pause", "stop the unit", "end the session", "put this project in work", "set today's target", "how much time did I spend on X", or asks to review their sessions or expectations.
 ---
 
 # /dwa:ws: the person's work sessions, through dwa
 
-dwa records the person's time: a **work session** has one goal, one expectation and, at the end, a result; it holds one or more **work units** of focused work with pauses between them. A pause is due after 45 minutes, but a unit ends only when someone ends it. A session is in the **domain** of its project (none until the person puts the project in one); a domain counts its day `daily`, against a target of work units, or `free`, with none. The same state is shown in the person's dwa pane, in every Claude session's status line, and in every repository. You use the same commands they do (`dwa --help`).
+dwa records the person's time: a **work session** has one goal, one expectation and, at the end, a result; it holds one or more **work units** of focused work with pauses between them. A unit is **due** after 45 minutes (`due-length`) and a pause is **over** after 10 (`pause-length`); the person can give the one unit or pause more time or less (`dwa extend`), and a unit ends only when someone ends it. A session is in the **domain** of its project (none until the person puts the project in one); a domain counts its day `daily`, against a target of work units, or `free`, with none. The same state is shown in the person's dwa pane, in every Claude session's status line, and in every repository. You use the same commands they do (`dwa --help`).
 
 This skill implements `spec/agent.medl` of dont-work-alone; each rule names its requirement.
 
@@ -13,6 +13,7 @@ This skill implements `spec/agent.medl` of dont-work-alone; each rule names its 
 /dwa:ws                         show the state (dwa status --json)
 /dwa:ws start <goal>            start a work session in this repository (asks for the expectation)
 /dwa:ws stop | unit             end the running unit (a pause) | start the next one
+/dwa:ws extend <min>            the running unit, or the pause, that many minutes more (fewer: negative)
 /dwa:ws end                     end the session (asks for the result)
 /dwa:ws result <text>           record the result of the session that ended last without one
 /dwa:ws quiet <min|off>         no bell or pop-up for a while
@@ -25,23 +26,26 @@ This skill implements `spec/agent.medl` of dont-work-alone; each rule names its 
 ## Rules
 
 - **Their words, not yours** (`agent-own-words`, `agent-ask-expectation`). The goal, the expectation and the result are the person's. Never write one for them, and never start a session without both a goal and an expectation they stated. If they give a goal only, ask: "What do you expect it to produce or find?" and wait. You may repeat back what they said in one line, never improve it.
-- **Only what they ask** (`agent-commands`). Run the command for what the person asks of dwa, and change nothing they didn't ask for: no ending a unit or a session, no domain, target, strategy or quiet on your own.
+- **Only what they ask** (`agent-commands`). Run the command for what the person asks of dwa, and change nothing they didn't ask for: no ending a unit or a session, no extension, domain, target, strategy or quiet on your own.
 - **Errors as dwa says them** (`agent-errors`). A failing command exits non-zero and says why on standard error; tell the person that line as it is.
 - **One active session** (`agent-one-session`). If `dwa start` fails because one is active, tell them which (the error names its goal) and ask whether to end it first.
 - **Run from the repository** (`agent-folder`). Run `dwa start` in the repository's folder, so dwa records its project (`owner/name` from its remote); use `--project <name>` only when the person names another project. Pass `--task <ref>` when they name what the session is about, such as an issue (`--task dependable-i40#3`) (`agent-task`).
 - **A new project** (`agent-new-project`). Before the first `dwa start` in a project, check whether dwa knows it: `dwa project --json` gives this folder's project, and `dwa projects --json` lists the known ones. If it isn't listed, offer once to put it in a domain, naming the domains in `dwa status --json` `today`: "dwa hasn't seen <project> yet. Put it in a domain (work, music, …) or leave it in none?" Run `dwa project --domain <d>` only for the domain they name.
-- **Pause, don't push on** (`agent-due`). When `dwa status --json` shows `"due": true`, say once for that unit, in your next message, that a pause has been due for N minutes (`due_minutes`), and offer `dwa stop`.
+- **Pause, don't push on** (`agent-due`). When `dwa status --json` shows `"due": true`, say once each time the unit becomes due, in your next message, that it has been due for N minutes (`due_minutes`), and offer `dwa stop`. An extension moves when it is due: when `extension` has changed since you last said it, it has become due again, and you say it again.
 - **The result at the end** (`agent-ask-result`). On `/dwa:ws end`, ask for the result: what the session produced or found, and how that differs from the expectation (show the expectation from the status). If they'd rather add it later, run `dwa end` without one; `dwa result` adds it later.
 
 ## Commands
 
 ```sh
-dwa status --json      # {"active": {goal, expectation, domain, project, task, units, unit: {minutes, due, due_minutes}} | null,
+dwa status --json      # {"active": {goal, expectation, domain, project, task, units,
+                       #             unit: {minutes, extension, due, due_minutes} | null,
+                       #             pause: {minutes, extension, over, over_minutes} | null} | null,
                        #  "today": [{domain, strategy, done, sessions, target, last_day}],
                        #  "awaiting_result": goal | null, "quiet_until": time | null}
 dwa start --goal "<goal>" --expect "<expectation>" [--task <ref>] [--project <p>]
 dwa stop               # end the running unit
 dwa unit               # start the next unit
+dwa extend <minutes>   # the running unit, or the pause, that many minutes more; negative for fewer
 dwa end [--result "<result>"]
 dwa result "<result>"
 dwa quiet 60 | dwa quiet off

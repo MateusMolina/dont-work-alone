@@ -23,7 +23,11 @@ pub fn render(st: &StatusView) -> String {
             match a.running {
                 Some(r) if r.due => format!("! pause due +{}", fmt_clock(r.due_for)) + &prog + &goal,
                 Some(r) => format!("● {}{}", a.session.domain.as_deref().map(|d| format!("{d} ")).unwrap_or_default(), fmt_clock(r.length)) + &prog + &goal,
-                None => "‖ pause".to_string() + &prog + &goal,
+                None => match a.pause {
+                    Some(p) if p.over => format!("! pause over +{}", fmt_clock(p.over_for)) + &prog + &goal,
+                    Some(p) => format!("‖ pause {}", fmt_clock(p.length)) + &prog + &goal,
+                    None => "‖ pause".to_string() + &prog + &goal,
+                },
             }
         }
         None => {

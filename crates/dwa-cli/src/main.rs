@@ -58,6 +58,11 @@ pub enum Cmd {
     Stop,
     /// Start the next work unit of the active session
     Unit,
+    /// Give the running work unit, or the pause, that many minutes more (fewer when negative)
+    Extend {
+        #[arg(allow_negative_numbers = true)]
+        minutes: String,
+    },
     /// End the active work session
     End {
         /// What it produced or found, and how that differs from the expectation

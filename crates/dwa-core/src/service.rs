@@ -1,7 +1,7 @@
 //! What every command does (spec/*.medl). Frontends parse and print; this decides.
 
 use crate::model::*;
-use crate::store::{Claim, Store};
+use crate::store::{Claim, Extended, Store};
 use crate::time::{rfc3339, Clock, Day, Ts};
 use crate::{Error, Result};
 use chrono::NaiveDate;
@@ -10,17 +10,21 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// Setting keys (`dwa config set <key> <value>`).
 pub mod keys {
-    /// Minutes of a work unit after which a pause is due.
+    /// Minutes a work unit is meant to last (@session/due-length).
     pub const DUE_LENGTH: &str = "due-length";
+    /// Minutes a pause is meant to last (@session/pause-length).
+    pub const PAUSE_LENGTH: &str = "pause-length";
     /// Hour (0-23) at which a day starts.
     pub const DAY_START: &str = "day-start";
     /// End of the quiet span (internal, set by `dwa quiet`).
     pub const QUIET_UNTIL: &str = "quiet-until";
-    pub const USER: &[&str] = &[DUE_LENGTH, DAY_START];
+    pub const USER: &[&str] = &[DUE_LENGTH, PAUSE_LENGTH, DAY_START];
 
+    /// @dwa/setting-defaults
     pub fn default_of(key: &str) -> Option<&'static str> {
         match key {
             DUE_LENGTH => Some("45"),
+            PAUSE_LENGTH => Some("10"),
             DAY_START => Some("4"),
             _ => None,
         }
@@ -41,9 +45,26 @@ pub struct StartArgs {
 pub struct UnitView {
     pub unit: Unit,
     pub length: i64,
+    /// Seconds it is meant to last: the due length plus its extension.
+    pub meant: i64,
+    /// @session/due: its length is at least the due length plus its extension.
     pub due: bool,
-    /// Seconds since its length reached the due length (0 when not due).
+    /// Seconds by which its length exceeds the due length plus its extension (0 when not due).
     pub due_for: i64,
+}
+
+/// The active session's pause (@session/pause): after its latest ended unit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PauseView {
+    /// The unit it follows; its `pause_extension` is the pause's extension.
+    pub after: Unit,
+    pub length: i64,
+    /// Seconds it is meant to last: the pause length plus its extension.
+    pub meant: i64,
+    /// @session/over: its length is at least the pause length plus its extension.
+    pub over: bool,
+    /// Seconds by which its length exceeds the pause length plus its extension (0 when not over).
+    pub over_for: i64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -51,6 +72,8 @@ pub struct ActiveView {
     pub session: WorkSession,
     pub units: usize,
     pub running: Option<UnitView>,
+    /// `None` while a unit runs.
+    pub pause: Option<PauseView>,
 }
 
 /// A domain's current day (@status/status-today); `domain: None` is no domain.
@@ -122,7 +145,7 @@ impl<S: Store> Service<S> {
         if let Some(v) = value {
             let n: u32 = v.trim().parse().map_err(|_| Error::invalid(format!("{key} must be a whole number, not '{v}'")))?;
             match key {
-                keys::DUE_LENGTH if n == 0 => return Err(Error::invalid("due-length must be at least 1 minute")),
+                keys::DUE_LENGTH | keys::PAUSE_LENGTH if n == 0 => return Err(Error::invalid(format!("{key} must be at least 1 minute"))),
                 keys::DAY_START if n > 23 => return Err(Error::invalid("day-start must be an hour from 0 to 23")),
                 _ => {}
             }
@@ -131,8 +154,12 @@ impl<S: Store> Service<S> {
         self.store.set_setting(key, None)
     }
 
-    fn due_secs(&self) -> Result<i64> {
-        Ok(i64::from(self.setting(keys::DUE_LENGTH)?.parse::<u32>().unwrap_or(45)) * 60)
+    fn due_minutes(&self) -> Result<i64> {
+        Ok(i64::from(self.setting(keys::DUE_LENGTH)?.parse::<u32>().unwrap_or(45)))
+    }
+
+    fn pause_minutes(&self) -> Result<i64> {
+        Ok(i64::from(self.setting(keys::PAUSE_LENGTH)?.parse::<u32>().unwrap_or(10)))
     }
 
     fn day_start(&self) -> Result<u32> {
@@ -205,6 +232,20 @@ impl<S: Store> Service<S> {
             return Err(Error::invalid("the result is empty"));
         }
         self.store.add_result(result)?.ok_or_else(|| Error::invalid("no ended work session is awaiting a result"))
+    }
+
+    /// @session/extend, @session/extend-fail: what was extended and its extension now.
+    pub fn extend(&self, minutes: &str) -> Result<Extended> {
+        let m: i64 = minutes
+            .trim()
+            .parse::<i32>()
+            .map_err(|_| Error::invalid(format!("extend takes a whole number of minutes, not '{minutes}'")))?
+            .into();
+        match self.store.extend(m, self.due_minutes()?, self.pause_minutes()?)? {
+            Extended::Idle => Err(Error::invalid("no work session is active")),
+            Extended::TooShort => Err(Error::invalid("that would leave less than a minute")),
+            done => Ok(done),
+        }
     }
 
     // --- projects, domains, targets ----------------------------------------------------
@@ -317,12 +358,22 @@ impl<S: Store> Service<S> {
         let Some(session) = self.store.active_session()? else { return Ok(None) };
         let units = self.store.units(session.id)?;
         let now = self.now();
-        let due = self.due_secs()?;
+        let (due, pause) = (self.due_minutes()?, self.pause_minutes()?);
         let running = units.iter().find(|u| u.is_running()).map(|u| {
             let length = u.length(now);
-            UnitView { unit: *u, length, due: length >= due, due_for: (length - due).max(0) }
+            let meant = (due + u.extension) * 60;
+            UnitView { unit: *u, length, meant, due: length >= meant, due_for: (length - meant).max(0) }
         });
-        Ok(Some(ActiveView { session, units: units.len(), running }))
+        let pause = if running.is_some() {
+            None
+        } else {
+            units.iter().filter_map(|u| u.ended_at.map(|e| (e, u.id, *u))).max_by_key(|(e, id, _)| (*e, *id)).map(|(ended, _, u)| {
+                let length = (now - ended).max(0);
+                let meant = (pause + u.pause_extension) * 60;
+                PauseView { after: u, length, meant, over: length >= meant, over_for: (length - meant).max(0) }
+            })
+        };
+        Ok(Some(ActiveView { session, units: units.len(), running, pause }))
     }
 
     /// @status/status-today: every known domain (@domain/known-domain), by name, then no
@@ -381,11 +432,16 @@ impl<S: Store> Service<S> {
         })
     }
 
-    /// @status/status-json
+    /// @status/status-json, @status/status-active
     pub fn status_json(&self) -> Result<Value> {
         let st = self.status()?;
         let active = st.active.as_ref().map(|a| {
-            let unit = a.running.map(|r| json!({"minutes": minutes(r.length), "due": r.due, "due_minutes": minutes(r.due_for)}));
+            let unit = a.running.map(|r| {
+                json!({"minutes": minutes(r.length), "extension": r.unit.extension, "due": r.due, "due_minutes": minutes(r.due_for)})
+            });
+            let pause = a.pause.map(|p| {
+                json!({"minutes": minutes(p.length), "extension": p.after.pause_extension, "over": p.over, "over_minutes": minutes(p.over_for)})
+            });
             json!({
                 "goal": a.session.goal,
                 "expectation": a.session.expectation,
@@ -394,6 +450,7 @@ impl<S: Store> Service<S> {
                 "task": a.session.task,
                 "units": a.units,
                 "unit": unit,
+                "pause": pause,
             })
         });
         let today: Vec<Value> = st

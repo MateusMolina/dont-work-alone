@@ -1,0 +1,48 @@
+{:cases
+ [{:name "extend-gives-the-running-unit-more-time"
+   :satisfy [session/extend status/status-active]
+   :steps [{:at "2026-12-03T09:00:00Z" :run ["start" "--goal" "G" "--expect" "E"]}
+           {:at "2026-12-03T09:30:00Z" :run ["extend" "10"]}
+           {:at "2026-12-03T09:46:00Z" :run ["status" "--json"] :json-has {"active" {"unit" {"minutes" 46 "extension" 10 "due" false "due_minutes" 0}}}}
+           {:at "2026-12-03T09:55:00Z" :run ["status" "--json"] :json-has {"active" {"unit" {"minutes" 55 "extension" 10 "due" true "due_minutes" 0}}}}
+           {:run ["extend" "5"]}
+           {:run ["status" "--json"] :json-has {"active" {"unit" {"minutes" 55 "extension" 15 "due" false "due_minutes" 0}}}}
+           {:at "2026-12-03T10:02:30Z" :run ["status" "--json"] :json-has {"active" {"unit" {"minutes" 62 "extension" 15 "due" true "due_minutes" 2}}}}]}
+
+  {:name "extend-with-fewer-minutes-shortens"
+   :satisfy [session/extend status/status-active]
+   :steps [{:at "2026-12-03T09:00:00Z" :run ["start" "--goal" "G" "--expect" "E"]}
+           {:at "2026-12-03T09:30:00Z" :run ["extend" "-20"]}
+           {:run ["status" "--json"] :json-has {"active" {"unit" {"minutes" 30 "extension" -20 "due" true "due_minutes" 5}}}}]}
+
+  {:name "an-extension-is-for-one-unit-and-one-pause"
+   :satisfy [session/extend status/status-active]
+   :steps [{:at "2026-12-03T09:00:00Z" :run ["start" "--goal" "G" "--expect" "E"]}
+           {:run ["extend" "10"]}
+           {:at "2026-12-03T09:50:00Z" :run ["stop"]}
+           {:at "2026-12-03T10:00:00Z" :run ["status" "--json"] :json-has {"active" {"unit" nil "pause" {"minutes" 10 "extension" 0 "over" true "over_minutes" 0}}}}
+           {:run ["extend" "5"]}
+           {:run ["status" "--json"] :json-has {"active" {"pause" {"minutes" 10 "extension" 5 "over" false "over_minutes" 0}}}}
+           {:at "2026-12-03T10:07:00Z" :run ["status" "--json"] :json-has {"active" {"pause" {"minutes" 17 "extension" 5 "over" true "over_minutes" 2}}}}
+           {:run ["unit"]}
+           {:at "2026-12-03T10:52:00Z" :run ["status" "--json"] :json-has {"active" {"unit" {"minutes" 45 "extension" 0 "due" true "due_minutes" 0} "pause" nil}}}
+           {:run ["stop"]}
+           {:at "2026-12-03T11:02:00Z" :run ["status" "--json"] :json-has {"active" {"pause" {"minutes" 10 "extension" 0 "over" true}}}}]}
+
+  {:name "extend-fails-and-changes-nothing"
+   :satisfy [session/extend-fail dwa/cmd-exit dwa/cmd-atomic]
+   :steps [{:at "2026-12-03T09:00:00Z" :run ["extend" "5"] :exit :fail :err? true}
+           {:run ["start" "--goal" "G" "--expect" "E"]}
+           {:run ["extend" "2.5"] :exit :fail :err? true}
+           {:run ["extend" "soon"] :exit :fail :err? true}
+           {:run ["extend" "-45"] :exit :fail :err? true}
+           {:run ["status" "--json"] :json-has {"active" {"unit" {"extension" 0}}}}
+           {:run ["extend" "-44"]}
+           {:at "2026-12-03T09:01:00Z" :run ["status" "--json"] :json-has {"active" {"unit" {"minutes" 1 "extension" -44 "due" true}}}}
+           {:run ["extend" "-1"] :exit :fail :err? true}
+           {:run ["stop"]}
+           {:run ["extend" "-10"] :exit :fail :err? true}
+           {:run ["extend" "-9"]}
+           {:run ["status" "--json"] :json-has {"active" {"unit" nil "pause" {"extension" -9}}}}
+           {:run ["end"]}
+           {:run ["extend" "5"] :exit :fail :err? true}]}]}

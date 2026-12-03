@@ -5,11 +5,11 @@
          "outer/inner" {:origin "ssh://git@host:22/team/inner.git"}}
  :cases
  [{:name "starts-a-session-and-its-first-unit"
-   :satisfy [session/start domain/session-domain project/start-project project/start-task status/status-json status/status-today]
+   :satisfy [session/start domain/session-domain project/start-project project/start-task status/status-json status/status-active status/status-today]
    :steps [{:at "2026-12-03T09:00:00Z" :run ["start" "--goal" "G" "--expect" "E"]}
            {:at "2026-12-03T09:10:00Z" :run ["status" "--json"]
             :json {"active" {"goal" "G" "expectation" "E" "domain" nil "project" nil "task" nil
-                             "units" 1 "unit" {"minutes" 10 "due" false "due_minutes" 0}}
+                             "units" 1 "unit" {"minutes" 10 "extension" 0 "due" false "due_minutes" 0} "pause" nil}
                    "today" [{"domain" nil "strategy" nil "done" 0 "sessions" [0] "target" nil "last_day" nil}]
                    "awaiting_result" nil "quiet_until" nil}}]}
 
