@@ -13,7 +13,7 @@ This document specifies the @work-session|pl in which the @person works: each un
     The time a @work-unit is meant to last, before any @extension.
 
 [:def #pause] Pause
-    The span of an active @work-session from the end of one of its @work-unit|pl until the next starts; its length is the time from that end to the next start, or to the present while it lasts.
+    The span of an active @work-session from the end of a @work-unit until the next starts; its length is the time from that end to the next start, or to the present while it lasts.
 
 [:def #pause-length] Pause Length
     The time a @pause is meant to last, before any @extension.
@@ -28,7 +28,7 @@ This document specifies the @work-session|pl in which the @person works: each un
     A @pause is over once its length is at least the @pause-length plus its @extension.
 
 [:def #work-session] Work Session
-    One or more @work-unit|pl, one after another with pauses between them, under one @goal and with one @expectation.
+    Its @work-unit|pl, one after another with pauses between them, under one @goal and with one @expectation.
     It is active from the moment it starts until it ends.
 
 [:def #goal] Goal
@@ -39,6 +39,19 @@ This document specifies the @work-session|pl in which the @person works: each un
 
 [:def #result] Result
     What a @work-session produced or found, and how that differs from its @expectation.
+
+[:def #branch] Branch
+    A @work-session that `dwa branch` started from another, its @parent, in the instant it ended that one.
+
+[:def #parent] Parent
+    The @work-session a @branch was started from.
+
+[:def #unit-share] Unit Share
+    The part of a @work-unit's length that lies in the span of a @work-session, from the later of their starts to the earlier of their ends, the present standing for an end that has not come.
+    It is settled once the @work-unit or the @work-session has ended.
+
+[:def #parked-item] Parked Item
+    A text the @person set aside in a @work-session.
 
 ## Starting a work session
 [#starting]
@@ -54,6 +67,9 @@ This document specifies the @work-session|pl in which the @person works: each un
 
 ## Work units
 [#units]
+
+[:req #unit-session]
+    A @work-unit MUST be a work unit of the @work-session that is active when it ends, or while it runs, and of no other.
 
 [:req #unit-stop]
     `dwa stop` MUST end the running @work-unit and leave its @work-session active.
@@ -89,3 +105,34 @@ An @extension is for the one @work-unit or @pause: the next starts from the @due
 
 [:req #result-later]
     `dwa result <result>` MUST record that @result for the @work-session that ended most recently without one, and MUST fail when there is none.
+
+## Branching
+[#branching]
+
+[:req #branch-start]
+    `dwa branch --goal <goal>` MUST end the active @work-session and start a @work-session with that @goal, a @branch of it, so that the end of the @parent and the start of the @branch are one @timestamp.
+
+[:req #branch-record]
+    `dwa branch --goal` MUST take `--task` and `--project` and record them for the @branch as @start-task and @start-project say, and MUST NOT take either from its @parent.
+
+[:req #branch-back]
+    `dwa branch --back` MUST do what `dwa branch --goal <goal>` does, with the @goal of the @parent of the @work-session it ends and, unless `--task` or `--project` is given, that @work-session's @task-ref and @project.
+
+[:req #branch-fail]
+    `dwa branch` MUST fail when no @work-session is active, when it is given both `--goal` and `--back` or neither, when `--goal` is empty, and with `--back` when the active @work-session has no @parent.
+
+[:req #branch-carry]
+    `dwa branch` MUST carry the running @work-unit over into the @branch with its start and its @extension, or, while none runs, the @pause with its @extension.
+
+The @work-session is the unit of intent, with one @goal, one @expectation and one @result (@uc-expect), so a switch of @goal ends one and starts another, and the @parent keeps the link between them.
+The @work-unit is body time (@uc-body): it runs on across the branch, so the @person is told to pause when their body needs it, not when the switch happened, and its length is shared between the two @work-session|pl by the instant of the branch (@unit-share).
+A @work-unit counts, whole, for the @work-session it is a unit of (@unit-session, @unit-count); a @work-session that a branch cut short holds the @unit-share of the @work-unit it handed on, and its @work-unit|pl are the ones that ended in it.
+
+## Parking
+[#parking]
+
+[:req #park]
+    `dwa park <item>` MUST record `<item>` as a @parked-item of the active @work-session, and MUST fail when no @work-session is active or `<item>` is empty.
+
+[:req #end-parked]
+    `dwa end` and `dwa branch` MUST print each @parked-item of the @work-session they end on a line of its own to standard output, after the command's other output, in the order they were parked.

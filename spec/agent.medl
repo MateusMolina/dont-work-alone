@@ -32,6 +32,21 @@ In this repository the Claude Code plugin in `claude/` implements it: its `/ws` 
 
 Having to state an @expectation is the moment the @person notices they started without a plan (@uc-expect), so an @agent never supplies one.
 
+## Branching
+[#branching]
+
+[:req #agent-fork]
+    When the @person asks an @agent for something that leaves the @goal of the active @work-session, the @agent MUST say so once for each such request, and offer to branch (@branch-start), to park it (@park) or to timebox it, and MUST NOT do any of them unasked.
+
+[:req #agent-ask-branch-goal]
+    An @agent asked to branch MUST NOT run `dwa branch --goal` until the @person has stated the @goal of the @branch, and MUST ask for it; an @agent asked to branch back MUST name the @goal of the @parent it returns to (`parent` in @status-active).
+
+[:req #agent-parked]
+    Before an @agent ends or branches a @work-session that has @parked-item|pl (`parked` in @status-active), it MUST list them and offer to file them or to drop them, and MUST NOT do either unasked.
+
+To timebox is to do the thing now, for a time the @person sets, without leaving the @work-session.
+The @agent notices the fork and offers; the @person decides, and the @goal of the @branch is theirs (@agent-own-words).
+
 ## Acting for the person
 [#acting]
 
@@ -68,8 +83,15 @@ Having to state an @expectation is the moment the @person notices they started w
 [:req #agent-review-time]
     A review MUST show the time spent per @project and @task-ref in its range (@time-report).
 
+[:req #agent-review-branches]
+    A review MUST show each @work-session of its range that has a @parent with the @goal of its @parent beside its own (`parent` in @sessions-list).
+
+[:req #agent-review-parked]
+    A review MUST list the @parked-item|pl of the @work-session|pl of its range.
+
 [:req #agent-review-patterns]
     A review MUST name at most three patterns across its @work-session|pl, each with the @work-session|pl that show it, and MUST NOT grade the @work-session|pl or the @person.
 
+How often the @person branches, and towards what kind of work, is a pattern like any other (@agent-review-patterns).
 The review is the @person's to draw conclusions from (@uc-expect): the @agent presents, it does not judge.
 No conformance case can drive an @agent, so a person's inspection covers the requirements of this document.

@@ -12,6 +12,8 @@ This document specifies `dwa status --json`: the present @state in one JSON obje
 [:req #status-active]
     The object `active` in @status-json MUST have exactly these keys, for the active @work-session:
     - `goal`, `expectation`, `domain`, `project` and `task`: its own, each `null` when it has none;
+    - `parent`: `null` when it has no @parent, otherwise an object with `start` (the @parent's start, a @timestamp) and `goal` (its @goal);
+    - `parked`: an array of its @parked-item|pl in the order they were parked;
     - `units`: the number of its @work-unit|pl, the running one included;
     - `unit`: `null` when no @work-unit runs, otherwise an object with `minutes` (its length in whole minutes, rounded down), `extension` (its @extension), `due` (whether it is @due) and `due_minutes` (the whole minutes, rounded down, by which its length exceeds the @due-length plus its @extension, or `0`);
     - `pause`: `null` while a @work-unit runs, otherwise an object with `minutes` (the length of its @pause in whole minutes, rounded down), `extension` (its @extension), `over` (whether it is @over) and `over_minutes` (the whole minutes, rounded down, by which its length exceeds the @pause-length plus its @extension, or `0`).

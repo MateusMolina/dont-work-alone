@@ -25,6 +25,15 @@ This document specifies the @pane: the terminal interface the @person keeps open
 
 `Space` does what the @pane shows it is for: when another @frontend has ended or started a @work-unit since, its command fails (@pane-fail) rather than undo that.
 
+[:req #pane-branch]
+    In the @pane, while a @work-session is active, `b` MUST ask for a @goal, a @task-ref and a @project, and branch the @work-session with them as `dwa branch --goal` does (@branch-start, @branch-record), an empty @project as @pane-start says; and `B` MUST branch it back (@branch-back).
+
+[:req #pane-park]
+    In the @pane, while a @work-session is active, `p` MUST ask for an item and park it (@park).
+
+[:req #pane-parked]
+    When `e`, `b` or `B` ends a @work-session that has @parked-item|pl, the @pane MUST show them, as the command would print them (@end-parked), until the next key.
+
 [:req #pane-extend]
     In the @pane, while the @domains-menu is closed, `+` and `-` MUST extend the running @work-unit, or while none runs the active @work-session's @pause, by 5 minutes and by -5 (@extend).
 
