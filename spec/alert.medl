@@ -6,10 +6,18 @@ This document specifies how dwa draws the @person's attention, and the @quiet in
 [#concepts]
 
 [:def #alert] Alert
-    A sound or a pop-up by which dwa draws the @person's attention, such as when a @work-unit becomes @due.
+    A sound or a pop-up by which dwa draws the @person's attention, such as when a @focus-unit becomes @due.
 
 [:def #quiet] Quiet
     The span during which dwa gives no @alert, from the moment the @person asks for it until the time they give.
+
+## Background work
+[#background-alerts]
+
+[:req #alert-background]
+    dwa MUST NOT give an @alert for a @background-session or an @agent-state.
+
+Background work never draws the @person's attention: a @background-session waiting for them is shown (@status-json, @pane-sessions) and waits until they look, and a @pause shows nothing of it.
 
 ## Quiet
 [#quiet-mode]
@@ -20,5 +28,5 @@ This document specifies how dwa draws the @person's attention, and the @quiet in
 [:req #quiet-silent]
     While dwa is @quiet, it MUST give no @alert.
 
-What dwa shows in a @frontend is no @alert, so the @person still sees a @work-unit become @due while dwa is @quiet.
-No conformance case can hear a sound or see a pop-up, so a person's inspection covers @quiet-silent.
+What dwa shows in a @frontend is no @alert, so the @person still sees a @focus-unit become @due while dwa is @quiet.
+No conformance case can hear a sound or see a pop-up, so a person's inspection covers @quiet-silent and @alert-background.

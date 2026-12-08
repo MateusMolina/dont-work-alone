@@ -1,91 +1,172 @@
-# dwa — work sessions
+# dwa — sessions
 
-This document specifies the @work-session|pl in which the @person works: each under a @goal, with an @expectation and, once it ends, a @result, and made of @work-unit|pl with @pause|pl between them.
+This document specifies the @session|pl in which the @person's work is done, each under a @goal and, once it ends, with a @result: the one @focus-session that holds the @person's attention, in @focus-unit|pl with @pause|pl between them, and the @background-session|pl that do not take it.
 
 ## Concepts
 [#concepts]
 
-[:def #work-unit] Work Unit
-    A span of focused work in a @work-session.
+[:def #session] Session
+    A piece of work under one @goal, recorded with a @result once it ends: a @focus-session or a @background-session.
+    It is active from the moment it starts until it ends.
+
+[:def #goal] Goal
+    What the @person expects a @session to produce or find.
+
+A @goal names an outcome, not a topic: "a spec of the inline forms, unfolded" rather than "the inline forms", so that the @result can be held against it; asking what the @person expects to have when the @session ends (@agent-ask-goal, @pane-ask-goal) draws one.
+
+[:def #result] Result
+    What a @session produced or found, and how that differs from its @goal.
+
+[:def #session-id] Session Id
+    The number by which commands name a @session.
+
+[:def #parent] Parent
+    The @session a @session was started from (@start-from, @moving, @delegate), recorded with it.
+
+[:def #focus-session] Focus Session
+    A @session done with the @person's attention: the moments of @focus-unit|pl that belong to it, and the @pause|pl between them.
+
+[:def #focus-unit] Focus Unit
+    A span of the @person's focused work.
     It is running from the moment it starts until it ends; its length is the time from its start to its end, or to the present while it runs.
+    Each moment of it belongs to the @focus-session active at that moment.
 
 [:def #due-length] Due Length
-    The time a @work-unit is meant to last, before any @extension.
+    The time a @focus-unit is meant to last, before any @extension.
 
 [:def #pause] Pause
-    The span of an active @work-session from the end of one of its @work-unit|pl until the next starts; its length is the time from that end to the next start, or to the present while it lasts.
+    The span, while a @focus-session is active, from the end of one @focus-unit until the next starts; its length is the time from that end to the next start, or to the present while it lasts.
 
 [:def #pause-length] Pause Length
     The time a @pause is meant to last, before any @extension.
 
 [:def #extension] Extension
-    The whole minutes, more or fewer, that `dwa extend` has added to the time a @work-unit or a @pause is meant to last.
+    The whole minutes, more or fewer, that `dwa extend` has added to the time a @focus-unit or a @pause is meant to last.
 
 [:def #due] Due
-    A running @work-unit is due, and with it a @pause, once its length is at least the @due-length plus its @extension.
+    A running @focus-unit is due, and with it a @pause, once its length is at least the @due-length plus its @extension.
 
 [:def #over] Over
     A @pause is over once its length is at least the @pause-length plus its @extension.
 
-[:def #work-session] Work Session
-    One or more @work-unit|pl, one after another with pauses between them, under one @goal and with one @expectation.
-    It is active from the moment it starts until it ends.
+[:def #background-session] Background Session
+    A @session that does not take the @person's attention while it is active, its work done by an @agent or set aside for later, and that has no @focus-unit|pl and no @pause|pl.
 
-[:def #goal] Goal
-    What the @person sets out to reach in a @work-session.
+[:def #background-unit] Background Unit
+    What a @background-session counts once it has a @result (@bu-count): work handed off or set aside that came back to the @person and that they dealt with.
 
-[:def #expectation] Expectation
-    What the @person expects a @work-session to produce or find.
+The @person has one attention, so there is one timer: at most one @focus-session is active, and a @focus-unit or a @pause carries over when the @person moves on to another (@move-carry).
+@background-session|pl take no attention while they run, so any number of them may be active, for as long as their work takes.
+The @person attends to one by looking at it, which leaves the timer where it is, or by moving on to a @focus-session started from it (@start-from, @move-from), which is where deep work on it is counted.
 
-[:def #result] Result
-    What a @work-session produced or found, and how that differs from its @expectation.
+## Sessions
+[#sessions]
 
-## Starting a work session
+[:req #session-id-next]
+    A @session MUST get as its @session-id one more than the number of @session|pl started before it.
+
+[:req #session-print-id]
+    A command that starts a @session MUST print its @session-id.
+
+[:req #session-name]
+    A command that names a @session by its @session-id MUST fail when no @session has it.
+
+## Starting a focus session
 [#starting]
 
 [:req #start]
-    `dwa start --goal <goal> --expect <expectation>` MUST start a @work-session with that @goal and @expectation, and start its first @work-unit.
+    `dwa start --goal <goal>` MUST start a @focus-session with that @goal, and start its first @focus-unit.
 
-[:req #start-expectation]
-    `dwa start` MUST fail when `--goal` or `--expect` is missing or empty.
+[:req #start-goal]
+    A command that starts a @session MUST fail when `--goal` is missing or empty.
 
 [:req #start-one]
-    `dwa start` MUST fail while a @work-session is active, and print that @work-session's @goal.
+    `dwa start` MUST fail while a @focus-session is active, and print that @focus-session's @goal.
 
-## Work units
+[:req #start-from]
+    `dwa start --parent <id>` MUST record the @session of that @session-id as the @parent of the @focus-session it starts, and end that @session when it is an active @background-session, with the @result given with `--result`, or without one.
+
+[:req #start-result-from]
+    A command that takes `--result` MUST fail when it is given and the command ends no @session.
+
+With `--parent`, the @person comes back to a @session that ended (its @goal stated again, in their words), or takes up a @background-session whose work needs their attention: its @result, when they give it, earns its @background-unit (@bu-count).
+
+[:req #parent-defaults]
+    A command given `--parent` without `--folder` MUST take the @folder of that @session (@start-folder), and, without `--project` either, its @project (@start-project).
+
+## Focus units
 [#units]
 
 [:req #unit-stop]
-    `dwa stop` MUST end the running @work-unit and leave its @work-session active.
+    `dwa stop` MUST end the running @focus-unit and leave its @focus-session active.
 
 [:req #unit-start]
-    `dwa unit` MUST start a new @work-unit in the active @work-session.
+    `dwa unit` MUST start a new @focus-unit in the active @focus-session.
 
 [:req #unit-one]
-    `dwa unit` MUST fail while a @work-unit is running or no @work-session is active.
+    `dwa unit` MUST fail while a @focus-unit is running or no @focus-session is active.
 
 [:req #unit-open-ended]
-    A running @work-unit MUST keep running until a command ends it, whatever its length.
+    A running @focus-unit MUST keep running until a command ends it, whatever its length.
 
-## Extending a work unit or a pause
+[:req #unit-session]
+    A @focus-unit MUST be counted as one of the @focus-session in which it ran longest, or of the later of them when two ran equally long.
+
+A @focus-unit counts whole: that the @person gave one to a @project says more than the minutes do.
+The minutes stay recorded, each with the @focus-session it belongs to, for @time-report.
+
+## Extending a focus unit or a pause
 [#extending]
 
 [:req #extend]
-    `dwa extend <minutes>`, `<minutes>` a whole number that may be negative, MUST add it to the @extension of the running @work-unit, or while none runs to that of the active @work-session's @pause.
+    `dwa extend <minutes>`, `<minutes>` a whole number that may be negative, MUST add it to the @extension of the running @focus-unit, or while none runs to that of the @pause.
 
 [:req #extend-fail]
-    `dwa extend` MUST fail when no @work-session is active, when `<minutes>` is not a whole number, or when the @due-length, or while no @work-unit runs the @pause-length, plus the new @extension would be less than one minute.
+    `dwa extend` MUST fail when no @focus-session is active, when `<minutes>` is not a whole number, or when the @due-length, or while no @focus-unit runs the @pause-length, plus the new @extension would be less than one minute.
 
-An @extension is for the one @work-unit or @pause: the next starts from the @due-length or the @pause-length again.
+An @extension is for the one @focus-unit or @pause: the next starts from the @due-length or the @pause-length again.
 
-## Ending a work session
+## Moving on
+[#moving]
+
+[:req #move]
+    `dwa move --goal <goal>` MUST end the active @focus-session, with the @result given with `--result` or without one, and start, at the same moment, a @focus-session with that @goal whose @parent it is.
+
+[:req #move-from]
+    `dwa move --parent <id>` MUST record the @session of that @session-id as the @parent instead, and end it when it is an active @background-session, the @result given with `--result` then being its own and the active @focus-session ending without one (@result-session).
+
+[:req #move-carry]
+    The @focus-unit running, or the @pause lasting, when `dwa move` runs MUST go on in the @focus-session it starts, with its start and its @extension unchanged.
+
+[:req #move-none]
+    `dwa move` MUST fail while no @focus-session is active.
+
+The @person moves on when their attention has already left the @goal: a question that turns out to need its own answer, a detour that became the work.
+The @focus-session they leave keeps its @goal and @result, so comparing them stays honest, and the @parent keeps the path between the two.
+The body's clock is not the attention's: a move in the middle of a @focus-unit does not restart the time to the next @pause.
+
+## Background sessions
+[#background]
+
+[:req #delegate]
+    `dwa delegate --goal <goal>` MUST start a @background-session with that @goal, whose @parent is the active @focus-session, or none when none is, and leave that @focus-session, its @focus-unit and its @pause as they are.
+
+A @background-session that is never looked at counts nothing, however long its @agent worked.
+
+## Ending a session
 [#ending]
 
 [:req #end]
-    `dwa end` MUST end the active @work-session, and its running @work-unit, if there is one.
+    `dwa end` MUST end the active @focus-session, and its running @focus-unit, if there is one, and MUST fail when no @focus-session is active.
+
+[:req #end-session]
+    `dwa end --session <id>` MUST end the active @session of that @session-id, and its running @focus-unit when it is the @focus-session, and MUST fail when that @session has ended.
 
 [:req #end-result]
-    `dwa end --result <result>` MUST record that @result for the @work-session it ends.
+    `dwa end --result <result>` MUST record that @result for the @session it ends.
 
 [:req #result-later]
-    `dwa result <result>` MUST record that @result for the @work-session that ended most recently without one, and MUST fail when there is none.
+    `dwa result <result>` MUST record that @result for the @session that ended most recently without one, and MUST fail when there is none.
+
+[:req #result-session]
+    `dwa result <result> --session <id>` MUST record that @result for the @session of that @session-id, and MUST fail when it is active or already has a @result.

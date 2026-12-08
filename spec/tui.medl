@@ -1,6 +1,6 @@
 # dwa — the pane
 
-This document specifies the @pane: the terminal interface the @person keeps open beside their @agent sessions.
+This document specifies the @pane: the terminal interface the @person keeps open beside the @window|pl of their @agent|pl.
 
 ## Concepts
 [#concepts]
@@ -12,57 +12,90 @@ This document specifies the @pane: the terminal interface the @person keeps open
     A panel that floats over the right of the @pane and holds the lines of today (@menu-lines), one of them selected.
 
 [:def #splash] Splash
-    A screen of the @pane, and so no @alert, that takes the place of all the @pane shows but why a key failed (@pane-fail), to say that the running @work-unit is @due or a @pause is @over.
+    A screen of the @pane, and so no @alert, that takes the place of all the @pane shows but why a key failed (@pane-fail), to say that the running @focus-unit is @due or a @pause is @over.
 
 ## Keys
 [#keys]
 
 [:req #pane-key-order]
-    A key in the @pane MUST act as the first of these that applies says: while the @pane asks the @person something, it goes into the answer; on a @splash, it does what the @splash offers it for, and any other key only closes the @splash (@splash-close); while the @domains-menu is open, `↑`, `↓`, `+`, `-` and `Enter` do what the requirements of the @domains-menu say; and otherwise a key does what the other requirements of this section say.
+    A key in the @pane MUST act as the first of these that applies says: while the @pane asks the @person something, it goes into the answer; on a @splash, it does what the @splash offers it for, and any other key only closes the @splash (@splash-close); while the @domains-menu is open, `↑`, `↓`, `+`, `-` and `Enter` do what the requirements of the @domains-menu say; and otherwise a key does what the other requirements of this section and of @pane-sessions-section say.
 
 [:req #pane-keys]
-    In the @pane, while a @work-session is active, `Space` MUST end the running @work-unit (@unit-stop) when the @pane shows one running, and otherwise start the next one (@unit-start), and `e` MUST ask for a @result and end the active @work-session with it (@end-result), or without one when the answer is empty (@end).
+    In the @pane, while a @focus-session is active, `Space` MUST end the running @focus-unit (@unit-stop) when the @pane shows one running, and otherwise start the next one (@unit-start), and `e` MUST ask for a @result and end the active @focus-session with it (@end-result), or without one when the answer is empty (@end).
 
-`Space` does what the @pane shows it is for: when another @frontend has ended or started a @work-unit since, its command fails (@pane-fail) rather than undo that.
+`Space` does what the @pane shows it is for: when another @frontend has ended or started a @focus-unit since, its command fails (@pane-fail) rather than undo that.
 
 [:req #pane-extend]
-    In the @pane, while the @domains-menu is closed, `+` and `-` MUST extend the running @work-unit, or while none runs the active @work-session's @pause, by 5 minutes and by -5 (@extend).
+    In the @pane, while the @domains-menu is closed, `+` and `-` MUST extend the running @focus-unit, or while none runs the @pause, by 5 minutes and by -5 (@extend).
 
 [:req #pane-start]
-    In the @pane, while no @work-session is active, `s` MUST ask for a @goal, an @expectation, a @task-ref and a @project, and start a @work-session with them as `dwa start` does, an empty @project giving the @folder-project of the folder the @pane runs in.
+    In the @pane, while no @focus-session is active, `s` MUST ask for a @goal, a @task-ref and a @project, and start a @focus-session with them as `dwa start` does, an empty @project giving the @folder-project of the folder the @pane runs in.
+
+[:req #pane-ask-goal]
+    When the @pane asks for a @goal, it MUST ask what the @person expects to have when the @session ends.
 
 [:req #pane-fail]
     When what a key of the @pane does fails as its command would (@cmd-exit), or the @pane cannot yet write the @state, the @pane MUST show why and leave the @state unchanged.
 
-How the @pane shows the active @work-session, and its other keys, such as for a @result given later or for @quiet, are left to the implementation.
+How the @pane shows the active @focus-session, and its other keys, such as for a @result given later or for @quiet, are left to the implementation.
+
+## Open sessions
+[#pane-sessions-section]
+
+[:req #pane-sessions]
+    The @pane MUST show one line for each active @session: the active @focus-session's first, with the length of its running @focus-unit or of the @pause, then, but during a @pause, one for each object of `background` in @status-json, in its order; each with its `id`, `goal` and `project`, and its @agent-state, with the minutes of a `waiting` one, or that it has no @agent.
+
+[:req #pane-select]
+    While the @domains-menu is closed, `↑` and `↓` MUST select one of the lines of @pane-sessions, and one of them MUST be selected whenever there is any: the first when the @pane opens or the selected line is no longer shown.
+
+[:req #pane-go]
+    `Enter` MUST go to the @session of the selected line (@go).
+
+[:req #pane-end-session]
+    `x` MUST ask for a @result and end the @background-session of the selected line with it (@end-session, @end-result), or without one when the answer is empty.
+
+[:req #pane-delegate]
+    `b` MUST ask for a @goal, a @task-ref, a @folder and a @brief, and start a @background-session with them as `dwa delegate` does, an empty @folder giving the folder the @pane runs in.
+
+[:req #pane-move]
+    `m` MUST ask for a @goal, a @result for the @session of the selected line, a @task-ref and a @project, and start a @focus-session with them from that @session: as `dwa move --parent` does while a @focus-session is active, and as `dwa start --parent` does otherwise.
+
+[:req #pane-no-line]
+    `Enter`, `x` and `m` MUST change nothing when no line is selected, and `x` when the selected line is the @focus-session's (@pane-keys).
+
+The lines are the overview of everything open: what holds the @person's attention, and what goes on beside it.
+A line waiting for the @person is shown and nothing more: the @pane gives no @alert for it (@alert-background), and the @person comes to it when they choose, looking with `Enter` or taking it up with `m`.
 
 ## Domains menu
 [#menu]
 
 [:req #menu-default]
-    The @domains-menu MUST be open when the @pane opens while no @work-session is active, open when the active @work-session ends, and close when a @work-session starts.
+    The @domains-menu MUST be open when the @pane opens while no @focus-session is active, open when a @focus-session ends and no other starts at that moment (@move), and close when a @focus-session starts while none is active.
 
 [:req #menu-toggle]
     Between those moments, the @domains-menu MUST stay as it is but for `d`, which MUST open it when it is closed and close it when it is open.
 
-While a @work-session is active the @pane is for it, and today's lines are a `d` away; while none is, they are what the @pane shows first.
+While a @focus-session is active the @pane is for it, and today's lines are a `d` away; while none is, they are what the @pane shows first.
 
 [:req #menu-lines]
     The @domains-menu MUST show one line for each object of `today` in @status-json, in its order, starting with its `domain`, or `(none)` for no @domain.
 
 [:req #menu-circles]
-    After the name, a line of the @domains-menu MUST show a `●` for each @work-unit that counts in it for the current @day, in one group per number of `sessions` (@status-today), the groups separated by one space, leaving out every group that holds neither a `●` nor a `◐` (@menu-running).
+    After the name, a line of the @domains-menu MUST show a `●` for each @focus-unit that counts in it for the current @day, in one group per number of `sessions` (@status-today), the groups separated by one space, leaving out every group that holds neither a `●` nor a `◐` (@menu-running).
 
 [:req #menu-running]
-    While a @work-unit of the active @work-session runs, the line of its @domain, or of no @domain, MUST show a `◐` at the end of that @work-session's group.
+    While a @focus-unit runs, the line of the active @focus-session's @domain, or of no @domain, MUST show a `◐` at the end of that @focus-session's group.
+
+[:req #menu-background]
+    A line whose `background` is above 0 MUST show, after the groups and one space, a group of one `◆` for each of its @background-unit|pl.
 
 [:req #menu-to-go]
-    A line with a `target` MUST show, after the groups and one space, one `○` for each @work-unit by which `done`, with the running @work-unit counted as one when it shows a `◐`, falls short of `target`, and then, after one more space, `done/target`.
+    A line with a `target` MUST show, after the groups and the group of `◆`, and one space, one `○` for each @focus-unit by which `done`, with the running @focus-unit counted as one when it shows a `◐`, falls short of `target`, and then, after one more space, `done/target`.
 
 [:req #menu-free]
-    The line of a @domain of @strategy `free` in which no @work-unit counts for the current @day MUST show how many @day|pl ago its `last_day` was, or that it has none.
+    The line of a @domain of @strategy `free` in which no @focus-unit or @background-unit counts for the current @day MUST show how many @day|pl ago its `last_day` was, or that it has none.
 
-With a @target of 6, three @work-unit|pl in one @work-session, one in the next and a third @work-session's first @work-unit running, the line reads `work ●●● ● ◐ ○ 4/6`.
+With a @target of 6, three @focus-unit|pl in one @focus-session, one in the next, a third @focus-session's first @focus-unit running and two @background-unit|pl, the line reads `work ●●● ● ◐ ◆◆ ○ 4/6`.
 
 [:req #menu-select]
     While the @domains-menu is open, `↑` and `↓` MUST select a line of it.
@@ -71,24 +104,25 @@ With a @target of 6, three @work-unit|pl in one @work-session, one in the next a
     While the @domains-menu is open, on the line of a @domain of @strategy `daily`, `+` MUST set its @target on the current @day (@target-today) to one more than it has, or to 1 when it has none, and `-` to one less when it is above 0; on any other line, and for `-` at 0 or none, they MUST change nothing.
 
 [:req #menu-project]
-    While the @domains-menu is open, `Enter` MUST ask for a @domain, offering the selected one as the answer, and put in the @domain given (@project-domain-set) the @project of the active @work-session, or, when none is active, the @folder-project of the folder the @pane runs in.
+    While the @domains-menu is open, `Enter` MUST ask for a @domain, offering the selected one as the answer, and put in the @domain given (@project-domain-set) the @project of the active @focus-session, or, when none is active, the @folder-project of the folder the @pane runs in.
 
 ## Splash
 [#splash-screen]
 
 [:req #splash-due]
-    While the running @work-unit is @due, the @pane MUST show a @splash, but as @splash-hold says, with the @goal of its @work-session, the @work-unit's length and `due_minutes` (@status-active), offering `Space` and `+` (@pane-keys, @pane-extend).
+    While the running @focus-unit is @due, the @pane MUST show a @splash, but as @splash-hold says, with the @goal of the active @focus-session, the @focus-unit's length and `due_minutes` (@status-focus), offering `Space` and `+` (@pane-keys, @pane-extend).
 
 [:req #splash-over]
-    While the active @work-session's @pause is @over, the @pane MUST show a @splash, but as @splash-hold says, with the @goal of the @work-session, the @pause's length and `over_minutes` (@status-active), offering `Space`, `e` and `+` (@pane-keys, @pane-extend).
+    While the @pause is @over, the @pane MUST show a @splash, but as @splash-hold says, with the @goal of the active @focus-session, the @pause's length and `over_minutes` (@status-focus), offering `Space`, `e` and `+` (@pane-keys, @pane-extend).
 
 [:req #splash-hold]
-    The @pane MUST NOT show a @splash while it asks the @person something, nor, while the @pane stays open, one the @person closed in it, for the same @work-unit or @pause, whose @extension has not changed since.
+    The @pane MUST NOT show a @splash while it asks the @person something, nor, while the @pane stays open, one the @person closed in it, for the same @focus-unit or @pause, whose @extension has not changed since.
 
 [:req #splash-close]
     On a @splash, a key it does not offer MUST close it in that @pane and leave the @state unchanged.
 
-A @splash goes away by itself when what it says no longer holds, as when an @agent ends the @work-unit or the @person starts the next one from another @frontend: it shows only while it holds.
+A @splash goes away by itself when what it says no longer holds, as when an @agent ends the @focus-unit or the @person starts the next one from another @frontend: it shows only while it holds.
 Once a @splash shows, the time it reports is up, so it offers `+` but not `-`: shortening is for before, with `-` in the @pane or `dwa extend` with fewer minutes.
+A @splash and a @pause show nothing of the @background-session|pl: a @pause is time away from the screen.
 
 No conformance case can drive the @pane, so a person's inspection covers the requirements of this document.

@@ -1,6 +1,6 @@
 # dwa
 
-dwa records the time a @person gives to their work: @work-unit|pl grouped into @work-session|pl, each with a @goal, an @expectation and a @result, counted for each @day in the @domain of their @project.
+dwa records the time a @person gives to their work: @session|pl, each with a @goal and a @result, counted for each @day in the @domain of their @project; the one @focus-session that holds their attention in @focus-unit|pl, and the @background-session|pl that @agent|pl carry on beside it, each counting a @background-unit once its @result is in.
 dwa is one shared @state.
 The @person, and every @agent acting for them, read and change it with the same commands, from any folder, and every @frontend shows the same @state.
 
@@ -14,11 +14,12 @@ Only requirements are normative; everything else is rationale.
 Each component has a document of its own, which states its concepts and its interface: the commands it answers and what they print.
 
 - `dwa.medl`: what every component shares.
-- `session.medl`: @work-session|pl and their @work-unit|pl.
-- `project.medl`: @project|pl, @task-ref|pl and the @domain each @project is in.
+- `session.medl`: @session|pl: @focus-session|pl and their @focus-unit|pl, and @background-session|pl.
+- `project.medl`: @project|pl, @task-ref|pl, the @folder and @branch of a @session, and the @domain each @project is in.
+- `workspace.medl`: the @agent-session of a @session, its @agent-state, and the @window it runs in.
 - `domain.medl`: @domain|pl, their @strategy|pl and their @target|pl.
 - `alert.medl`: @alert|pl and @quiet.
-- `report.medl`: past @work-session|pl and the time spent, for a review.
+- `report.medl`: past @session|pl and the time spent, for a review.
 - `status.medl`: the present @state in one JSON object, from which every @frontend and status line is built.
 - `tui.medl`: the @pane, the terminal interface.
 - `agent.medl`: what an @agent does with dwa.
@@ -27,11 +28,12 @@ Each component has a document of its own, which states its concepts and its inte
 ## Principles
 [#principles]
 
-Four principles steer every change to the specification.
+Five principles steer every change to the specification.
 They are rationale, not requirements.
 
-- **The body sets the pause.** A @work-unit becomes @due when it has lasted as long as the @person meant it to, which is what their body needs, not what the timer allows: the @person may give one @work-unit or @pause more time or less, and the timer moves nothing by itself. dwa says when a @work-unit is @due and records the time spent; it never ends a @work-unit by itself.
-- **References, not copies.** What a @work-session works on lives in its @project: its issues, its text, its history. dwa keeps only a reference to it, so nothing it holds can drift from the repository.
+- **The body sets the pause.** A @focus-unit becomes @due when it has lasted as long as the @person meant it to, which is what their body needs, not what the timer allows: the @person may give one @focus-unit or @pause more time or less, and the timer moves nothing by itself. dwa says when a @focus-unit is @due and records the time spent; it never ends a @focus-unit by itself.
+- **One attention.** The @person has one attention, so dwa has one timer and one @focus-session at a time; work that needs none of their attention goes on beside it, and never draws on it: the @person goes to it when they choose.
+- **References, not copies.** What a @session works on lives in its @project: its issues, its text, its history, and the conversation of its @agent. dwa keeps only a reference to it, so nothing it holds can drift from the repository or the @agent.
 - **Nothing needs an agent.** Whatever an @agent can do with dwa, the @person can do with the same command, and dwa runs with no @agent at all.
 - **A target is a plan, not a verdict.** dwa shows what was done beside what was meant, and never counts a shortfall against the @person: no streaks, no deficits carried over, and a @domain may have no @target at all.
 
@@ -42,7 +44,7 @@ They are rationale, not requirements.
     The one human whose time dwa records.
 
 [:def #state] State
-    What dwa records: its @work-session|pl and their @work-unit|pl, the @domain of each @project, the @extension of each @work-unit and @pause, the @strategy, @default-target and @target|pl of each @domain, and the settings of the @person.
+    What dwa records: its @session|pl, with all they record, the @agent-session|pl they refer to, with their @agent-state|pl, the @focus-unit|pl, the @domain of each @project, the @extension of each @focus-unit and @pause, the @strategy, @default-target and @target|pl of each @domain, and the settings of the @person, its @agent-kind|pl among them.
 
 [:def #frontend] Frontend
     A program that shows or changes the @state: the command line, the terminal interface, a status line.
@@ -78,7 +80,7 @@ They are rationale, not requirements.
 [#shared]
 
 [:req #state-everywhere]
-    Every command MUST act on the same @state whichever working directory and @frontend it is run from; only the @folder-project it takes depends on the working directory.
+    Every command MUST act on the same @state whichever working directory and @frontend it is run from; only the @folder it takes, and with it the @folder-project and the @branch, depends on the working directory.
 
 [:req #state-live]
     A change to the @state made by one @frontend MUST be shown by every other running @frontend within 5 seconds, without restarting it.
