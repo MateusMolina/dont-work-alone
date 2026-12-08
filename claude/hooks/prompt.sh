@@ -38,7 +38,7 @@ try:
         sys.exit(0)
     u = (st.get("focus") or {}).get("unit")
     if u and u.get("due"):
-        sys.stdout.write(f"dwa: the running focus unit is due (due for {u[\x27due_minutes\x27]} minutes).\n")
+        sys.stdout.write("dwa: the running focus unit is due (due for {due_minutes} minutes).\n".format(**u))
 except Exception:
     pass
 ' 2>/dev/null || exit 0

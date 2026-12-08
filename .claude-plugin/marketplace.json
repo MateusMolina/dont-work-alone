@@ -8,7 +8,7 @@
     {
       "name": "dwa",
       "source": "./claude",
-      "description": "Work sessions in dwa from Claude Code: the /ws skill, and dwa's state in every new session."
+      "description": "Focus and background sessions in dwa from Claude Code: the session skill, and dwa's state in every new session."
     }
   ]
 }

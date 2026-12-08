@@ -124,7 +124,7 @@ set -g bell-action other
 
 The repository is a plugin marketplace. Its plugin `dwa` (in [`claude/`](claude)) adds:
 
-- the `/dwa:ws` skill: Claude starts, moves on, delegates (with a brief you accept), pauses, ends
+- the `/dwa:session` skill: Claude starts, moves on, delegates (with a brief you accept), pauses, ends
   and reviews sessions with the same commands, always using your own goal and result
   (`spec/agent.medl`);
 - hooks for `SessionStart` (minimal session context and agent session id), `UserPromptSubmit`
@@ -146,5 +146,5 @@ test/inspections.medl  manual inspections for requirements no conformance case c
 crates/dwa-core        sessions, units, agents, days, reports (no I/O)
 crates/dwa-store       the SQLite store
 crates/dwa-cli         the `dwa` command, multiplexer integration, the terminal interface, sync
-claude/                the Claude Code plugin (the /dwa:ws skill and hooks; spec/agent.medl)
+claude/                the Claude Code plugin (the /dwa:session skill and hooks; spec/agent.medl)
 ```

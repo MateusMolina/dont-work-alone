@@ -1,35 +1,39 @@
 ---
-name: ws
-description: Drive the person's sessions in dwa, their shared record of time across all repositories - start a focus session with their own goal, move on to another focus session, delegate a background session (with a brief they accept), stop or start a focus unit, give a unit or a pause more or less time, end a session with their result, add a result later, go to a session's agent window, go quiet, put a project in a domain, set a domain's target or strategy, show the state, or list past sessions and time per project for a review. Use when the user says /dwa:ws or /ws, "start a session", "I'm starting on X", "move on to Y", "delegate Z", "take a pause", "stop the unit", "end the session", "put this project in work", "set today's target", "how much time did I spend on X", or asks to review their sessions.
+name: session
+description: Drive the person's sessions in dwa, their shared record of time across all repositories - start a focus session with their own goal, move on to another focus session, delegate a background session (with a brief they accept), stop or start a focus unit, give a unit or a pause more or less time, end a session with their result, add a result later, go to a session's agent window, go quiet, put a project in a domain, set a domain's target or strategy, show the state, or list past sessions and time per project for a review. Use when the user says /dwa:session, "start a session", "I'm starting on X", "move on to Y", "delegate Z", "take a pause", "stop the unit", "end the session", "record the result", when you finish the work of a background session that refers to you, "put this project in work", "set today's target", "how much time did I spend on X", or asks to review their sessions.
 ---
 
-# /dwa:ws: the person's sessions, through dwa
+# /dwa:session: the person's sessions, through dwa
 
 dwa records the person's time: each **session** has one **goal** (what they expect to have when it ends) and, once it ends, a **result** (what it produced or found, and how that differs from its goal). There is at most one active **focus session** (holding their attention in **focus units** with **pauses** between them) and any number of active **background sessions** (work carried on by an agent or set aside for later, each counting one **background unit** once its result is recorded). A focus unit is **due** after 45 minutes (`due-length`) and a pause is **over** after 10 (`pause-length`); `dwa extend` gives the one unit or pause more or less time, and a unit ends only when someone ends it. A session is in the **domain** of its project (none until put in one); a domain counts `daily` against a target of focus units, or `free` with no target. Every repository, agent and pane shares the same state, driven by the same `dwa` commands (`dwa --help`).
 
 This skill implements `spec/agent.medl` of dont-work-alone; each rule names its requirement.
 
 ```
-/dwa:ws                         show the state (dwa status --json)
-/dwa:ws start                   start a focus session in this folder (asks for the goal)
-/dwa:ws move                    end the active focus session and move on to the next one
-/dwa:ws delegate                start a background session (asks for the goal; drafts a brief)
-/dwa:ws stop | unit             end the running focus unit (a pause) | start the next one
-/dwa:ws extend <min>            the running unit, or the pause, that many minutes more (fewer: negative)
-/dwa:ws end [id]                end the active focus session, or session <id> (asks for the result)
-/dwa:ws result <text> [id]      record the result of the most recently ended session without one, or <id>
-/dwa:ws go [id]                 show the window of a session's agent (resuming it if closed)
-/dwa:ws quiet <min|off>         no bell or pop-up for a while
-/dwa:ws domain <d|none>         put this repository's project in a domain, or in none
-/dwa:ws target <d> <n> [today]  a domain's daily target, or today's only
-/dwa:ws strategy <d> daily|free how a domain counts its day
-/dwa:ws review [range]          the sessions, time and background units of a day or range, for a review
+/dwa:session                         show the state (dwa status --json)
+/dwa:session start                   start a focus session in this folder (asks for the goal)
+/dwa:session move                    end the active focus session and move on to the next one
+/dwa:session delegate                start a background session (asks for the goal; drafts a brief)
+/dwa:session stop | unit             end the running focus unit (a pause) | start the next one
+/dwa:session extend <min>            the running unit, or the pause, that many minutes more (fewer: negative)
+/dwa:session end [id]                end session <id>, or the one meant (asks for the result)
+/dwa:session result <text> [id]      record the result of session <id>, or of the one meant
+/dwa:session go [id]                 show the window of a session's agent (resuming it if closed)
+/dwa:session quiet <min|off>         no bell or pop-up for a while
+/dwa:session domain <d|none>         put this repository's project in a domain, or in none
+/dwa:session target <d> <n> [today]  a domain's daily target, or today's only
+/dwa:session strategy <d> daily|free how a domain counts its day
+/dwa:session review [range]          the sessions, time and background units of a day or range, for a review
 ```
 
 ## Rules
 
 - **Their words, not yours** (`agent-own-words`, `agent-ask-goal`). The goal and the result are the person's own text: never write one for them, and pass on what they stated as they stated it. Asked to start a session, move on, or delegate, do not run the command until they have stated its goal; ask: *"What do you expect to have when this session ends?"* and wait.
 - **Ask for the result** (`agent-ask-result`). Asked to end a session, move on from it, or take up a background session (`start --parent` / `move --parent`), show the goal of the session that `--result` belongs to and ask for its result. If they would rather add it later, run the command without `--result`; `dwa result <text> --session <id>` adds it later.
+- **Which session they mean** (`agent-own-session`). Asked to end a session or record a result without being told which, take it to be the one that refers to your agent session and can take it: an active one to end, one without a result to record one. Ask which when several can. Ended sessions are not in `dwa status --json`; find yours in `dwa sessions --json` by `agent_session`. When none of yours can, say so; with no background session of yours, you may then offer the active focus session (to end) or the most recently ended one without a result.
+- **Name it** (`agent-name-session`). If a background session, active or ended, refers to your agent session, never run `dwa end` or `dwa result` without `--session <id>`: the default is another session, such as their focus session.
+- **A result ends a background session** (`agent-result-active`). Asked to record the result of an active background session, run `dwa end --session <id> --result "<their words>"`.
+- **When delegated work is done** (`agent-done`). The first time you finish the work toward the goal of an active background session that refers to you, show that goal, ask the person for the result and offer to end the session.
 - **Only what they ask** (`agent-commands`). Do with dwa's commands what the person asks of dwa, and never change the state unasked: no starting, moving, delegating, stopping, extending, ending, or changing domains, targets, strategies or quiet on your own.
 - **Errors as dwa says them** (`agent-errors`). When a dwa command fails, tell the person why, as dwa printed it.
 - **Run in your folder and attach your agent session** (`agent-folder`, `agent-attach`, `agent-task`). Run `dwa start` and `dwa move` in the folder you work in (so dwa records its folder, project and branch), using `--project` only when the person names another project. Pass your own agent session id (told to you at session start) with `--agent-session <id> --agent claude`, unless taking up a session with `--parent <id>` that already refers to an agent session. Pass `--task <ref>` when they name what the session works on.
@@ -75,7 +79,7 @@ Quote arguments (`--goal "..."`, `--result "..."`, `--brief "..."`): goals and b
 
 ## Review
 
-`/dwa:ws review`, for the range of days they name, or today when they name none (`agent-review`): read `dwa sessions --json` and `dwa time --json` for the range.
+`/dwa:session review`, for the range of days they name, or today when they name none (`agent-review`): read `dwa sessions --json` and `dwa time --json` for the range.
 
 1. Per session, set its goal beside its result and name the gap between them in a few words (`agent-review`).
 2. List the sessions in the range that have no result and ask the person for each, most recent first, recording each with `dwa result "<text>" --session <id>` (`agent-review-missing`).
