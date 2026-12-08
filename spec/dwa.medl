@@ -31,7 +31,7 @@ Each component has a document of its own, which states its concepts and its inte
 Five principles steer every change to the specification.
 They are rationale, not requirements.
 
-- **The body sets the pause.** A @focus-unit becomes @due when it has lasted as long as the @person meant it to, which is what their body needs, not what the timer allows: the @person may give one @focus-unit or @pause more time or less, and the timer moves nothing by itself. dwa says when a @focus-unit is @due and records the time spent; it never ends a @focus-unit by itself.
+- **The body sets the break.** A @focus-unit becomes @due when it has lasted as long as the @person meant it to, which is what their body needs, not what the timer allows: the @person may give one @focus-unit or @break more time or less, or stop its clock while something else needs them (@pause), and the timer moves nothing by itself. dwa says when a @focus-unit is @due and records the time spent; it never ends a @focus-unit by itself.
 - **One attention.** The @person has one attention, so dwa has one timer and one @focus-session at a time; work that needs none of their attention goes on beside it, and never draws on it: the @person goes to it when they choose.
 - **References, not copies.** What a @session works on lives in its @project: its issues, its text, its history, and the conversation of its @agent. dwa keeps only a reference to it, so nothing it holds can drift from the repository or the @agent.
 - **Nothing needs an agent.** Whatever an @agent can do with dwa, the @person can do with the same command, and dwa runs with no @agent at all.
@@ -44,7 +44,7 @@ They are rationale, not requirements.
     The one human whose time dwa records.
 
 [:def [#state]] State
-    What dwa records: its @session|pl, with all they record, the @agent-session|pl they refer to, with their @agent-state|pl, the @focus-unit|pl, the @domain of each @project, the @extension of each @focus-unit and @pause, the @strategy, @default-target and @target|pl of each @domain, and the settings of the @person, its @agent-kind|pl among them.
+    What dwa records: its @session|pl, with all they record, the @agent-session|pl they refer to, with their @agent-state|pl, the @focus-unit|pl, the @domain of each @project, the @extension of each @focus-unit and @break, their @pause|pl, the @strategy, @default-target and @target|pl of each @domain, and the settings of the @person, its @agent-kind|pl among them.
 
 [:def [#frontend]] Frontend
     A program that shows or changes the @state: the command line, the terminal interface, a status line.
@@ -71,10 +71,10 @@ They are rationale, not requirements.
 [#settings]
 
 [:req [#setting-defaults]]
-    The @due-length MUST be 45 minutes, the @pause-length 10 minutes, and the day-start hour of a @day 4, until the @person sets another.
+    The @due-length MUST be 45 minutes, the @break-length 10 minutes, and the day-start hour of a @day 4, until the @person sets another.
 
 [:req [#setting-set]]
-    `dwa config set due-length <minutes>` MUST set the @due-length, `dwa config set pause-length <minutes>` the @pause-length, and `dwa config set day-start <hour>` the day-start hour, for every later command.
+    `dwa config set due-length <minutes>` MUST set the @due-length, `dwa config set break-length <minutes>` the @break-length, and `dwa config set day-start <hour>` the day-start hour, for every later command.
 
 ## Shared state
 [#shared]

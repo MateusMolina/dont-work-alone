@@ -1,6 +1,6 @@
 # dwa — sessions
 
-This document specifies the @session|pl in which the @person's work is done, each under a @goal and, once it ends, with a @result: the one @focus-session that holds the @person's attention, in @focus-unit|pl with @pause|pl between them, and the @background-session|pl that do not take it.
+This document specifies the @session|pl in which the @person's work is done, each under a @goal and, once it ends, with a @result: the one @focus-session that holds the @person's attention, in @focus-unit|pl with @break|pl between them, and the @background-session|pl that do not take it.
 
 ## Concepts
 [#concepts]
@@ -24,38 +24,43 @@ A @goal names an outcome, not a topic: "a spec of the inline forms, unfolded" ra
     The @session a @session was started from (@start-from, @moving, @delegate), recorded with it.
 
 [:def [#focus-session]] Focus Session
-    A @session done with the @person's attention: the moments of @focus-unit|pl that belong to it, and the @pause|pl between them.
+    A @session done with the @person's attention: the moments of @focus-unit|pl that belong to it, and the @break|pl between them.
 
 [:def [#focus-unit]] Focus Unit
     A span of the @person's focused work.
-    It is running from the moment it starts until it ends; its length is the time from its start to its end, or to the present while it runs.
+    It is running from the moment it starts until it ends.
+    Its moments are those from its start to its end, or to the present while it runs, other than those of its @pause|pl, and its length is the time they make up.
     Each moment of it belongs to the @focus-session active at that moment.
 
 [:def [#due-length]] Due Length
     The time a @focus-unit is meant to last, before any @extension.
 
-[:def [#pause]] Pause
-    The span, while a @focus-session is active, from the end of one @focus-unit until the next starts; its length is the time from that end to the next start, or to the present while it lasts.
+[:def [#break]] Break
+    The span, while a @focus-session is active, from the end of one @focus-unit until the next starts; its length is the time from that end to the next start, or to the present while it lasts, less the length of its @pause|pl.
 
-[:def [#pause-length]] Pause Length
-    The time a @pause is meant to last, before any @extension.
+[:def [#break-length]] Break Length
+    The time a @break is meant to last, before any @extension.
+
+[:def [#pause]] Pause
+    A span within a @focus-unit or a @break that does not count toward its length; its length is the time from its start to its end, or to the present while it lasts.
+    A @focus-unit or a @break is paused while a @pause of it lasts.
 
 [:def [#extension]] Extension
-    The whole minutes, more or fewer, that `dwa extend` has added to the time a @focus-unit or a @pause is meant to last.
+    The whole minutes, more or fewer, that `dwa extend` has added to the time a @focus-unit or a @break is meant to last.
 
 [:def [#due]] Due
-    A running @focus-unit is due, and with it a @pause, once its length is at least the @due-length plus its @extension.
+    A running @focus-unit that is not paused (@pause) is due, and with it a @break, once its length is at least the @due-length plus its @extension.
 
 [:def [#over]] Over
-    A @pause is over once its length is at least the @pause-length plus its @extension.
+    A @break that is not paused (@pause) is over once its length is at least the @break-length plus its @extension.
 
 [:def [#background-session]] Background Session
-    A @session that does not take the @person's attention while it is active, its work done by an @agent or set aside for later, and that has no @focus-unit|pl and no @pause|pl.
+    A @session that does not take the @person's attention while it is active, its work done by an @agent or set aside for later, and that has no @focus-unit|pl and no @break|pl.
 
 [:def [#background-unit]] Background Unit
     What a @background-session counts once it has a @result (@bu-count): work handed off or set aside that came back to the @person and that they dealt with.
 
-The @person has one attention, so there is one timer: at most one @focus-session is active, and a @focus-unit or a @pause carries over when the @person moves on to another (@move-carry).
+The @person has one attention, so there is one timer: at most one @focus-session is active, and a @focus-unit or a @break carries over when the @person moves on to another (@move-carry).
 @background-session|pl take no attention while they run, so any number of them may be active, for as long as their work takes.
 The @person attends to one by looking at it, which leaves the timer where it is, or by moving on to a @focus-session started from it (@start-from, @move-from), which is where deep work on it is counted.
 
@@ -115,16 +120,39 @@ With `--parent`, the @person comes back to a @session that ended (its @goal stat
 A @focus-unit counts whole: that the @person gave one to a @project says more than the minutes do.
 The minutes stay recorded, each with the @focus-session it belongs to, for @time-report.
 
-## Extending a focus unit or a pause
+## Extending a focus unit or a break
 [#extending]
 
 [:req [#extend]]
-    `dwa extend <minutes>`, `<minutes>` a whole number that may be negative, MUST add it to the @extension of the running @focus-unit, or while none runs to that of the @pause.
+    `dwa extend <minutes>`, `<minutes>` a whole number that may be negative, MUST add it to the @extension of the running @focus-unit, or while none runs to that of the @break.
 
 [:req [#extend-fail]]
-    `dwa extend` MUST fail when no @focus-session is active, when `<minutes>` is not a whole number, or when the @due-length, or while no @focus-unit runs the @pause-length, plus the new @extension would be less than one minute.
+    `dwa extend` MUST fail when no @focus-session is active, when `<minutes>` is not a whole number, or when the @due-length, or while no @focus-unit runs the @break-length, plus the new @extension would be less than one minute.
 
-An @extension is for the one @focus-unit or @pause: the next starts from the @due-length or the @pause-length again.
+An @extension is for the one @focus-unit or @break: the next starts from the @due-length or the @break-length again.
+
+## Pausing
+[#pausing]
+
+[:req [#pause-start]]
+    `dwa pause` MUST start a @pause of the running @focus-unit, or while none runs of the @break.
+
+[:req [#pause-one]]
+    `dwa pause` MUST fail while a @pause lasts or no @focus-session is active.
+
+[:req [#pause-resume]]
+    `dwa resume` MUST end the @pause that lasts.
+
+[:req [#pause-resume-none]]
+    `dwa resume` MUST fail while no @pause lasts.
+
+[:req [#pause-end]]
+    A @pause MUST end when the @focus-unit or the @break it is a @pause of ends.
+
+A @pause is for an interruption, such as a call or a colleague at the door: the @person is not done with the @focus-unit and has not rested, so the clock of the @focus-unit stands still and goes on from where it stood.
+A @focus-unit paused at 20 minutes for 15 is the same @focus-unit at 20 minutes when it resumes, and with a @due-length of 45 minutes becomes @due 25 minutes of focus later.
+When the @person is done with the @focus-unit, `dwa stop` ends it, paused or not, and the @break starts then.
+A @pause is neither focus nor rest: it adds to no length and to no time recorded (@time-report), and while it lasts nothing is @due or @over, so nothing calls the @person back (@splash-due, @splash-over, @agent-due-told) until they resume.
 
 ## Moving on
 [#moving]
@@ -136,20 +164,20 @@ An @extension is for the one @focus-unit or @pause: the next starts from the @du
     `dwa move --parent <id>` MUST record the @session of that @session-id as the @parent instead, and end it when it is an active @background-session, the @result given with `--result` then being its own and the active @focus-session ending without one (@result-session).
 
 [:req [#move-carry]]
-    The @focus-unit running, or the @pause lasting, when `dwa move` runs MUST go on in the @focus-session it starts, with its start and its @extension unchanged.
+    The @focus-unit running, or the @break lasting, when `dwa move` runs MUST go on in the @focus-session it starts, with its start, its @extension and its @pause|pl unchanged.
 
 [:req [#move-none]]
     `dwa move` MUST fail while no @focus-session is active.
 
 The @person moves on when their attention has already left the @goal: a question that turns out to need its own answer, a detour that became the work.
 The @focus-session they leave keeps its @goal and @result, so comparing them stays honest, and the @parent keeps the path between the two.
-The body's clock is not the attention's: a move in the middle of a @focus-unit does not restart the time to the next @pause.
+The body's clock is not the attention's: a move in the middle of a @focus-unit does not restart the time to the next @break.
 
 ## Background sessions
 [#background]
 
 [:req [#delegate]]
-    `dwa delegate --goal <goal>` MUST start a @background-session with that @goal, whose @parent is the active @focus-session, or none when none is, and leave that @focus-session, its @focus-unit and its @pause as they are.
+    `dwa delegate --goal <goal>` MUST start a @background-session with that @goal, whose @parent is the active @focus-session, or none when none is, and leave that @focus-session, its @focus-unit and its @break as they are.
 
 A @background-session that is never looked at counts nothing, however long its @agent worked.
 

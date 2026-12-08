@@ -21,8 +21,8 @@ This document specifies `dwa status --json`: the present @state in one JSON obje
 [:req [#status-focus]]
     The object `focus` in @status-json MUST have exactly the keys @status-session gives, for the active @focus-session, and these:
     - `units`: the number of @focus-unit|pl counted as its own (@unit-session), the running one counted as if it ended at the present;
-    - `unit`: `null` when no @focus-unit runs, otherwise an object with `minutes` (its length in whole minutes, rounded down), `extension` (its @extension), `due` (whether it is @due) and `due_minutes` (the whole minutes, rounded down, by which its length exceeds the @due-length plus its @extension, or `0`);
-    - `pause`: `null` while a @focus-unit runs, otherwise an object with `minutes` (the length of the @pause in whole minutes, rounded down), `extension` (its @extension), `over` (whether it is @over) and `over_minutes` (the whole minutes, rounded down, by which its length exceeds the @pause-length plus its @extension, or `0`).
+    - `unit`: `null` when no @focus-unit runs, otherwise an object with `minutes` (its length in whole minutes, rounded down), `extension` (its @extension), `due` (whether it is @due), `due_minutes` (while it is @due, the whole minutes, rounded down, by which its length exceeds the @due-length plus its @extension, and `0` otherwise), `paused` (whether it is paused, @pause) and `paused_minutes` (the length of the @pause of it that lasts in whole minutes, rounded down, or `0` when none does);
+    - `break`: `null` while a @focus-unit runs, otherwise an object with `minutes` (the length of the @break in whole minutes, rounded down), `extension` (its @extension), `over` (whether it is @over), `over_minutes` (while it is @over, the whole minutes, rounded down, by which its length exceeds the @break-length plus its @extension, and `0` otherwise), `paused` and `paused_minutes` (as for `unit`, for the @break).
 
 [:req [#status-today]]
     Each object of `today` in @status-json MUST have exactly these keys, for its @domain, or for no @domain:

@@ -12,7 +12,7 @@ This document specifies the @pane: the terminal interface the @person keeps open
     A panel that floats over the right of the @pane and holds the lines of today (@menu-lines), one of them selected.
 
 [:def [#splash]] Splash
-    A screen of the @pane, and so no @alert, that takes the place of all the @pane shows but why a key failed (@pane-fail), to say that the running @focus-unit is @due or a @pause is @over.
+    A screen of the @pane, and so no @alert, that takes the place of all the @pane shows but why a key failed (@pane-fail), to say that the running @focus-unit is @due or a @break is @over.
 
 ## Keys
 [#keys]
@@ -23,10 +23,13 @@ This document specifies the @pane: the terminal interface the @person keeps open
 [:req [#pane-keys]]
     In the @pane, while a @focus-session is active, `Space` MUST end the running @focus-unit (@unit-stop) when the @pane shows one running, and otherwise start the next one (@unit-start), and `e` MUST ask for a @result and end the active @focus-session with it (@end-result), or without one when the answer is empty (@end).
 
-`Space` does what the @pane shows it is for: when another @frontend has ended or started a @focus-unit since, its command fails (@pane-fail) rather than undo that.
+[:req [#pane-pause]]
+    In the @pane, while a @focus-session is active, `p` MUST end the @pause that lasts (@pause-resume) when the @pane shows one lasting, and otherwise pause the running @focus-unit or the @break (@pause-start).
+
+`Space` does what the @pane shows it is for: when another @frontend has ended or started a @focus-unit since, its command fails (@pane-fail) rather than undo that; so does `p` when another @frontend has paused or resumed since.
 
 [:req [#pane-extend]]
-    In the @pane, while the @domains-menu is closed, `+` and `-` MUST extend the running @focus-unit, or while none runs the @pause, by 5 minutes and by -5 (@extend).
+    In the @pane, while the @domains-menu is closed, `+` and `-` MUST extend the running @focus-unit, or while none runs the @break, by 5 minutes and by -5 (@extend).
 
 [:req [#pane-start]]
     In the @pane, while no @focus-session is active, `s` MUST ask for a @goal, a @task-ref and a @project, and start a @focus-session with them as `dwa start` does, an empty @project giving the @folder-project of the folder the @pane runs in.
@@ -43,7 +46,7 @@ How the @pane shows the active @focus-session, and its other keys, such as for a
 [#pane-sessions-section]
 
 [:req [#pane-sessions]]
-    The @pane MUST show one line for each active @session: the active @focus-session's first, with the length of its running @focus-unit or of the @pause, then, but during a @pause, one for each object of `background` in @status-json, in its order; each with its `id`, `goal` and `project`, and its @agent-state, with the minutes of a `waiting` one, or that it has no @agent.
+    The @pane MUST show one line for each active @session: the active @focus-session's first, with the length of its running @focus-unit or of the @break and whether it is paused (@pause), then, but during a @break, one for each object of `background` in @status-json, in its order; each with its `id`, `goal` and `project`, and its @agent-state, with the minutes of a `waiting` one, or that it has no @agent.
 
 [:req [#pane-select]]
     While the @domains-menu is closed, `↑` and `↓` MUST select one of the lines of @pane-sessions, and one of them MUST be selected whenever there is any: the first when the @pane opens or the selected line is no longer shown.
@@ -113,16 +116,16 @@ With a @target of 6, three @focus-unit|pl in one @focus-session, one in the next
     While the running @focus-unit is @due, the @pane MUST show a @splash, but as @splash-hold says, with the @goal of the active @focus-session, the @focus-unit's length and `due_minutes` (@status-focus), offering `Space` and `+` (@pane-keys, @pane-extend).
 
 [:req [#splash-over]]
-    While the @pause is @over, the @pane MUST show a @splash, but as @splash-hold says, with the @goal of the active @focus-session, the @pause's length and `over_minutes` (@status-focus), offering `Space`, `e` and `+` (@pane-keys, @pane-extend).
+    While the @break is @over, the @pane MUST show a @splash, but as @splash-hold says, with the @goal of the active @focus-session, the @break's length and `over_minutes` (@status-focus), offering `Space`, `e` and `+` (@pane-keys, @pane-extend).
 
 [:req [#splash-hold]]
-    The @pane MUST NOT show a @splash while it asks the @person something, nor, while the @pane stays open, one the @person closed in it, for the same @focus-unit or @pause, whose @extension has not changed since.
+    The @pane MUST NOT show a @splash while it asks the @person something, nor, while the @pane stays open, one the @person closed in it, for the same @focus-unit or @break, whose @extension has not changed since.
 
 [:req [#splash-close]]
     On a @splash, a key it does not offer MUST close it in that @pane and leave the @state unchanged.
 
 A @splash goes away by itself when what it says no longer holds, as when an @agent ends the @focus-unit or the @person starts the next one from another @frontend: it shows only while it holds.
 Once a @splash shows, the time it reports is up, so it offers `+` but not `-`: shortening is for before, with `-` in the @pane or `dwa extend` with fewer minutes.
-A @splash and a @pause show nothing of the @background-session|pl: a @pause is time away from the screen.
+A @splash and a @break show nothing of the @background-session|pl: a @break is time away from the screen.
 
 No conformance case can drive the @pane, so a person's inspection covers the requirements of this document.
