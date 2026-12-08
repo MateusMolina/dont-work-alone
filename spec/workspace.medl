@@ -10,10 +10,13 @@ dwa opens @agent|pl and records what they do; the terminal multiplexer keeps the
     A conversation of an @agent, named by an id under which the @agent can resume it later.
 
 [:def [#agent-kind]] Agent Kind
-    A named way to run an @agent: an open command, which starts a new @agent-session, and a resume command, which resumes one, each a template in which `{id}` stands for the id of the @agent-session and, in the open command, `{brief}` for a @brief.
+    A named way to run an @agent: an open command, which starts a new @agent-session, and a resume command, which resumes one, each a template in which `{id}` stands for the id of the @agent-session and, in the open command, `{brief}` for a @brief and `{model}` for a @model.
 
 [:def [#brief]] Brief
     The first prompt of an @agent opened for a @background-session: what it is to do, written for the @agent from the @person's @goal.
+
+[:def [#model]] Model
+    The name of the model an @agent is to run on, in the words its program takes, such as `sonnet`.
 
 [:def [#agent-state]] Agent State
     What an @agent-session is doing: `working` while the @agent works on a prompt, `waiting` once it has stopped, or asks for a permission, and waits for the @person, `closed` once its program has ended.
@@ -33,13 +36,16 @@ The @brief is not the @person's own text, as a @goal is (@agent-own-words): it m
 [#agent-kinds]
 
 [:req [#agent-kind-default]]
-    The @agent-kind `claude` MUST have the open command `claude --session-id {id} {brief}` and the resume command `claude --resume {id}`, and the default @agent-kind MUST be `claude`, until the @person sets others.
+    The @agent-kind `claude` MUST have the open command `claude --session-id {id} --model={model} {brief}` and the resume command `claude --resume {id}`, and the default @agent-kind MUST be `claude`, until the @person sets others.
 
 [:req [#agent-kind-set]]
     `dwa config set agent.<kind>.open <template>` MUST set the open command, and `dwa config set agent.<kind>.resume <template>` the resume command, of the @agent-kind of that name, and `dwa config set agent <kind>` the default @agent-kind, for every later command.
 
 [:req [#agent-kind-fill]]
     A command run from a template MUST be split into arguments at the spaces outside double quotes, the quotes removed, and run with `{id}` replaced by the id of the @agent-session and `{brief}` by the @brief as one argument, or by nothing when there is none.
+
+[:req [#agent-kind-fill-model]]
+    A command run from a template MUST be run with `{model}` replaced by the @model, and with every argument that contains `{model}` left out when there is no @model.
 
 [:req [#agent-kind-missing]]
     A command that would run a template MUST fail when the @agent-kind has none set.
@@ -70,7 +76,7 @@ An @agent's hooks report its @agent-state on every prompt and every stop, from a
 [#opening]
 
 [:req [#delegate-open]]
-    `dwa delegate`, unless `--agent-session` or `--no-agent` is given, MUST open a new window in the @folder of the @background-session it starts, running the open command of its @agent-kind with a new UUID as the id of the @agent-session and the @brief given with `--brief`, and set the @mark of that @agent-session on its pane.
+    `dwa delegate`, unless `--agent-session` or `--no-agent` is given, MUST open a new window in the @folder of the @background-session it starts, running the open command of its @agent-kind with a new UUID as the id of the @agent-session, the @brief given with `--brief` and the @model given with `--model` (@agent-kind-fill-model), and set the @mark of that @agent-session on its pane.
 
 [:req [#window-session]]
     dwa MUST open a window in the session of the multiplexer it runs in, or, when it runs in none, in the session named `dwa`, which it creates when the multiplexer has none of that name.
