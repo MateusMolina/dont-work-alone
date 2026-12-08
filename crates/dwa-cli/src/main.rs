@@ -1,9 +1,10 @@
 //! `dwa`: the command line and terminal interface of Don't Work Alone (spec/*.medl).
 
 mod cmd;
+mod mux;
 mod notify;
 mod paths;
-mod project;
+mod place;
 mod status;
 mod style;
 mod sync;
@@ -11,6 +12,7 @@ mod tui;
 
 use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand};
+use dwa_core::model::Id;
 use dwa_core::service::Service;
 use dwa_core::time::{Clock, FixedClock, SystemClock};
 use dwa_store::SqliteStore;
@@ -28,7 +30,7 @@ pub fn isolated() -> bool {
 }
 
 #[derive(Parser)]
-#[command(name = "dwa", version, about = "Don't Work Alone: work sessions for meaningful work", long_about = None)]
+#[command(name = "dwa", version, about = "Don't Work Alone: sessions for meaningful work", long_about = None)]
 pub struct Cli {
     #[command(subcommand)]
     command: Option<Cmd>,
@@ -38,40 +40,125 @@ pub struct Cli {
 pub enum Cmd {
     /// Open the terminal interface (default)
     Tui,
-    /// Start a work session and its first work unit
+    /// Start a focus session and its first focus unit
     Start {
-        /// What you set out to reach
+        /// What you expect to have when this session ends
         #[arg(long, short)]
         goal: Option<String>,
-        /// What you expect the session to produce or find
+        /// The session to start from; if it is an active background session, it ends
+        #[arg(long)]
+        parent: Option<Id>,
+        /// Result for the active background session `--parent` ends
         #[arg(long, short)]
-        expect: Option<String>,
-        /// The project (default: the git repository of the working directory); the session
-        /// is in the project's domain
+        result: Option<String>,
+        /// The project (default: the folder project of `--folder` or the working directory)
         #[arg(long, short)]
         project: Option<String>,
         /// What in the project it works on, such as an issue (`dwa#1`)
         #[arg(long, short)]
         task: Option<String>,
+        /// The folder the session works in (default: the working directory, or `--parent`'s)
+        #[arg(long, short)]
+        folder: Option<String>,
+        /// The agent session this session refers to
+        #[arg(long)]
+        agent_session: Option<String>,
+        /// The agent kind (default: `config get agent`)
+        #[arg(long)]
+        agent: Option<String>,
     },
-    /// End the running work unit (the session stays active: take a pause)
+    /// End the active focus session and start the next one, carrying the unit or pause over
+    Move {
+        /// What you expect to have when this session ends
+        #[arg(long, short)]
+        goal: Option<String>,
+        /// The session to move on from instead of the active focus session
+        #[arg(long)]
+        parent: Option<Id>,
+        /// Result for the session this ends (the active focus session, or `--parent` when it is an active background session)
+        #[arg(long, short)]
+        result: Option<String>,
+        /// The project (default: the folder project, or `--parent`'s)
+        #[arg(long, short)]
+        project: Option<String>,
+        /// What in the project it works on, such as an issue (`dwa#1`)
+        #[arg(long, short)]
+        task: Option<String>,
+        /// The folder the session works in (default: the working directory, or `--parent`'s)
+        #[arg(long, short)]
+        folder: Option<String>,
+        /// The agent session this session refers to
+        #[arg(long)]
+        agent_session: Option<String>,
+        /// The agent kind (default: `config get agent`)
+        #[arg(long)]
+        agent: Option<String>,
+    },
+    /// Start a background session, opening an agent window unless `--agent-session` or `--no-agent` is given
+    Delegate {
+        /// What you expect to have when this session ends
+        #[arg(long, short)]
+        goal: Option<String>,
+        /// The first prompt for the agent opened for this session
+        #[arg(long, short)]
+        brief: Option<String>,
+        /// The project (default: the folder project of `--folder` or the working directory)
+        #[arg(long, short)]
+        project: Option<String>,
+        /// What in the project it works on, such as an issue (`dwa#1`)
+        #[arg(long, short)]
+        task: Option<String>,
+        /// The folder the session works in (default: the working directory)
+        #[arg(long, short)]
+        folder: Option<String>,
+        /// Attach to an existing agent session instead of opening one
+        #[arg(long, conflicts_with = "no_agent")]
+        agent_session: Option<String>,
+        /// The agent kind (default: `config get agent`)
+        #[arg(long)]
+        agent: Option<String>,
+        /// Start with no agent (work set aside for later)
+        #[arg(long)]
+        no_agent: bool,
+    },
+    /// End the running focus unit (the focus session stays active: take a pause)
     Stop,
-    /// Start the next work unit of the active session
+    /// Start the next focus unit of the active focus session
     Unit,
-    /// Give the running work unit, or the pause, that many minutes more (fewer when negative)
+    /// Give the running focus unit, or the pause, that many minutes more (fewer when negative)
     Extend {
         #[arg(allow_negative_numbers = true)]
         minutes: String,
     },
-    /// End the active work session
+    /// End the active focus session, or `--session <id>`
     End {
-        /// What it produced or found, and how that differs from the expectation
+        /// The session to end (default: the active focus session)
+        #[arg(long, short)]
+        session: Option<Id>,
+        /// What it produced or found, and how that differs from its goal
         #[arg(long, short)]
         result: Option<String>,
     },
-    /// Record the result of the session that ended most recently without one
-    Result { text: Vec<String> },
-    /// Set a domain's default target: work units per day (`--today`: today's only)
+    /// Record the result of the session that ended most recently without one, or `--session <id>`
+    Result {
+        text: Vec<String>,
+        /// The ended session to record the result for
+        #[arg(long, short)]
+        session: Option<Id>,
+    },
+    /// Report an agent session's state (`working`, `waiting`, `closed`)
+    Agent {
+        state: String,
+        /// The agent session id
+        #[arg(long)]
+        agent_session: String,
+    },
+    /// Show the window of a session's agent (default: the active focus session), resuming it if closed
+    Go {
+        /// The session id (default: the active focus session)
+        id: Option<Id>,
+    },
+    /// Set a domain's default target: focus units per day (`--today`: today's only)
     Target {
         domain: String,
         n: String,
@@ -105,7 +192,7 @@ pub enum Cmd {
         #[arg(long)]
         json: bool,
     },
-    /// Work sessions started in a range of days
+    /// Sessions active in a range of days
     Sessions {
         #[arg(long)]
         from: String,
@@ -114,7 +201,7 @@ pub enum Cmd {
         #[arg(long)]
         json: bool,
     },
-    /// Time spent per project and task over a range of days
+    /// Time spent and background units per project and task over a range of days
     Time {
         #[arg(long)]
         from: String,
@@ -123,7 +210,7 @@ pub enum Cmd {
         #[arg(long)]
         json: bool,
     },
-    /// Read or change settings (`due-length`, `day-start`; `data_dir` for this machine)
+    /// Read or change settings (`due-length`, `pause-length`, `day-start`, `agent`, `agent.<kind>.open|resume`; `data_dir` for this machine)
     #[command(subcommand)]
     Config(cmd::ConfigCmd),
     /// Print where the state is stored
@@ -141,7 +228,7 @@ pub enum Cmd {
     },
 }
 
-/// Commands that only read: nothing to push after them.
+/// Commands that only read: nothing to push after them (@workspace/go-attention).
 fn writes(cmd: &Cmd) -> bool {
     !matches!(
         cmd,
@@ -151,6 +238,7 @@ fn writes(cmd: &Cmd) -> bool {
             | Cmd::Projects { .. }
             | Cmd::Project { domain: None, .. }
             | Cmd::Where
+            | Cmd::Go { .. }
             | Cmd::Config(cmd::ConfigCmd::Get { .. })
     )
 }

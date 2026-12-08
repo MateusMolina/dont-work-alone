@@ -3,14 +3,16 @@
   `dwa` command (DWA_BIN, else target/debug/dwa).
 
   A case file holds
-    {:repos {\"notes\" {:origin \"https://github.com/alice/notes.git\"}  ; a git repository
+    {:repos {\"notes\" {:origin \"https://github.com/alice/notes.git\"}  ; a git repository (branch: main, or :branch / :detached)
              \"bare\"  {}                                            ; one without a remote
              \"notes/sub\" :dir}                                     ; a plain folder
      :cases [{:name \"...\" :satisfy [session/start ...]
               :steps [{:at \"2026-12-03T09:00:00Z\" :in \"notes\" :run [\"start\" ...] ...}]}]}
 
   Each case runs in a fresh folder: its own state (DWA_HOME), and the folders of :repos plus
-  `_`, a folder in no repository, where steps run unless :in names another. A step's keys:
+  `_`, a folder in no repository, where steps run unless :in names another. In :run, :json,
+  :json-has, :out-has and :err-has, a string starting with \"{root}\" is expanded to that
+  case's canonical root path (with native path separators). A step's keys:
     :run    the arguments
     :at     DWA_NOW for it, kept by the following steps until one gives another
     :env    more environment, such as {\"DWA_NOW\" \"garbage\"}
@@ -23,7 +25,8 @@
   (:require [babashka.fs :as fs]
             [cheshire.core :as json]
             [clojure.edn :as edn]
-            [clojure.string :as str]))
+            [clojure.string :as str]
+            [clojure.walk :as walk]))
 
 (defn- bin []
   (or (System/getenv "DWA_BIN")
@@ -36,7 +39,10 @@
   (let [pb (ProcessBuilder. ^java.util.List (mapv str cmd))]
     (.directory pb (java.io.File. (str dir)))
     (let [e (.environment pb)]
-      (doseq [[k v] env] (.put e k v)))
+      (.remove e "TMUX")
+      (.remove e "TMUX_PANE")
+      (doseq [[k v] env]
+        (if (nil? v) (.remove e k) (.put e k v))))
     (let [proc (.start pb)
           out (future (slurp (.getInputStream proc)))
           err (future (slurp (.getErrorStream proc)))]
@@ -53,8 +59,23 @@
           :let [dir (fs/path root rel)]]
     (fs/create-dirs dir)
     (when (map? spec)
-      (git dir "init" "-q")
-      (when-let [o (:origin spec)] (git dir "remote" "add" "origin" o)))))
+      (git dir "init" "-q" "-b" (or (:branch spec) "main"))
+      (when-let [o (:origin spec)] (git dir "remote" "add" "origin" o))
+      (when (:detached spec)
+        (git dir "-c" "user.name=Test" "-c" "user.email=test@example.com" "commit" "-q" "--allow-empty" "-m" "init")
+        (git dir "checkout" "-q" "--detach")))))
+
+(defn- expand-root [root x]
+  (walk/postwalk
+   (fn [v]
+     (if (and (string? v) (str/starts-with? v "{root}"))
+       (let [rest (subs v 6)]
+         (cond
+           (empty? rest) (str root)
+           (str/starts-with? rest "/") (str (apply fs/path root (str/split (subs rest 1) #"/")))
+           :else (str root rest)))
+       v))
+   x))
 
 (defn- contains-json? [actual expected]
   (cond
@@ -77,13 +98,14 @@
       (and (:err? step) (str/blank? err)) (conj "said nothing on standard error"))))
 
 (defn- run-case [file group {:keys [name steps]} repos]
-  (let [root (fs/create-temp-dir {:prefix "dwa-corpus-"})]
+  (let [root (fs/real-path (fs/create-temp-dir {:prefix "dwa-corpus-"}))]
     (try
       (make-folders root repos)
       (loop [[step & more] steps, i 1, at nil, fails []]
         (if-not step
           fails
-          (let [at (or (:at step) at)
+          (let [step (expand-root root step)
+                at (or (:at step) at)
                 home (str (fs/path root (str "home-" (or (:home step) "main"))))
                 env (merge {"DWA_HOME" home
                             "GIT_CEILING_DIRECTORIES" (str root)}
@@ -93,7 +115,7 @@
                 errs (check-step step res)]
             (recur more (inc i) at
                    (into fails (map #(str group "/" name " step " i " (dwa " (str/join " " (:run step)) "): " %) errs))))))
-      (finally (fs/delete-tree root)))))
+      (finally (fs/delete-tree root {:force true})))))
 
 (defn build []
   (let [r (sh "." {} ["cargo" "build" "-q"])]

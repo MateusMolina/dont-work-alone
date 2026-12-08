@@ -12,60 +12,83 @@ use crate::Result;
 pub enum Extended {
     /// The running unit's extension, now.
     Unit(i64),
-    /// The extension of the active session's pause, now.
+    /// The extension of the pause, now.
     Pause(i64),
     /// The time it is meant to last would be under a minute (@session/extend-fail).
     TooShort,
-    /// No session is active.
+    /// No focus session is active.
     Idle,
 }
 
-/// The outcome of an operation that needs a free slot (no active session, no running unit).
+/// The outcome of an operation that needs the one timer in a given state.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Claim<T> {
     Done(T),
-    /// The slot is taken: the active session (or the session of the running unit).
-    Busy(WorkSession),
-    /// Nothing to act on: no active session.
+    /// Taken: the active focus session.
+    Busy(Session),
+    /// Nothing to act on: no focus session is active.
     Idle,
 }
 
 pub trait Store {
-    /// Starts a work session and its first unit at `at`, unless a session is active, in the
-    /// domain its project is in at that moment.
-    fn start_session(&self, s: &NewSession, at: Ts) -> Result<Claim<WorkSession>>;
-    fn active_session(&self) -> Result<Option<WorkSession>>;
-    fn units(&self, session_id: Id) -> Result<Vec<Unit>>;
-    /// Starts a unit in the active session, unless one is running.
+    /// Starts a session at `at`, in the domain its project is in at that moment, with the id
+    /// one more than the number of sessions so far, ending what `ending` says at the same
+    /// moment. A focus session started while none is active (`ending.focus` is `None`) gets
+    /// its first unit, and is `Busy` while one is; one that ends the active focus session
+    /// (`dwa move`) is `Idle` while none is, and takes over the running unit or the pause.
+    /// Fails, changing nothing, when `ending.background` names no active background session.
+    fn start_session(&self, s: &NewSession, ending: &Ending, at: Ts) -> Result<Claim<Session>>;
+    fn session(&self, id: Id) -> Result<Option<Session>>;
+    fn active_focus(&self) -> Result<Option<Session>>;
+    /// The active background sessions, in the order they started.
+    fn active_background(&self) -> Result<Vec<Session>>;
+    /// Sessions of either kind that started before `to` and had not ended before `from`,
+    /// in the order they started.
+    fn sessions_between(&self, from: Ts, to: Ts) -> Result<Vec<Session>>;
+    /// Focus sessions that started at or before `to` and had not ended before `from`.
+    fn focus_sessions_between(&self, from: Ts, to: Ts) -> Result<Vec<Session>>;
+
+    fn running_unit(&self) -> Result<Option<Unit>>;
+    /// The unit that ended last: while a focus session is active and none runs, the pause follows it.
+    fn last_ended_unit(&self) -> Result<Option<Unit>>;
+    /// Units that started before `to` and had not ended before `from`, in the order they started.
+    fn units_between(&self, from: Ts, to: Ts) -> Result<Vec<Unit>>;
+    /// Starts a unit, unless one runs (`Busy`) or no focus session is active (`Idle`).
     fn start_unit(&self, at: Ts) -> Result<Claim<Unit>>;
     /// Ends the running unit; `Ok(None)` when none runs.
     fn end_unit(&self, at: Ts) -> Result<Option<Unit>>;
-    /// Ends the active session and its running unit, recording `result`; `Ok(None)` when none is active.
-    fn end_session(&self, at: Ts, result: Option<&str>) -> Result<Option<WorkSession>>;
-    /// The session that ended most recently without a result.
-    fn awaiting_result(&self) -> Result<Option<WorkSession>>;
-    /// Records `result` for the session that ended most recently without one; `Ok(None)` when there is none.
-    fn add_result(&self, result: &str) -> Result<Option<WorkSession>>;
-    /// Sessions started in `[from, to)`, oldest first.
-    fn sessions_started(&self, from: Ts, to: Ts) -> Result<Vec<WorkSession>>;
-    /// Units started in `[from, to)` with their sessions, oldest first.
-    fn units_started(&self, from: Ts, to: Ts) -> Result<Vec<(Unit, WorkSession)>>;
+    /// Ends the active session `id`, or without one the active focus session, recording
+    /// `result`, and the running unit when it is the focus session; `Ok(None)` when it is not active.
+    fn end_session(&self, id: Option<Id>, at: Ts, result: Option<&str>) -> Result<Option<Session>>;
+    /// The sessions that ended without a result, the most recently ended first.
+    fn awaiting_results(&self) -> Result<Vec<Session>>;
+    /// Records `result` at `at` for session `id` when it has ended without one, or without
+    /// `id` for the session that ended most recently without one; `Ok(None)` when it can't.
+    fn add_result(&self, id: Option<Id>, result: &str, at: Ts) -> Result<Option<Session>>;
+    /// Background sessions whose result was recorded in `[from, to)`.
+    fn results_between(&self, from: Ts, to: Ts) -> Result<Vec<Session>>;
+    /// Per domain (`None`: none), the latest moment a focus unit that ended started at, in
+    /// the domain of the focus session it counts for, or a background session's result was recorded.
+    fn last_counts(&self) -> Result<Vec<(Option<String>, Ts)>>;
     /// Marks the unit as alerted; `false` when it already was (another pane alerted).
     fn mark_alerted(&self, unit_id: Id) -> Result<bool>;
     /// Adds `minutes` to the extension of the running unit, or while none runs to that of the
-    /// active session's pause, unless its length in minutes (`due` for a unit, `pause` for a
-    /// pause) plus the new extension would be under one minute. A unit extended can alert again.
+    /// pause, unless its length in minutes (`due` for a unit, `pause` for a pause) plus the
+    /// new extension would be under one minute. A unit extended can alert again.
     fn extend(&self, minutes: i64, due: i64, pause: i64) -> Result<Extended>;
 
-    /// Puts `project` in `domain`, or in none, and the project's active session with it.
+    fn agent(&self, id: &str) -> Result<Option<AgentSession>>;
+    /// Records `state` from `at` for agent session `id`, unless it is in that state already;
+    /// `false` when dwa doesn't record it.
+    fn set_agent_state(&self, id: &str, state: AgentState, at: Ts) -> Result<bool>;
+
+    /// Puts `project` in `domain`, or in none, and the project's active sessions with it.
     fn set_project_domain(&self, project: &str, domain: Option<&str>) -> Result<()>;
     fn project_domain(&self, project: &str) -> Result<Option<String>>;
     /// Every project a session records or a domain holds, by name, with its domain.
     fn projects(&self) -> Result<Vec<(String, Option<String>)>>;
     /// The domains of all sessions, each once.
     fn session_domains(&self) -> Result<Vec<String>>;
-    /// The start of the latest ended unit per domain (`None`: sessions in no domain).
-    fn last_units(&self) -> Result<Vec<(Option<String>, Ts)>>;
 
     fn set_strategy(&self, domain: &str, strategy: Strategy) -> Result<()>;
     /// Every strategy a command set, by domain name.

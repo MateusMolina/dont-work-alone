@@ -1,7 +1,7 @@
 //! SQLite implementation of [`dwa_core::store::Store`].
 //!
 //! Every operation that checks before it writes runs in one `IMMEDIATE` transaction, so two
-//! processes (the TUI and an agent's command, say) can't both start a session.
+//! processes (the TUI and an agent's command, say) can't both start a focus session.
 
 use dwa_core::model::*;
 use dwa_core::store::{Claim, Extended, Store};
@@ -10,22 +10,27 @@ use dwa_core::{Error, Result};
 use rusqlite::{params, Connection, OptionalExtension, Row, TransactionBehavior};
 use std::path::Path;
 
+/// The current schema, for a new file.
 const SCHEMA: &str = r#"
-CREATE TABLE work_session (
+CREATE TABLE session (
     id          INTEGER PRIMARY KEY,
+    kind        TEXT NOT NULL,
+    parent      INTEGER,
     domain      TEXT,
     project     TEXT,
     task        TEXT,
+    folder      TEXT,
+    branch      TEXT,
+    agent_session TEXT,
     goal        TEXT NOT NULL,
-    expectation TEXT NOT NULL,
     result      TEXT,
+    result_at   INTEGER,
     started_at  INTEGER NOT NULL,
     ended_at    INTEGER
 );
-CREATE INDEX work_session_started ON work_session(started_at);
-CREATE TABLE work_unit (
+CREATE INDEX session_started ON session(started_at);
+CREATE TABLE unit (
     id          INTEGER PRIMARY KEY,
-    session_id  INTEGER NOT NULL REFERENCES work_session(id),
     started_at  INTEGER NOT NULL,
     ended_at    INTEGER,
     alerted     INTEGER NOT NULL DEFAULT 0,
@@ -33,7 +38,14 @@ CREATE TABLE work_unit (
     pause_extension INTEGER NOT NULL DEFAULT 0,
     extended    INTEGER NOT NULL DEFAULT 0
 );
-CREATE INDEX work_unit_started ON work_unit(started_at);
+CREATE INDEX unit_started ON unit(started_at);
+CREATE TABLE agent_session (
+    id          TEXT PRIMARY KEY,
+    kind        TEXT NOT NULL,
+    folder      TEXT,
+    state       TEXT NOT NULL,
+    since       INTEGER NOT NULL
+);
 CREATE TABLE target (
     domain      TEXT PRIMARY KEY,
     target      INTEGER NOT NULL
@@ -42,11 +54,6 @@ CREATE TABLE setting (
     key         TEXT PRIMARY KEY,
     value       TEXT NOT NULL
 );
-"#;
-
-/// What version 2 added: projects in domains, strategies, a day's own target. Run on a new
-/// file after [`SCHEMA`], and on a version 1 file after [`MIGRATE_V1`].
-const SCHEMA_V2: &str = r#"
 CREATE TABLE project (
     name        TEXT PRIMARY KEY,
     domain      TEXT NOT NULL
@@ -66,17 +73,28 @@ CREATE TABLE day_target (
 /// `PRAGMA application_id` of a dwa database ("dwa1"); older databases have none and are wiped.
 const APP_ID: i64 = 0x6477_6131;
 /// `PRAGMA user_version` of the current schema.
-const VERSION: i64 = 3;
+const VERSION: i64 = 4;
 
-/// Version 2 to 3: the extension of each unit and of the pause after it (@session/extension).
-const MIGRATE_V2: &str = r#"
-ALTER TABLE work_unit ADD COLUMN extension INTEGER NOT NULL DEFAULT 0;
-ALTER TABLE work_unit ADD COLUMN pause_extension INTEGER NOT NULL DEFAULT 0;
-ALTER TABLE work_unit ADD COLUMN extended INTEGER NOT NULL DEFAULT 0;
+/// The tables version 2 added: projects in domains, strategies, a day's own target.
+const ADDED_V2: &str = r#"
+CREATE TABLE project (
+    name        TEXT PRIMARY KEY,
+    domain      TEXT NOT NULL
+);
+CREATE TABLE strategy (
+    domain      TEXT PRIMARY KEY,
+    strategy    TEXT NOT NULL
+);
+CREATE TABLE day_target (
+    domain      TEXT NOT NULL,
+    day         TEXT NOT NULL,
+    target      INTEGER NOT NULL,
+    PRIMARY KEY (domain, day)
+);
 "#;
 
-/// Version 1 to 2: a work session's domain may be none (@domain/session-domain), so the
-/// column loses NOT NULL (SQLite rebuilds the table for that), and the version 2 tables.
+/// Version 1 to 2: a work session's domain may be none, so the column loses NOT NULL
+/// (SQLite rebuilds the table for that), and the version 2 tables.
 const MIGRATE_V1: &str = r#"
 CREATE TABLE work_session_v2 (
     id          INTEGER PRIMARY KEY,
@@ -95,6 +113,64 @@ ALTER TABLE work_session_v2 RENAME TO work_session;
 CREATE INDEX work_session_started ON work_session(started_at);
 "#;
 
+/// Version 2 to 3: the extension of each unit and of the pause after it.
+const MIGRATE_V2: &str = r#"
+ALTER TABLE work_unit ADD COLUMN extension INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE work_unit ADD COLUMN pause_extension INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE work_unit ADD COLUMN extended INTEGER NOT NULL DEFAULT 0;
+"#;
+
+/// Version 3 to 4: work sessions become focus sessions, numbered in the order they started
+/// (@session/session-id-next); goal and expectation become one goal, `<goal> (expected:
+/// <expectation>)`, so no expectation is lost; a result recorded before counts from the
+/// session's end. Units no longer name a session: each moment belongs to the focus session
+/// active then, which for every unit so far is the session it was recorded in.
+const MIGRATE_V3: &str = r#"
+CREATE TABLE session (
+    id          INTEGER PRIMARY KEY,
+    kind        TEXT NOT NULL,
+    parent      INTEGER,
+    domain      TEXT,
+    project     TEXT,
+    task        TEXT,
+    folder      TEXT,
+    branch      TEXT,
+    agent_session TEXT,
+    goal        TEXT NOT NULL,
+    result      TEXT,
+    result_at   INTEGER,
+    started_at  INTEGER NOT NULL,
+    ended_at    INTEGER
+);
+INSERT INTO session (id, kind, domain, project, task, goal, result, result_at, started_at, ended_at)
+SELECT ROW_NUMBER() OVER (ORDER BY started_at, id), 'focus', domain, project, task,
+       CASE WHEN trim(expectation) = '' THEN goal ELSE goal || ' (expected: ' || expectation || ')' END,
+       result, CASE WHEN result IS NULL THEN NULL ELSE ended_at END, started_at, ended_at
+FROM work_session;
+CREATE INDEX session_started ON session(started_at);
+CREATE TABLE unit (
+    id          INTEGER PRIMARY KEY,
+    started_at  INTEGER NOT NULL,
+    ended_at    INTEGER,
+    alerted     INTEGER NOT NULL DEFAULT 0,
+    extension   INTEGER NOT NULL DEFAULT 0,
+    pause_extension INTEGER NOT NULL DEFAULT 0,
+    extended    INTEGER NOT NULL DEFAULT 0
+);
+INSERT INTO unit (id, started_at, ended_at, alerted, extension, pause_extension, extended)
+SELECT id, started_at, ended_at, alerted, extension, pause_extension, extended FROM work_unit;
+CREATE INDEX unit_started ON unit(started_at);
+DROP TABLE work_unit;
+DROP TABLE work_session;
+CREATE TABLE agent_session (
+    id          TEXT PRIMARY KEY,
+    kind        TEXT NOT NULL,
+    folder      TEXT,
+    state       TEXT NOT NULL,
+    since       INTEGER NOT NULL
+);
+"#;
+
 pub struct SqliteStore {
     conn: Connection,
 }
@@ -108,47 +184,90 @@ impl<T> Q<T> for rusqlite::Result<T> {
     }
 }
 
-const SESSION_COLS: &str = "id, domain, project, task, goal, expectation, result, started_at, ended_at";
-const UNIT_COLS: &str = "id, session_id, started_at, ended_at, extension, pause_extension, extended";
+const SESSION_COLS: &str =
+    "id, kind, parent, domain, project, task, folder, branch, agent_session, goal, result, result_at, started_at, ended_at";
+const UNIT_COLS: &str = "id, started_at, ended_at, extension, pause_extension, extended";
 
-fn session_row(r: &Row) -> rusqlite::Result<WorkSession> {
-    Ok(WorkSession {
+fn session_row(r: &Row) -> rusqlite::Result<Session> {
+    let kind: String = r.get(1)?;
+    Ok(Session {
         id: r.get(0)?,
-        domain: r.get(1)?,
-        project: r.get(2)?,
-        task: r.get(3)?,
-        goal: r.get(4)?,
-        expectation: r.get(5)?,
-        result: r.get(6)?,
-        started_at: r.get(7)?,
-        ended_at: r.get(8)?,
+        kind: Kind::parse(&kind).unwrap_or(Kind::Focus),
+        parent: r.get(2)?,
+        domain: r.get(3)?,
+        project: r.get(4)?,
+        task: r.get(5)?,
+        folder: r.get(6)?,
+        branch: r.get(7)?,
+        agent_session: r.get(8)?,
+        goal: r.get(9)?,
+        result: r.get(10)?,
+        result_at: r.get(11)?,
+        started_at: r.get(12)?,
+        ended_at: r.get(13)?,
     })
 }
 
 fn unit_row(r: &Row) -> rusqlite::Result<Unit> {
     Ok(Unit {
         id: r.get(0)?,
-        session_id: r.get(1)?,
-        started_at: r.get(2)?,
-        ended_at: r.get(3)?,
-        extension: r.get(4)?,
-        pause_extension: r.get(5)?,
-        extended: r.get(6)?,
+        started_at: r.get(1)?,
+        ended_at: r.get(2)?,
+        extension: r.get(3)?,
+        pause_extension: r.get(4)?,
+        extended: r.get(5)?,
     })
 }
 
-fn active(conn: &Connection) -> Result<Option<WorkSession>> {
-    conn.query_row(&format!("SELECT {SESSION_COLS} FROM work_session WHERE ended_at IS NULL ORDER BY id DESC LIMIT 1"), [], session_row)
-        .optional()
-        .q()
+fn agent_row(r: &Row) -> rusqlite::Result<AgentSession> {
+    let state: String = r.get(3)?;
+    Ok(AgentSession {
+        id: r.get(0)?,
+        kind: r.get(1)?,
+        folder: r.get(2)?,
+        state: AgentState::parse(&state).unwrap_or(AgentState::Closed),
+        since: r.get(4)?,
+    })
+}
+
+fn sessions(conn: &Connection, filter: &str, p: impl rusqlite::Params) -> Result<Vec<Session>> {
+    let mut st = conn.prepare(&format!("SELECT {SESSION_COLS} FROM session {filter}")).q()?;
+    let rows = st.query_map(p, session_row).q()?;
+    rows.collect::<rusqlite::Result<_>>().q()
+}
+
+fn units(conn: &Connection, filter: &str, p: impl rusqlite::Params) -> Result<Vec<Unit>> {
+    let mut st = conn.prepare(&format!("SELECT {UNIT_COLS} FROM unit {filter}")).q()?;
+    let rows = st.query_map(p, unit_row).q()?;
+    rows.collect::<rusqlite::Result<_>>().q()
+}
+
+fn active_focus(conn: &Connection) -> Result<Option<Session>> {
+    Ok(sessions(conn, "WHERE kind = 'focus' AND ended_at IS NULL ORDER BY id DESC LIMIT 1", [])?.pop())
 }
 
 fn running(conn: &Connection) -> Result<Option<Unit>> {
-    conn.query_row(&format!("SELECT {UNIT_COLS} FROM work_unit WHERE ended_at IS NULL ORDER BY id DESC LIMIT 1"), [], unit_row).optional().q()
+    Ok(units(conn, "WHERE ended_at IS NULL ORDER BY id DESC LIMIT 1", [])?.pop())
 }
 
-fn session_by_id(conn: &Connection, id: Id) -> Result<WorkSession> {
-    conn.query_row(&format!("SELECT {SESSION_COLS} FROM work_session WHERE id = ?1"), [id], session_row).q()
+fn last_ended(conn: &Connection) -> Result<Option<Unit>> {
+    Ok(units(conn, "WHERE ended_at IS NOT NULL ORDER BY ended_at DESC, id DESC LIMIT 1", [])?.pop())
+}
+
+fn session_by_id(conn: &Connection, id: Id) -> Result<Option<Session>> {
+    Ok(sessions(conn, "WHERE id = ?1", [id])?.pop())
+}
+
+/// Ends session `id` at `at` with `result` (keeping one it has), when it is active.
+fn end(conn: &Connection, id: Id, at: Ts, result: Option<&str>) -> Result<bool> {
+    let n = conn
+        .execute(
+            "UPDATE session SET ended_at = ?1, result = COALESCE(?2, result), \
+             result_at = CASE WHEN ?2 IS NULL THEN result_at ELSE ?1 END WHERE id = ?3 AND ended_at IS NULL",
+            params![at, result, id],
+        )
+        .q()?;
+    Ok(n == 1)
 }
 
 impl SqliteStore {
@@ -182,13 +301,17 @@ impl SqliteStore {
                 tx.execute_batch(&format!("DROP TABLE \"{}\";", t.replace('"', "\"\""))).q()?;
             }
             tx.execute_batch(SCHEMA).q()?;
-            tx.execute_batch(SCHEMA_V2).q()?;
             tx.pragma_update(None, "application_id", APP_ID).q()?;
             tx.pragma_update(None, "user_version", VERSION).q()?;
             tx.commit().q()?;
             conn.execute_batch("PRAGMA foreign_keys = ON;").q()?;
         }
         let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).q()?;
+        if version > VERSION {
+            return Err(Error::Storage(format!(
+                "the state is from a newer dwa (schema {version}, this one knows {VERSION}): update dwa"
+            )));
+        }
         if version < VERSION {
             conn.execute_batch("PRAGMA foreign_keys = OFF;").q()?;
             let tx = rusqlite::Transaction::new_unchecked(&conn, TransactionBehavior::Immediate).q()?;
@@ -197,10 +320,13 @@ impl SqliteStore {
             if version < 2 {
                 // MIGRATE_V1 rebuilds work_session only; work_unit keeps its version 1 columns.
                 tx.execute_batch(MIGRATE_V1).q()?;
-                tx.execute_batch(SCHEMA_V2).q()?;
+                tx.execute_batch(ADDED_V2).q()?;
             }
             if version < 3 {
                 tx.execute_batch(MIGRATE_V2).q()?;
+            }
+            if version < 4 {
+                tx.execute_batch(MIGRATE_V3).q()?;
             }
             tx.pragma_update(None, "user_version", VERSION).q()?;
             tx.commit().q()?;
@@ -220,159 +346,221 @@ impl SqliteStore {
 }
 
 impl Store for SqliteStore {
-    fn start_session(&self, s: &NewSession, at: Ts) -> Result<Claim<WorkSession>> {
+    fn start_session(&self, s: &NewSession, ending: &Ending, at: Ts) -> Result<Claim<Session>> {
         self.write(|c| {
-            if let Some(busy) = active(c)? {
-                return Ok(Claim::Busy(busy));
+            let focus = active_focus(c)?;
+            if s.kind == Kind::Focus {
+                match (&focus, &ending.focus) {
+                    (Some(f), None) => return Ok(Claim::Busy(f.clone())),
+                    (None, Some(_)) => return Ok(Claim::Idle),
+                    _ => {}
+                }
+            }
+            if let Some((id, result)) = &ending.background {
+                let n = c
+                    .execute(
+                        "UPDATE session SET ended_at = ?1, result = COALESCE(?2, result), \
+                         result_at = CASE WHEN ?2 IS NULL THEN result_at ELSE ?1 END \
+                         WHERE id = ?3 AND kind = 'background' AND ended_at IS NULL",
+                        params![at, result, id],
+                    )
+                    .q()?;
+                if n != 1 {
+                    return Err(Error::invalid(format!("session {id} is not an active background session")));
+                }
+            }
+            if let (Some(f), Some(result)) = (&focus, &ending.focus) {
+                end(c, f.id, at, result.as_deref())?;
+            }
+            if let Some(a) = &s.agent {
+                c.execute(
+                    "INSERT OR IGNORE INTO agent_session (id, kind, folder, state, since) VALUES (?1, ?2, ?3, 'working', ?4)",
+                    params![a.session, a.kind, s.folder, at],
+                )
+                .q()?;
             }
             c.execute(
-                "INSERT INTO work_session (domain, project, task, goal, expectation, started_at) \
-                 VALUES ((SELECT domain FROM project WHERE name = ?1), ?1, ?2, ?3, ?4, ?5)",
-                params![s.project, s.task, s.goal, s.expectation, at],
+                "INSERT INTO session (id, kind, parent, domain, project, task, folder, branch, agent_session, goal, started_at) \
+                 VALUES ((SELECT count(*) + 1 FROM session), ?1, ?2, (SELECT domain FROM project WHERE name = ?3), ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                params![
+                    s.kind.name(),
+                    s.parent,
+                    s.project,
+                    s.task,
+                    s.folder,
+                    s.branch,
+                    s.agent.as_ref().map(|a| &a.session),
+                    s.goal,
+                    at
+                ],
             )
             .q()?;
             let id = c.last_insert_rowid();
-            c.execute("INSERT INTO work_unit (session_id, started_at) VALUES (?1, ?2)", params![id, at]).q()?;
-            Ok(Claim::Done(session_by_id(c, id)?))
+            if s.kind == Kind::Focus && ending.focus.is_none() {
+                c.execute("INSERT INTO unit (started_at) VALUES (?1)", [at]).q()?;
+            }
+            Ok(Claim::Done(session_by_id(c, id)?.expect("the session just inserted")))
         })
     }
 
-    fn active_session(&self) -> Result<Option<WorkSession>> {
-        active(&self.conn)
+    fn session(&self, id: Id) -> Result<Option<Session>> {
+        session_by_id(&self.conn, id)
     }
 
-    fn units(&self, session_id: Id) -> Result<Vec<Unit>> {
-        let mut st = self.conn.prepare(&format!("SELECT {UNIT_COLS} FROM work_unit WHERE session_id = ?1 ORDER BY started_at, id")).q()?;
-        let rows = st.query_map([session_id], unit_row).q()?;
-        rows.collect::<rusqlite::Result<_>>().q()
+    fn active_focus(&self) -> Result<Option<Session>> {
+        active_focus(&self.conn)
+    }
+
+    fn active_background(&self) -> Result<Vec<Session>> {
+        sessions(&self.conn, "WHERE kind = 'background' AND ended_at IS NULL ORDER BY started_at, id", [])
+    }
+
+    fn sessions_between(&self, from: Ts, to: Ts) -> Result<Vec<Session>> {
+        sessions(&self.conn, "WHERE started_at < ?2 AND (ended_at IS NULL OR ended_at >= ?1) ORDER BY started_at, id", [from, to])
+    }
+
+    fn focus_sessions_between(&self, from: Ts, to: Ts) -> Result<Vec<Session>> {
+        sessions(
+            &self.conn,
+            "WHERE kind = 'focus' AND started_at <= ?2 AND (ended_at IS NULL OR ended_at >= ?1) ORDER BY started_at, id",
+            [from, to],
+        )
+    }
+
+    fn running_unit(&self) -> Result<Option<Unit>> {
+        running(&self.conn)
+    }
+
+    fn last_ended_unit(&self) -> Result<Option<Unit>> {
+        last_ended(&self.conn)
+    }
+
+    fn units_between(&self, from: Ts, to: Ts) -> Result<Vec<Unit>> {
+        units(&self.conn, "WHERE started_at < ?2 AND (ended_at IS NULL OR ended_at >= ?1) ORDER BY started_at, id", [from, to])
     }
 
     fn start_unit(&self, at: Ts) -> Result<Claim<Unit>> {
         self.write(|c| {
-            let Some(s) = active(c)? else { return Ok(Claim::Idle) };
+            let Some(s) = active_focus(c)? else { return Ok(Claim::Idle) };
             if running(c)?.is_some() {
                 return Ok(Claim::Busy(s));
             }
-            c.execute("INSERT INTO work_unit (session_id, started_at) VALUES (?1, ?2)", params![s.id, at]).q()?;
-            Ok(Claim::Done(Unit { id: c.last_insert_rowid(), session_id: s.id, started_at: at, ..Default::default() }))
+            c.execute("INSERT INTO unit (started_at) VALUES (?1)", [at]).q()?;
+            Ok(Claim::Done(Unit { id: c.last_insert_rowid(), started_at: at, ..Default::default() }))
         })
     }
 
     fn end_unit(&self, at: Ts) -> Result<Option<Unit>> {
         self.write(|c| {
             let Some(mut u) = running(c)? else { return Ok(None) };
-            c.execute("UPDATE work_unit SET ended_at = ?1 WHERE id = ?2", params![at, u.id]).q()?;
+            c.execute("UPDATE unit SET ended_at = ?1 WHERE id = ?2", params![at, u.id]).q()?;
             u.ended_at = Some(at);
             Ok(Some(u))
         })
     }
 
-    fn end_session(&self, at: Ts, result: Option<&str>) -> Result<Option<WorkSession>> {
+    fn end_session(&self, id: Option<Id>, at: Ts, result: Option<&str>) -> Result<Option<Session>> {
         self.write(|c| {
-            let Some(s) = active(c)? else { return Ok(None) };
-            c.execute("UPDATE work_unit SET ended_at = ?1 WHERE session_id = ?2 AND ended_at IS NULL", params![at, s.id]).q()?;
-            c.execute("UPDATE work_session SET ended_at = ?1, result = COALESCE(?2, result) WHERE id = ?3", params![at, result, s.id]).q()?;
-            Ok(Some(session_by_id(c, s.id)?))
-        })
-    }
-
-    fn awaiting_result(&self) -> Result<Option<WorkSession>> {
-        self.conn
-            .query_row(
-                &format!("SELECT {SESSION_COLS} FROM work_session WHERE ended_at IS NOT NULL AND result IS NULL ORDER BY ended_at DESC, id DESC LIMIT 1"),
-                [],
-                session_row,
-            )
-            .optional()
-            .q()
-    }
-
-    fn add_result(&self, result: &str) -> Result<Option<WorkSession>> {
-        self.write(|c| {
-            let s = c
-                .query_row(
-                    &format!("SELECT {SESSION_COLS} FROM work_session WHERE ended_at IS NOT NULL AND result IS NULL ORDER BY ended_at DESC, id DESC LIMIT 1"),
-                    [],
-                    session_row,
-                )
-                .optional()
-                .q()?;
+            let s = match id {
+                Some(id) => session_by_id(c, id)?.filter(Session::is_active),
+                None => active_focus(c)?,
+            };
             let Some(s) = s else { return Ok(None) };
-            c.execute("UPDATE work_session SET result = ?1 WHERE id = ?2", params![result, s.id]).q()?;
-            Ok(Some(session_by_id(c, s.id)?))
+            if s.kind == Kind::Focus {
+                c.execute("UPDATE unit SET ended_at = ?1 WHERE ended_at IS NULL", [at]).q()?;
+            }
+            end(c, s.id, at, result)?;
+            session_by_id(c, s.id)
         })
     }
 
-    fn sessions_started(&self, from: Ts, to: Ts) -> Result<Vec<WorkSession>> {
-        let mut st = self
-            .conn
-            .prepare(&format!("SELECT {SESSION_COLS} FROM work_session WHERE started_at >= ?1 AND started_at < ?2 ORDER BY started_at, id"))
-            .q()?;
-        let rows = st.query_map([from, to], session_row).q()?;
-        rows.collect::<rusqlite::Result<_>>().q()
+    fn awaiting_results(&self) -> Result<Vec<Session>> {
+        sessions(&self.conn, "WHERE ended_at IS NOT NULL AND result IS NULL ORDER BY ended_at DESC, id DESC", [])
     }
 
-    fn units_started(&self, from: Ts, to: Ts) -> Result<Vec<(Unit, WorkSession)>> {
+    fn add_result(&self, id: Option<Id>, result: &str, at: Ts) -> Result<Option<Session>> {
+        self.write(|c| {
+            let s = match id {
+                Some(id) => sessions(c, "WHERE id = ?1 AND ended_at IS NOT NULL AND result IS NULL", [id])?.pop(),
+                None => sessions(c, "WHERE ended_at IS NOT NULL AND result IS NULL ORDER BY ended_at DESC, id DESC LIMIT 1", [])?.pop(),
+            };
+            let Some(s) = s else { return Ok(None) };
+            c.execute("UPDATE session SET result = ?1, result_at = ?2 WHERE id = ?3", params![result, at, s.id]).q()?;
+            session_by_id(c, s.id)
+        })
+    }
+
+    fn results_between(&self, from: Ts, to: Ts) -> Result<Vec<Session>> {
+        sessions(
+            &self.conn,
+            "WHERE kind = 'background' AND result_at >= ?1 AND result_at < ?2 ORDER BY result_at, id",
+            [from, to],
+        )
+    }
+
+    fn last_counts(&self) -> Result<Vec<(Option<String>, Ts)>> {
+        // Each ended unit with the focus session it ran longest in, the later one on a tie
+        // (@session/unit-session), as dwa_core::service does it.
         let mut st = self
             .conn
             .prepare(
-                "SELECT u.id, u.session_id, u.started_at, u.ended_at, u.extension, u.pause_extension, u.extended, \
-                        s.id, s.domain, s.project, s.task, s.goal, s.expectation, s.result, s.started_at, s.ended_at \
-                 FROM work_unit u JOIN work_session s ON s.id = u.session_id \
-                 WHERE u.started_at >= ?1 AND u.started_at < ?2 ORDER BY u.started_at, u.id",
+                "WITH o AS ( \
+                   SELECT u.id AS uid, u.started_at AS ustart, s.id AS sid, s.started_at AS sstart, s.domain AS domain, \
+                          MIN(u.ended_at, COALESCE(s.ended_at, u.ended_at)) - MAX(u.started_at, s.started_at) AS len \
+                   FROM unit u JOIN session s ON s.kind = 'focus' AND s.started_at <= u.ended_at \
+                        AND (s.ended_at IS NULL OR s.ended_at >= u.started_at) \
+                   WHERE u.ended_at IS NOT NULL), \
+                 r AS (SELECT domain, ustart, ROW_NUMBER() OVER (PARTITION BY uid ORDER BY len DESC, sstart DESC, sid DESC) AS rn FROM o) \
+                 SELECT domain, MAX(t) FROM ( \
+                   SELECT domain, ustart AS t FROM r WHERE rn = 1 \
+                   UNION ALL \
+                   SELECT domain, result_at AS t FROM session WHERE kind = 'background' AND result_at IS NOT NULL) \
+                 GROUP BY domain",
             )
             .q()?;
-        let rows = st
-            .query_map([from, to], |r| {
-                let u = unit_row(r)?;
-                let s = WorkSession {
-                    id: r.get(7)?,
-                    domain: r.get(8)?,
-                    project: r.get(9)?,
-                    task: r.get(10)?,
-                    goal: r.get(11)?,
-                    expectation: r.get(12)?,
-                    result: r.get(13)?,
-                    started_at: r.get(14)?,
-                    ended_at: r.get(15)?,
-                };
-                Ok((u, s))
-            })
-            .q()?;
+        let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).q()?;
         rows.collect::<rusqlite::Result<_>>().q()
     }
 
     fn mark_alerted(&self, unit_id: Id) -> Result<bool> {
-        Ok(self.conn.execute("UPDATE work_unit SET alerted = 1 WHERE id = ?1 AND alerted = 0", [unit_id]).q()? == 1)
+        Ok(self.conn.execute("UPDATE unit SET alerted = 1 WHERE id = ?1 AND alerted = 0", [unit_id]).q()? == 1)
     }
 
     fn extend(&self, minutes: i64, due: i64, pause: i64) -> Result<Extended> {
         self.write(|c| {
-            let Some(s) = active(c)? else { return Ok(Extended::Idle) };
+            if active_focus(c)?.is_none() {
+                return Ok(Extended::Idle);
+            }
             if let Some(u) = running(c)? {
                 let ext = u.extension + minutes;
                 if due + ext < 1 {
                     return Ok(Extended::TooShort);
                 }
-                c.execute("UPDATE work_unit SET extension = ?1, extended = extended + (?3 <> 0), alerted = 0 WHERE id = ?2", params![ext, u.id, minutes]).q()?;
+                c.execute("UPDATE unit SET extension = ?1, extended = extended + (?3 <> 0), alerted = 0 WHERE id = ?2", params![ext, u.id, minutes]).q()?;
                 return Ok(Extended::Unit(ext));
             }
-            // The pause after the session's latest ended unit.
-            let last = c
-                .query_row(
-                    &format!("SELECT {UNIT_COLS} FROM work_unit WHERE session_id = ?1 AND ended_at IS NOT NULL ORDER BY ended_at DESC, id DESC LIMIT 1"),
-                    [s.id],
-                    unit_row,
-                )
-                .optional()
-                .q()?;
-            let Some(u) = last else { return Ok(Extended::Idle) };
+            // The pause after the latest ended unit.
+            let Some(u) = last_ended(c)? else { return Ok(Extended::Idle) };
             let ext = u.pause_extension + minutes;
             if pause + ext < 1 {
                 return Ok(Extended::TooShort);
             }
-            c.execute("UPDATE work_unit SET pause_extension = ?1, extended = extended + (?3 <> 0) WHERE id = ?2", params![ext, u.id, minutes]).q()?;
+            c.execute("UPDATE unit SET pause_extension = ?1, extended = extended + (?3 <> 0) WHERE id = ?2", params![ext, u.id, minutes]).q()?;
             Ok(Extended::Pause(ext))
+        })
+    }
+
+    fn agent(&self, id: &str) -> Result<Option<AgentSession>> {
+        self.conn.query_row("SELECT id, kind, folder, state, since FROM agent_session WHERE id = ?1", [id], agent_row).optional().q()
+    }
+
+    fn set_agent_state(&self, id: &str, state: AgentState, at: Ts) -> Result<bool> {
+        self.write(|c| {
+            let known: bool = c.query_row("SELECT EXISTS(SELECT 1 FROM agent_session WHERE id = ?1)", [id], |r| r.get(0)).q()?;
+            if known {
+                c.execute("UPDATE agent_session SET state = ?1, since = ?2 WHERE id = ?3 AND state <> ?1", params![state.name(), at, id]).q()?;
+            }
+            Ok(known)
         })
     }
 
@@ -386,8 +574,8 @@ impl Store for SqliteStore {
                 None => c.execute("DELETE FROM project WHERE name = ?1", [project]),
             }
             .q()?;
-            // @domain/session-domain-switch: the active session moves; ended ones stay.
-            c.execute("UPDATE work_session SET domain = ?1 WHERE ended_at IS NULL AND project = ?2", params![domain, project]).q()?;
+            // @domain/session-domain-switch: the active sessions move; ended ones stay.
+            c.execute("UPDATE session SET domain = ?1 WHERE ended_at IS NULL AND project = ?2", params![domain, project]).q()?;
             Ok(())
         })
     }
@@ -401,7 +589,7 @@ impl Store for SqliteStore {
             .conn
             .prepare(
                 "SELECT n.name, p.domain FROM \
-                   (SELECT project AS name FROM work_session WHERE project IS NOT NULL UNION SELECT name FROM project) n \
+                   (SELECT project AS name FROM session WHERE project IS NOT NULL UNION SELECT name FROM project) n \
                  LEFT JOIN project p ON p.name = n.name ORDER BY n.name",
             )
             .q()?;
@@ -410,20 +598,8 @@ impl Store for SqliteStore {
     }
 
     fn session_domains(&self) -> Result<Vec<String>> {
-        let mut st = self.conn.prepare("SELECT DISTINCT domain FROM work_session WHERE domain IS NOT NULL").q()?;
+        let mut st = self.conn.prepare("SELECT DISTINCT domain FROM session WHERE domain IS NOT NULL").q()?;
         let rows = st.query_map([], |r| r.get(0)).q()?;
-        rows.collect::<rusqlite::Result<_>>().q()
-    }
-
-    fn last_units(&self) -> Result<Vec<(Option<String>, Ts)>> {
-        let mut st = self
-            .conn
-            .prepare(
-                "SELECT s.domain, MAX(u.started_at) FROM work_unit u JOIN work_session s ON s.id = u.session_id \
-                 WHERE u.ended_at IS NOT NULL GROUP BY s.domain",
-            )
-            .q()?;
-        let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).q()?;
         rows.collect::<rusqlite::Result<_>>().q()
     }
 
@@ -494,18 +670,58 @@ impl Store for SqliteStore {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dwa_core::service::{Service, StartArgs};
+    use dwa_core::service::{Service, Start};
     use dwa_core::time::FixedClock;
     use std::sync::Arc;
 
-    fn args(goal: &str) -> StartArgs {
-        StartArgs { goal: Some(goal.into()), expectation: Some("e".into()), ..Default::default() }
+    /// The schema of versions 1 to 3: work sessions with an expectation, units in them.
+    const SCHEMA_V3: &str = r#"
+CREATE TABLE work_session (
+    id          INTEGER PRIMARY KEY,
+    domain      TEXT,
+    project     TEXT,
+    task        TEXT,
+    goal        TEXT NOT NULL,
+    expectation TEXT NOT NULL,
+    result      TEXT,
+    started_at  INTEGER NOT NULL,
+    ended_at    INTEGER
+);
+CREATE INDEX work_session_started ON work_session(started_at);
+CREATE TABLE work_unit (
+    id          INTEGER PRIMARY KEY,
+    session_id  INTEGER NOT NULL REFERENCES work_session(id),
+    started_at  INTEGER NOT NULL,
+    ended_at    INTEGER,
+    alerted     INTEGER NOT NULL DEFAULT 0,
+    extension   INTEGER NOT NULL DEFAULT 0,
+    pause_extension INTEGER NOT NULL DEFAULT 0,
+    extended    INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX work_unit_started ON work_unit(started_at);
+CREATE TABLE target (
+    domain      TEXT PRIMARY KEY,
+    target      INTEGER NOT NULL
+);
+CREATE TABLE setting (
+    key         TEXT PRIMARY KEY,
+    value       TEXT NOT NULL
+);
+"#;
+
+    fn start(goal: &str) -> Start {
+        Start { goal: Some(goal.into()), ..Default::default() }
+    }
+
+    fn scratch(name: &str) -> std::path::PathBuf {
+        let path = std::env::temp_dir().join(format!("dwa-{name}-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        path
     }
 
     #[test]
     fn a_legacy_database_is_wiped() {
-        let path = std::env::temp_dir().join(format!("dwa-legacy-{}.db", std::process::id()));
-        let _ = std::fs::remove_file(&path);
+        let path = scratch("legacy");
         {
             let c = Connection::open(&path).unwrap();
             c.execute_batch("CREATE TABLE focus_session (id INTEGER PRIMARY KEY); INSERT INTO focus_session VALUES (1); PRAGMA user_version = 2;").unwrap();
@@ -513,7 +729,7 @@ mod tests {
         let s = SqliteStore::open(&path).unwrap();
         let n: i64 = s.conn.query_row("SELECT count(*) FROM sqlite_master WHERE name = 'focus_session'", [], |r| r.get(0)).unwrap();
         assert_eq!(n, 0);
-        assert!(s.active_session().unwrap().is_none());
+        assert!(s.active_focus().unwrap().is_none());
         drop(s);
         // Reopening keeps what the current schema holds.
         let s = SqliteStore::open(&path).unwrap();
@@ -535,71 +751,133 @@ mod tests {
     }
 
     #[test]
-    fn a_version_2_database_gains_extensions() {
-        let path = std::env::temp_dir().join(format!("dwa-v2-{}.db", std::process::id()));
-        let _ = std::fs::remove_file(&path);
+    fn a_version_3_database_keeps_its_sessions_and_expectations() {
+        let path = scratch("v3");
         {
             let c = Connection::open(&path).unwrap();
-            let v2 = without_extensions(SCHEMA);
-            assert_ne!(v2, SCHEMA);
-            c.execute_batch(&v2).unwrap();
-            c.execute_batch(SCHEMA_V2).unwrap();
+            c.execute_batch(SCHEMA_V3).unwrap();
+            c.execute_batch(ADDED_V2).unwrap();
             c.pragma_update(None, "application_id", APP_ID).unwrap();
-            c.pragma_update(None, "user_version", 2).unwrap();
-            c.execute_batch("INSERT INTO work_session (goal, expectation, started_at) VALUES ('g', 'e', 10); INSERT INTO work_unit (session_id, started_at) VALUES (1, 10);")
-                .unwrap();
-        }
-        let s = SqliteStore::open(&path).unwrap();
-        let v: i64 = s.conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
-        assert_eq!(v, VERSION);
-        assert_eq!(s.extend(5, 45, 10).unwrap(), Extended::Unit(5));
-        let u = s.units(1).unwrap()[0];
-        assert_eq!((u.extension, u.pause_extension, u.extended), (5, 0, 1));
-        drop(s);
-        let _ = std::fs::remove_file(&path);
-    }
-
-    #[test]
-    fn a_version_1_database_keeps_its_sessions() {
-        let path = std::env::temp_dir().join(format!("dwa-v1-{}.db", std::process::id()));
-        let _ = std::fs::remove_file(&path);
-        {
-            let c = Connection::open(&path).unwrap();
-            c.execute_batch(&without_extensions(&SCHEMA.replace("domain      TEXT,", "domain      TEXT NOT NULL,"))).unwrap();
-            c.pragma_update(None, "application_id", APP_ID).unwrap();
-            c.pragma_update(None, "user_version", 1).unwrap();
+            c.pragma_update(None, "user_version", 3).unwrap();
+            // Inserted out of order: ids follow the start once migrated.
             c.execute_batch(
-                "INSERT INTO work_session (domain, project, goal, expectation, result, started_at, ended_at) VALUES ('work', 'p', 'g', 'e', 'r', 10, 20);                  INSERT INTO work_unit (session_id, started_at, ended_at) VALUES (1, 10, 20);                  INSERT INTO target (domain, target) VALUES ('work', 4);",
+                "INSERT INTO work_session (id, domain, project, goal, expectation, result, started_at, ended_at) VALUES (1, 'work', 'p', 'Later', 'E2', NULL, 100, 200); \
+                 INSERT INTO work_session (id, domain, project, task, goal, expectation, result, started_at, ended_at) VALUES (2, NULL, NULL, 't', 'Earlier', 'E1', 'R', 10, 50); \
+                 INSERT INTO work_session (id, goal, expectation, started_at) VALUES (3, 'Now', 'E3', 300); \
+                 INSERT INTO work_unit (session_id, started_at, ended_at, extension) VALUES (2, 10, 40, 5); \
+                 INSERT INTO work_unit (session_id, started_at, ended_at) VALUES (1, 100, 200); \
+                 INSERT INTO work_unit (session_id, started_at) VALUES (3, 300); \
+                 INSERT INTO project (name, domain) VALUES ('p', 'work');",
             )
             .unwrap();
         }
         let s = SqliteStore::open(&path).unwrap();
         let v: i64 = s.conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
         assert_eq!(v, VERSION);
-        let old = s.sessions_started(0, 100).unwrap();
-        assert_eq!(old.len(), 1);
-        assert_eq!(old[0].domain.as_deref(), Some("work"));
-        assert_eq!(s.units(old[0].id).unwrap().len(), 1);
-        assert_eq!(s.targets().unwrap(), vec![("work".to_string(), 4)]);
-        // A session in no domain fits now.
-        let new = NewSession { project: Some("q".into()), goal: "g".into(), expectation: "e".into(), ..Default::default() };
-        let Claim::Done(started) = s.start_session(&new, 30).unwrap() else { panic!("no session started") };
-        assert_eq!(started.domain, None);
+        let all = s.sessions_between(0, 1000).unwrap();
+        let goals: Vec<(Id, &str, Option<&str>)> = all.iter().map(|x| (x.id, x.goal.as_str(), x.result.as_deref())).collect();
+        assert_eq!(
+            goals,
+            vec![(1, "Earlier (expected: E1)", Some("R")), (2, "Later (expected: E2)", None), (3, "Now (expected: E3)", None)]
+        );
+        assert!(all.iter().all(|x| x.kind == Kind::Focus && x.parent.is_none() && x.folder.is_none()));
+        assert_eq!((all[0].task.as_deref(), all[0].result_at), (Some("t"), Some(50)));
+        assert_eq!(all[1].domain.as_deref(), Some("work"));
+        assert_eq!(s.active_focus().unwrap().map(|x| x.id), Some(3));
+        let units = s.units_between(0, 1000).unwrap();
+        assert_eq!(units.len(), 3);
+        assert_eq!((units[0].started_at, units[0].ended_at, units[0].extension), (10, Some(40), 5));
+        assert!(units[2].is_running());
+        assert_eq!(s.last_counts().unwrap().into_iter().collect::<std::collections::BTreeMap<_, _>>().len(), 2);
+        // The next session is the fourth.
+        let new = NewSession {
+            kind: Kind::Background,
+            parent: Some(3),
+            project: None,
+            task: None,
+            folder: None,
+            branch: None,
+            goal: "g".into(),
+            agent: None,
+        };
+        let Claim::Done(started) = s.start_session(&new, &Ending::default(), 400).unwrap() else { panic!() };
+        assert_eq!(started.id, 4);
         drop(s);
         let _ = std::fs::remove_file(&path);
     }
 
     #[test]
-    fn two_processes_cannot_both_start() {
-        let path = std::env::temp_dir().join(format!("dwa-race-{}.db", std::process::id()));
+    fn a_version_2_database_gains_extensions_and_sessions() {
+        let path = scratch("v2");
+        {
+            let c = Connection::open(&path).unwrap();
+            let v2 = without_extensions(SCHEMA_V3);
+            assert_ne!(v2, SCHEMA_V3);
+            c.execute_batch(&v2).unwrap();
+            c.execute_batch(ADDED_V2).unwrap();
+            c.pragma_update(None, "application_id", APP_ID).unwrap();
+            c.pragma_update(None, "user_version", 2).unwrap();
+            c.execute_batch("INSERT INTO work_session (goal, expectation, started_at) VALUES ('g', 'e', 10); INSERT INTO work_unit (session_id, started_at) VALUES (1, 10);")
+                .unwrap();
+        }
+        let s = SqliteStore::open(&path).unwrap();
+        assert_eq!(s.extend(5, 45, 10).unwrap(), Extended::Unit(5));
+        let u = s.running_unit().unwrap().unwrap();
+        assert_eq!((u.extension, u.pause_extension, u.extended), (5, 0, 1));
+        assert_eq!(s.active_focus().unwrap().unwrap().goal, "g (expected: e)");
+        drop(s);
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_version_1_database_keeps_its_sessions() {
+        let path = scratch("v1");
+        {
+            let c = Connection::open(&path).unwrap();
+            c.execute_batch(&without_extensions(&SCHEMA_V3.replace("domain      TEXT,", "domain      TEXT NOT NULL,"))).unwrap();
+            c.pragma_update(None, "application_id", APP_ID).unwrap();
+            c.pragma_update(None, "user_version", 1).unwrap();
+            c.execute_batch(
+                "INSERT INTO work_session (domain, project, goal, expectation, result, started_at, ended_at) VALUES ('work', 'p', 'g', 'e', 'r', 10, 20); \
+                 INSERT INTO work_unit (session_id, started_at, ended_at) VALUES (1, 10, 20); \
+                 INSERT INTO target (domain, target) VALUES ('work', 4);",
+            )
+            .unwrap();
+        }
+        let s = SqliteStore::open(&path).unwrap();
+        let v: i64 = s.conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(v, VERSION);
+        let old = s.sessions_between(0, 100).unwrap();
+        assert_eq!(old.len(), 1);
+        assert_eq!(old[0].domain.as_deref(), Some("work"));
+        assert_eq!(s.units_between(0, 100).unwrap().len(), 1);
+        assert_eq!(s.targets().unwrap(), vec![("work".to_string(), 4)]);
+        drop(s);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_newer_database_is_refused() {
+        let path = scratch("newer");
+        drop(SqliteStore::open(&path).unwrap());
+        {
+            let c = Connection::open(&path).unwrap();
+            c.pragma_update(None, "user_version", VERSION + 1).unwrap();
+        }
+        assert!(SqliteStore::open(&path).is_err());
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn two_processes_cannot_both_start() {
+        let path = scratch("race");
         drop(SqliteStore::open(&path).unwrap());
         let started: Vec<bool> = (0..4)
             .map(|i| {
                 let path = path.clone();
                 std::thread::spawn(move || {
                     let svc = Service::new(SqliteStore::open(&path).unwrap(), Box::new(FixedClock::new(1000)));
-                    svc.start(args(&format!("g{i}"))).is_ok()
+                    svc.start(start(&format!("g{i}"))).is_ok()
                 })
             })
             .collect::<Vec<_>>()
@@ -614,7 +892,7 @@ mod tests {
     fn one_pane_alerts_once_and_not_while_quiet() {
         let clock = Arc::new(FixedClock::new(0));
         let svc = Service::new(SqliteStore::open_in_memory().unwrap(), Box::new(clock.clone()));
-        svc.start(args("g")).unwrap();
+        svc.start(start("g")).unwrap();
         clock.set(44 * 60);
         assert!(svc.take_due_alert().unwrap().is_none());
         clock.set(46 * 60);
@@ -623,5 +901,21 @@ mod tests {
         svc.set_quiet(None).unwrap();
         assert!(svc.take_due_alert().unwrap().is_some());
         assert!(svc.take_due_alert().unwrap().is_none(), "already alerted");
+    }
+
+    #[test]
+    fn a_unit_counts_for_the_session_it_ran_longest_in() {
+        let clock = Arc::new(FixedClock::new(0));
+        let svc = Service::new(SqliteStore::open_in_memory().unwrap(), Box::new(clock.clone()));
+        svc.set_project_domain(Some("a".into()), "x").unwrap();
+        svc.set_project_domain(Some("b".into()), "y").unwrap();
+        svc.start(Start { project: Some("a".into()), ..start("A") }).unwrap();
+        clock.set(10 * 60);
+        svc.move_on(Start { project: Some("b".into()), ..start("B") }).unwrap();
+        clock.set(30 * 60);
+        svc.stop_unit().unwrap();
+        let last: std::collections::BTreeMap<_, _> = svc.store().last_counts().unwrap().into_iter().collect();
+        assert_eq!(last.get(&Some("y".to_string())), Some(&0), "10 minutes in A, 20 in B: B's");
+        assert_eq!(last.get(&Some("x".to_string())), None);
     }
 }

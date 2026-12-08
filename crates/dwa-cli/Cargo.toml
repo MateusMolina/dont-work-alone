@@ -23,3 +23,4 @@ chrono.workspace = true
 serde_json.workspace = true
 rusqlite = { workspace = true, features = ["backup"] }
 notify-rust = { workspace = true, optional = true }
+uuid.workspace = true

@@ -1,0 +1,21 @@
+{["spec/report.medl" :sessions-list]
+ {:digest "sha256:fbd54a5b5da10e94b857a11065d1414bde04a019f549a729519062e1ff4918c7"
+  :deps {["spec/dwa.medl" :day] "sha256:311ab2db0ad5f9564e8efd331c12789c7316d1b5bab58242d72a4105c82bc1ac"
+         ["spec/dwa.medl" :timestamp] "sha256:357390771b7e6b9cb3b1f0f8ab0bb56537297c1f0ca9f41ce8b5ddca28a83824"
+         ["spec/session.medl" :background-session] "sha256:8a132e9978943e4bd40c65cfec32778cd8d706d08e6d73d9eacbbb335d638847"
+         ["spec/session.medl" :focus-unit] "sha256:dd328641aa515bd866642f65eca66ca6e2e241e20e4159e8916eee000a9e3f66"
+         ["spec/session.medl" :parent] "sha256:d77143c9c38d35c3d467b9eb2a61ae57891eee9bf5745c8d67a1faaf2c2ed946"
+         ["spec/session.medl" :session] "sha256:cdfe79562f1eb4e8dec136c9186d0e8ecca91fbc13e2e084aadfacd7a5256601"
+         ["spec/session.medl" :session-id] "sha256:b494878bb1289498fec17a048ef5dd856a5473aa1178603be346d4b47ab7c165"
+         ["spec/session.medl" :unit-session] "sha256:08d20697491dad81254fc8f46fa560494a240e0c97fc8a2c01da0864e3b3ccd3"
+         ["spec/workspace.medl" :agent-session] "sha256:11ebf47cb3803bff8b80e4d498bc8e548f4aed72568e8f7e4d99fe6f78d2367c"}}
+
+ ["spec/report.medl" :time-report]
+ {:digest "sha256:c6f5fd2e7ba6b54512668d4a1f6a688d19e0d7bcd44785db8e5aba929ad01c5e"
+  :deps {["spec/dwa.medl" :day] "sha256:311ab2db0ad5f9564e8efd331c12789c7316d1b5bab58242d72a4105c82bc1ac"
+         ["spec/project.medl" :project] "sha256:9b408e145df49de3597e41821f8300d8e6dee206fd842a480ce9a359ecd7a23d"
+         ["spec/project.medl" :task-ref] "sha256:0d14e60334c528e539fcbed6d04ca52b900909c84068ea2179b1eef9d6615a53"
+         ["spec/session.medl" :background-session] "sha256:8a132e9978943e4bd40c65cfec32778cd8d706d08e6d73d9eacbbb335d638847"
+         ["spec/session.medl" :background-unit] "sha256:89e530e7344d042dbf315ee0d967aaca1b0917fc899b31564d60db10487594b2"
+         ["spec/session.medl" :focus-session] "sha256:f1020d658a92026a2f0c21b67a904fad226106bd01bfb6bf71e5b39d435c59f4"
+         ["spec/session.medl" :focus-unit] "sha256:dd328641aa515bd866642f65eca66ca6e2e241e20e4159e8916eee000a9e3f66"}}}

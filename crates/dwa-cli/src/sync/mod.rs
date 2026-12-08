@@ -504,7 +504,7 @@ fn init(loc: &Location, url: &str, keep: Option<Keep>) -> Result<()> {
     git::clone(url, &m)?;
     let done = (|| -> Result<()> {
         let s = syncer(loc)?;
-        let local = db::has_rows(&loc.db, "work_session")?;
+        let local = db::has_rows(&loc.db, "session")? || db::has_rows(&loc.db, "work_session")?;
         let remote = s.remote_has_data()?;
         match (local, remote, keep) {
             (true, true, None) => bail!(

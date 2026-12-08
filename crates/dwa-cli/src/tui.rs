@@ -5,13 +5,13 @@
 //! shows it: whether the domains menu is open, the selected line, and a splash closed in it.
 
 use crate::sync::{Live, State};
-use crate::{notify, project, status, Svc};
+use crate::{cmd, notify, place, status, Svc};
 use anyhow::Result;
 use chrono::NaiveDate;
-use dwa_core::model::{Id, Strategy};
-use dwa_core::service::{ActiveView, DomainDay, StartArgs, StatusView};
+use dwa_core::model::{AgentSession, AgentState, Id, Kind, Session, Strategy};
+use dwa_core::service::{DomainDay, FocusView, Start, StatusView};
 use dwa_core::store::Extended;
-use dwa_core::time::{fmt_clock, rfc3339};
+use dwa_core::time::{fmt_clock, rfc3339, Ts};
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style, Stylize};
@@ -23,30 +23,51 @@ use std::time::{Duration, Instant};
 /// Minutes that `+` and `-` give or take (@tui/pane-extend).
 const STEP: i64 = 5;
 const ACCENT: Color = Color::Cyan;
+/// Prompt whenever the pane asks for a goal (@tui/pane-ask-goal).
+const GOAL_PROMPT: &str = "what do you expect to have when this ends?";
 
 /// What the text field at the bottom is asking for.
 #[derive(Clone, Debug, PartialEq)]
 enum Ask {
-    Goal,
-    Expect { goal: String },
-    Task { goal: String, expect: String },
-    /// `folder`: the pane's folder project, looked up once.
-    Project { goal: String, expect: String, task: String, folder: Option<String> },
-    /// The domain to put `project` in (@tui/menu-project).
+    // `s`: start a focus session (@tui/pane-start)
+    StartGoal,
+    StartTask { goal: String },
+    StartProject { goal: String, task: String, folder: Option<String> },
+    // `b`: delegate a background session (@tui/pane-delegate)
+    DelegateGoal,
+    DelegateTask { goal: String },
+    DelegateFolder { goal: String, task: String },
+    DelegateBrief { goal: String, task: String, folder: String },
+    // `m`: move on from / start from the selected session (@tui/pane-move)
+    MoveGoal { parent: Id, parent_project: Option<String> },
+    MoveResult { parent: Id, parent_project: Option<String>, goal: String },
+    MoveTask { parent: Id, parent_project: Option<String>, goal: String, result: String },
+    MoveProject { parent: Id, parent_project: Option<String>, goal: String, result: String, task: String },
+    // `Enter` in the domains menu (@tui/menu-project)
     Domain { project: String },
-    EndResult,
+    // `e`: end the active focus session (@tui/pane-keys)
+    EndFocus,
+    // `x`: end the selected background session (@tui/pane-end-session)
+    EndSession { id: Id },
+    // `r`: record a result later
     Result,
 }
 
 impl Ask {
     fn prompt(&self) -> String {
         match self {
-            Ask::Goal => "goal".into(),
-            Ask::Expect { .. } => "you expect".into(),
-            Ask::Task { .. } => "task (optional)".into(),
-            Ask::Project { folder, .. } => format!("project (empty: {})", folder.as_deref().unwrap_or("none")),
+            Ask::StartGoal | Ask::DelegateGoal | Ask::MoveGoal { .. } => GOAL_PROMPT.into(),
+            Ask::StartTask { .. } | Ask::DelegateTask { .. } | Ask::MoveTask { .. } => "task (optional)".into(),
+            Ask::StartProject { folder, .. } => format!("project (empty: {})", folder.as_deref().unwrap_or("none")),
+            Ask::DelegateFolder { .. } => "folder (empty: current)".into(),
+            Ask::DelegateBrief { .. } => "brief (optional)".into(),
+            Ask::MoveResult { parent, .. } => format!("result for session {parent} (empty: later)"),
+            Ask::MoveProject { parent_project, .. } => {
+                format!("project (empty: {})", parent_project.as_deref().unwrap_or("none"))
+            }
             Ask::Domain { project } => format!("domain of {project} (empty: none)"),
-            Ask::EndResult => "result (empty: later)".into(),
+            Ask::EndFocus => "result (empty: later)".into(),
+            Ask::EndSession { id } => format!("result for session {id} (empty: later)"),
             Ask::Result => "result".into(),
         }
     }
@@ -73,13 +94,70 @@ struct Splash {
 impl Splash {
     /// The splash `st` calls for, closed or not.
     fn of(st: &StatusView) -> Option<Splash> {
-        let a = st.active.as_ref()?;
-        match (a.running, a.pause) {
+        let f = st.focus.as_ref()?;
+        match (f.running, f.pause) {
             (Some(r), _) if r.due => Some(Splash { kind: SplashKind::Due, unit: r.unit.id, extended: r.unit.extended }),
             (None, Some(p)) if p.over => Some(Splash { kind: SplashKind::Over, unit: p.after.id, extended: p.after.extended }),
             _ => None,
         }
     }
+}
+
+/// One row of the open-sessions list (@tui/pane-sessions).
+struct SessionRow<'a> {
+    session: &'a Session,
+    agent: Option<&'a AgentSession>,
+    /// For the active focus session: the length of its running unit or pause.
+    timer: Option<String>,
+}
+
+/// The active sessions shown by the pane in order: focus first, then background sessions
+/// except during a pause (@tui/pane-sessions).
+fn visible_sessions(st: &StatusView) -> Vec<SessionRow<'_>> {
+    let mut rows = Vec::new();
+    let pausing = st.focus.as_ref().is_some_and(|f| f.running.is_none());
+    if let Some(f) = &st.focus {
+        let timer = match (f.running, f.pause) {
+            (Some(r), _) if r.due => Some(format!("! {}", fmt_clock(r.length))),
+            (Some(r), _) => Some(format!("● {}", fmt_clock(r.length))),
+            (None, Some(p)) if p.over => Some(format!("! {}", fmt_clock(p.length))),
+            (None, Some(p)) => Some(format!("‖ {}", fmt_clock(p.length))),
+            (None, None) => Some("‖".into()),
+        };
+        rows.push(SessionRow { session: &f.session, agent: f.agent.as_ref(), timer });
+    }
+    if !pausing {
+        for b in &st.background {
+            rows.push(SessionRow { session: &b.session, agent: b.agent.as_ref(), timer: None });
+        }
+    }
+    rows
+}
+
+/// Formats an agent's state for a session line (@tui/pane-sessions).
+pub fn agent_label(agent: Option<&AgentSession>, now: Ts) -> String {
+    match agent {
+        None => "no agent".into(),
+        Some(a) => match a.state {
+            AgentState::Working => "working".into(),
+            AgentState::Waiting => format!("waiting {}m", (now - a.since).max(0) / 60),
+            AgentState::Closed => "closed".into(),
+        },
+    }
+}
+
+/// Renders one line of @tui/pane-sessions.
+pub fn session_line(session: &Session, agent: Option<&AgentSession>, timer: Option<&str>, now: Ts) -> String {
+    let mut parts = vec![format!("#{}", session.id)];
+    if let Some(t) = timer {
+        parts.push(t.to_string());
+    }
+    parts.push(session.goal.clone());
+    if let Some(p) = &session.project {
+        parts.push(p.clone());
+    }
+    parts.push(agent_label(agent, now));
+    parts.join(" · ")
 }
 
 struct App {
@@ -88,10 +166,14 @@ struct App {
     status: Option<StatusView>,
     /// The domains menu is open (@tui/menu-default, @tui/menu-toggle).
     menu: bool,
-    /// The active session at the last read, once read: one starting or ending moves the menu.
-    seen: Option<Option<Id>>,
-    /// The selected line of the menu (@tui/menu-select).
+    /// Whether a focus session was active at the last read, once read: a focus session
+    /// starting while none is active closes the menu, and one ending with none replacing it
+    /// opens it (@tui/menu-default).
+    seen_focus: Option<bool>,
+    /// The selected line of the domains menu (@tui/menu-select).
     sel: usize,
+    /// The selected session id in the open-sessions list (@tui/pane-select).
+    sel_session: Option<Id>,
     /// The splash the person closed in this pane (@tui/splash-hold).
     closed: Option<Splash>,
     ask: Option<(Ask, String)>,
@@ -107,8 +189,9 @@ impl App {
             sync,
             status: None,
             menu: false,
-            seen: None,
+            seen_focus: None,
             sel: 0,
+            sel_session: None,
             closed: None,
             ask: None,
             flash: String::new(),
@@ -129,12 +212,20 @@ impl App {
         match self.svc.status() {
             Ok(st) => {
                 self.sel = self.sel.min(st.today.len().saturating_sub(1));
-                // @tui/menu-default: open with no session, closed with one, at either change.
-                let active = st.active.as_ref().map(|a| a.session.id);
-                if self.seen != Some(active) {
-                    self.menu = active.is_none();
+                // @tui/menu-default: open on start without focus, open when focus ends without
+                // another starting, close when focus starts while none is active.
+                let has_focus = st.focus.is_some();
+                if self.seen_focus != Some(has_focus) {
+                    self.menu = !has_focus;
                 }
-                self.seen = Some(active);
+                self.seen_focus = Some(has_focus);
+                // @tui/pane-select: keep selection if still visible, else first visible line.
+                let ids: Vec<Id> = visible_sessions(&st).iter().map(|r| r.session.id).collect();
+                if ids.is_empty() {
+                    self.sel_session = None;
+                } else if !self.sel_session.is_some_and(|id| ids.contains(&id)) {
+                    self.sel_session = Some(ids[0]);
+                }
                 self.status = Some(st);
             }
             Err(e) => self.flash = format!("{e}"),
@@ -149,8 +240,34 @@ impl App {
         self.read();
     }
 
-    fn active(&self) -> Option<&ActiveView> {
-        self.status.as_ref().and_then(|s| s.active.as_ref())
+    fn done_anyhow<T>(&mut self, r: Result<T>, ok: impl FnOnce(T) -> String) {
+        self.flash = match r {
+            Ok(v) => ok(v),
+            Err(e) => format!("✗ {e:#}"),
+        };
+        self.read();
+    }
+
+    fn focus(&self) -> Option<&FocusView> {
+        self.status.as_ref().and_then(|s| s.focus.as_ref())
+    }
+
+    fn selected_session(&self) -> Option<&Session> {
+        let id = self.sel_session?;
+        let st = self.status.as_ref()?;
+        visible_sessions(st).into_iter().find(|r| r.session.id == id).map(|r| r.session)
+    }
+
+    fn move_session_sel(&mut self, down: bool) {
+        let Some(st) = &self.status else { return };
+        let ids: Vec<Id> = visible_sessions(st).iter().map(|r| r.session.id).collect();
+        if ids.is_empty() {
+            self.sel_session = None;
+            return;
+        }
+        let pos = self.sel_session.and_then(|id| ids.iter().position(|&x| x == id)).unwrap_or(0);
+        let next = if down { (pos + 1).min(ids.len() - 1) } else { pos.saturating_sub(1) };
+        self.sel_session = Some(ids[next]);
     }
 
     /// Sync asks whether to take over from another machine.
@@ -179,33 +296,87 @@ impl App {
     fn submit(&mut self, ask: Ask, text: String) {
         let text = text.trim().to_string();
         match ask {
-            Ask::Goal if text.is_empty() => self.flash = "✗ a work session needs a goal".into(),
-            Ask::Goal => self.ask = Some((Ask::Expect { goal: text }, String::new())),
-            Ask::Expect { .. } if text.is_empty() => {
-                self.flash = "✗ a work session needs an expectation".into();
-                self.ask = Some((ask, String::new()));
+            Ask::StartGoal if text.is_empty() => self.flash = "✗ a session needs a goal".into(),
+            Ask::StartGoal => self.ask = Some((Ask::StartTask { goal: text }, String::new())),
+            Ask::StartTask { goal } => {
+                self.ask = Some((Ask::StartProject { goal, task: text, folder: place::current_project() }, String::new()))
             }
-            Ask::Expect { goal } => self.ask = Some((Ask::Task { goal, expect: text }, String::new())),
-            Ask::Task { goal, expect } => self.ask = Some((Ask::Project { goal, expect, task: text, folder: project::current() }, String::new())),
             // @tui/pane-start
-            Ask::Project { goal, expect, task, folder } => {
+            Ask::StartProject { goal, task, folder } => {
                 let project = Some(text).filter(|p| !p.is_empty()).or(folder);
-                let a = StartArgs { goal: Some(goal), expectation: Some(expect), project, task: Some(task) };
-                let r = self.svc.start(a);
-                self.done(r, |s| format!("started: {}", s.goal));
+                let r = place::resolve(&self.svc, None, None, project).and_then(|p| {
+                    Ok(self.svc.start(Start {
+                        goal: Some(goal),
+                        project: p.project,
+                        task: Some(task),
+                        folder: p.folder,
+                        branch: p.branch,
+                        ..Default::default()
+                    })?)
+                });
+                self.done_anyhow(r, |s| format!("session {}: {}", s.id, s.goal));
+            }
+            Ask::DelegateGoal if text.is_empty() => self.flash = "✗ a session needs a goal".into(),
+            Ask::DelegateGoal => self.ask = Some((Ask::DelegateTask { goal: text }, String::new())),
+            Ask::DelegateTask { goal } => self.ask = Some((Ask::DelegateFolder { goal, task: text }, String::new())),
+            Ask::DelegateFolder { goal, task } => self.ask = Some((Ask::DelegateBrief { goal, task, folder: text }, String::new())),
+            // @tui/pane-delegate
+            Ask::DelegateBrief { goal, task, folder } => {
+                let folder = (!folder.is_empty()).then_some(folder);
+                let brief = (!text.is_empty()).then_some(text);
+                let r = cmd::delegate(&self.svc, Some(goal), brief, None, Some(task), folder, None, None, false);
+                self.done_anyhow(r, |s| format!("session {}: {}", s.id, s.goal));
+            }
+            Ask::MoveGoal { .. } if text.is_empty() => self.flash = "✗ a session needs a goal".into(),
+            Ask::MoveGoal { parent, parent_project } => {
+                self.ask = Some((Ask::MoveResult { parent, parent_project, goal: text }, String::new()))
+            }
+            Ask::MoveResult { parent, parent_project, goal } => {
+                self.ask = Some((Ask::MoveTask { parent, parent_project, goal, result: text }, String::new()))
+            }
+            Ask::MoveTask { parent, parent_project, goal, result } => {
+                self.ask = Some((Ask::MoveProject { parent, parent_project, goal, result, task: text }, String::new()))
+            }
+            // @tui/pane-move
+            Ask::MoveProject { parent, goal, result, task, .. } => {
+                let project = (!text.is_empty()).then_some(text);
+                let has_focus = self.focus().is_some();
+                let r = place::resolve(&self.svc, Some(parent), None, project).and_then(|p| {
+                    let a = Start {
+                        goal: Some(goal),
+                        parent: Some(parent),
+                        result: (!result.is_empty()).then_some(result),
+                        project: p.project,
+                        task: Some(task),
+                        folder: p.folder,
+                        branch: p.branch,
+                        ..Default::default()
+                    };
+                    if has_focus {
+                        Ok(self.svc.move_on(a)?)
+                    } else {
+                        Ok(self.svc.start(a)?)
+                    }
+                });
+                self.done_anyhow(r, |s| format!("session {}: {}", s.id, s.goal));
             }
             Ask::Domain { project } => {
                 let r = self.svc.set_project_domain(Some(project), &text);
                 self.done(r, |(p, d)| format!("{p}: {}", d.as_deref().unwrap_or("no domain")));
             }
             // @tui/pane-keys: `e`, with or without a result
-            Ask::EndResult => {
-                let r = self.svc.end(Some(text));
-                self.done(r, |s| format!("ended: {}", s.goal));
+            Ask::EndFocus => {
+                let r = self.svc.end(None, Some(text));
+                self.done(r, |s| format!("ended session {}: {}", s.id, s.goal));
+            }
+            // @tui/pane-end-session: `x`, with or without a result
+            Ask::EndSession { id } => {
+                let r = self.svc.end(Some(id), Some(text));
+                self.done(r, |s| format!("ended session {}: {}", s.id, s.goal));
             }
             Ask::Result => {
-                let r = self.svc.add_result(&text);
-                self.done(r, |s| format!("result recorded for: {}", s.goal));
+                let r = self.svc.add_result(None, &text);
+                self.done(r, |s| format!("result recorded for session {}: {}", s.id, s.goal));
             }
         }
     }
@@ -241,7 +412,7 @@ impl App {
             match (s.kind, code) {
                 (SplashKind::Due, KeyCode::Char(' ')) => self.stop_unit(),
                 (SplashKind::Over, KeyCode::Char(' ')) => self.start_unit(),
-                (SplashKind::Over, KeyCode::Char('e')) => self.ask_result(),
+                (SplashKind::Over, KeyCode::Char('e')) => self.ask_end_focus(),
                 (_, KeyCode::Char('+' | '=')) => self.extend(STEP),
                 // @tui/splash-close
                 _ => self.closed = Some(s),
@@ -260,19 +431,32 @@ impl App {
                 _ => {}
             }
         }
-        let active = self.active().is_some();
+        let has_focus = self.focus().is_some();
         match code {
             KeyCode::Char('q') => self.quit = true,
             // @tui/menu-toggle
             KeyCode::Char('d') => self.menu = !self.menu,
-            KeyCode::Char('s') if !active && self.can_write() => self.ask = Some((Ask::Goal, String::new())),
+            // @tui/pane-select
+            KeyCode::Up => self.move_session_sel(false),
+            KeyCode::Down => self.move_session_sel(true),
+            // @tui/pane-go, @tui/pane-no-line
+            KeyCode::Enter => self.go_selected(),
+            // @tui/pane-start
+            KeyCode::Char('s') if !has_focus && self.can_write() => self.ask = Some((Ask::StartGoal, String::new())),
+            // @tui/pane-delegate
+            KeyCode::Char('b') if self.can_write() => self.ask = Some((Ask::DelegateGoal, String::new())),
+            // @tui/pane-move, @tui/pane-no-line
+            KeyCode::Char('m') => self.ask_move(),
+            // @tui/pane-end-session, @tui/pane-no-line
+            KeyCode::Char('x') => self.ask_end_background(),
             // @tui/pane-keys: by what the pane shows; if that changed meanwhile, the command fails.
-            KeyCode::Char(' ') if self.active().is_some_and(|a| a.running.is_some()) => self.stop_unit(),
-            KeyCode::Char(' ') if active => self.start_unit(),
-            KeyCode::Char('e') if active => self.ask_result(),
+            KeyCode::Char(' ') if self.focus().is_some_and(|f| f.running.is_some()) => self.stop_unit(),
+            KeyCode::Char(' ') if has_focus => self.start_unit(),
+            KeyCode::Char('e') if has_focus => self.ask_end_focus(),
+            // @tui/pane-extend
             KeyCode::Char('+' | '=') => self.extend(STEP),
             KeyCode::Char('-') => self.extend(-STEP),
-            KeyCode::Char('r') if self.status.as_ref().is_some_and(|s| s.awaiting_result.is_some()) && self.can_write() => {
+            KeyCode::Char('r') if self.status.as_ref().is_some_and(|s| !s.awaiting_result.is_empty()) && self.can_write() => {
                 self.ask = Some((Ask::Result, String::new()))
             }
             KeyCode::Char('z') if self.can_write() => {
@@ -287,11 +471,38 @@ impl App {
         }
     }
 
+    /// @tui/pane-go, @tui/pane-no-line
+    fn go_selected(&mut self) {
+        let Some(id) = self.sel_session else { return };
+        let r = cmd::go(&self.svc, Some(id));
+        self.done_anyhow(r, |s| format!("went to session {}: {}", s.id, s.goal));
+    }
+
+    /// @tui/pane-move, @tui/pane-no-line
+    fn ask_move(&mut self) {
+        let Some((parent, parent_project)) = self.selected_session().map(|s| (s.id, s.project.clone())) else {
+            return;
+        };
+        if self.can_write() {
+            self.ask = Some((Ask::MoveGoal { parent, parent_project }, String::new()));
+        }
+    }
+
+    /// @tui/pane-end-session, @tui/pane-no-line: only for a background session.
+    fn ask_end_background(&mut self) {
+        let Some(id) = self.selected_session().filter(|s| s.kind == Kind::Background).map(|s| s.id) else {
+            return;
+        };
+        if self.can_write() {
+            self.ask = Some((Ask::EndSession { id }, String::new()));
+        }
+    }
+
     /// @tui/pane-keys: `Space` while a unit runs
     fn stop_unit(&mut self) {
         if self.can_write() {
             let r = self.svc.stop_unit();
-            self.done(r, |u| format!("work unit ended after {} min: take a pause", u.length(0) / 60));
+            self.done(r, |u| format!("focus unit ended after {} min: take a pause", u.length(0) / 60));
         }
     }
 
@@ -299,14 +510,14 @@ impl App {
     fn start_unit(&mut self) {
         if self.can_write() {
             let r = self.svc.start_unit();
-            self.done(r, |_| "work unit started".into());
+            self.done(r, |_| "focus unit started".into());
         }
     }
 
     /// @tui/pane-keys: `e` asks for the result (@session/end-result), empty for none.
-    fn ask_result(&mut self) {
+    fn ask_end_focus(&mut self) {
         if self.can_write() {
-            self.ask = Some((Ask::EndResult, String::new()));
+            self.ask = Some((Ask::EndFocus, String::new()));
         }
     }
 
@@ -317,7 +528,7 @@ impl App {
             let more = if minutes > 0 { "more" } else { "less" };
             self.done(r, |e| match e {
                 Extended::Pause(_) => format!("pause: {} min {more}", minutes.abs()),
-                _ => format!("work unit: {} min {more}", minutes.abs()),
+                _ => format!("focus unit: {} min {more}", minutes.abs()),
             });
         }
     }
@@ -333,19 +544,19 @@ impl App {
         };
         if self.can_write() {
             let r = self.svc.set_target(&domain, &n.to_string(), true);
-            self.done(r, |n| format!("{domain}: {n} work units today"));
+            self.done(r, |n| format!("{domain}: {n} focus units today"));
         }
     }
 
-    /// @tui/menu-project: the active session's project, or the pane's folder's, into the
+    /// @tui/menu-project: the active focus session's project, or the pane's folder's, into the
     /// domain given, the selected one offered.
     fn ask_domain(&mut self) {
         if !self.can_write() {
             return;
         }
-        let project = match self.active() {
-            Some(a) => a.session.project.clone(),
-            None => project::current(),
+        let project = match self.focus() {
+            Some(f) => f.session.project.clone(),
+            None => place::current_project(),
         };
         let offered = self.status.as_ref().and_then(|s| s.today.get(self.sel)).and_then(|d| d.domain.clone()).unwrap_or_default();
         match project {
@@ -367,11 +578,11 @@ fn ago(today: NaiveDate, last: Option<NaiveDate>) -> String {
 }
 
 /// A line of today, after the domain's name padded to `width` (@tui/menu-lines,
-/// @tui/menu-circles, @tui/menu-running, @tui/menu-to-go, @tui/menu-free).
-pub fn day_line(d: &DomainDay, active: Option<&ActiveView>, today: NaiveDate, width: usize) -> String {
+/// @tui/menu-circles, @tui/menu-running, @tui/menu-background, @tui/menu-to-go, @tui/menu-free).
+pub fn day_line(d: &DomainDay, focus: Option<&FocusView>, today: NaiveDate, width: usize) -> String {
     let name = d.domain.as_deref().unwrap_or("(none)");
-    // The active session is the last of `sessions` when it is in this domain.
-    let running = active.is_some_and(|a| a.running.is_some() && a.session.domain == d.domain);
+    // The active focus session is the last of `sessions` when it is in this domain.
+    let running = focus.is_some_and(|f| f.running.is_some() && f.session.domain == d.domain);
     let last = d.sessions.len().saturating_sub(1);
     let groups: Vec<String> = d
         .sessions
@@ -384,13 +595,16 @@ pub fn day_line(d: &DomainDay, active: Option<&ActiveView>, today: NaiveDate, wi
     if !groups.is_empty() {
         parts.push(groups.join(" "));
     }
+    if d.background > 0 {
+        parts.push("◆".repeat(d.background as usize));
+    }
     if let Some(t) = d.target {
         let to_go = t.saturating_sub(d.done + u32::from(running));
         if to_go > 0 {
             parts.push("○".repeat(to_go as usize));
         }
         parts.push(format!("{}/{t}", d.done));
-    } else if d.strategy == Some(Strategy::Free) && d.done == 0 {
+    } else if d.strategy == Some(Strategy::Free) && d.done == 0 && d.background == 0 {
         parts.push(ago(today, d.last_day));
     }
     parts.join(" ")
@@ -409,31 +623,52 @@ fn draw(f: &mut Frame, app: &App) {
     let [main, flash, input, keys] = Layout::vertical([Constraint::Min(4), Constraint::Length(1), Constraint::Length(1), Constraint::Length(2)]).areas(area);
     let mut lines: Vec<Line> = Vec::new();
     let dim = Style::default().fg(Color::DarkGray);
+    let now = app.svc.now();
     if let Some(st) = &app.status {
-        match &st.active {
-            Some(a) => {
-                let warn = Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD);
-                let (head, style) = match (a.running, a.pause) {
-                    (Some(r), _) if r.due => (format!("! PAUSE DUE +{}", fmt_clock(r.due_for)), warn),
-                    (Some(r), _) => (format!("● FOCUS {} / {}", fmt_clock(r.length), mins(r.meant)), Style::default().fg(Color::Green).add_modifier(Modifier::BOLD)),
-                    (None, Some(p)) if p.over => (format!("! PAUSE OVER +{}", fmt_clock(p.over_for)), warn),
-                    (None, Some(p)) => (format!("‖ PAUSE {} / {}", fmt_clock(p.length), mins(p.meant)), Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)),
-                    (None, None) => ("‖ PAUSE".to_string(), Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)),
-                };
-                lines.push(Line::from(Span::styled(head, style)));
-                lines.push(Line::from(vec![Span::styled("goal    ", dim), Span::raw(a.session.goal.clone())]));
-                lines.push(Line::from(vec![Span::styled("expect  ", dim), Span::raw(a.session.expectation.clone())]));
-                let mut ctx: Vec<String> = a.session.domain.iter().cloned().collect();
-                ctx.extend(a.session.project.clone());
-                ctx.extend(a.session.task.clone());
-                ctx.push(format!("unit {}", a.units));
-                lines.push(Line::from(Span::styled(ctx.join(" · "), dim)));
-            }
-            None => lines.push(Line::from(Span::styled("no work session", dim))),
+        if let Some(fc) = &st.focus {
+            let warn = Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD);
+            let (head, style) = match (fc.running, fc.pause) {
+                (Some(r), _) if r.due => (format!("! PAUSE DUE +{}", fmt_clock(r.due_for)), warn),
+                (Some(r), _) => (format!("● FOCUS {} / {}", fmt_clock(r.length), mins(r.meant)), Style::default().fg(Color::Green).add_modifier(Modifier::BOLD)),
+                (None, Some(p)) if p.over => (format!("! PAUSE OVER +{}", fmt_clock(p.over_for)), warn),
+                (None, Some(p)) => (format!("‖ PAUSE {} / {}", fmt_clock(p.length), mins(p.meant)), Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)),
+                (None, None) => ("‖ PAUSE".to_string(), Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)),
+            };
+            lines.push(Line::from(Span::styled(head, style)));
+            let mut ctx: Vec<String> = fc.session.domain.iter().cloned().collect();
+            ctx.extend(fc.session.task.clone());
+            ctx.extend(fc.session.branch.clone());
+            ctx.push(format!("unit {}", fc.units));
+            lines.push(Line::from(Span::styled(ctx.join(" · "), dim)));
         }
-        if let Some(s) = &st.awaiting_result {
+        let rows = visible_sessions(st);
+        if rows.is_empty() {
+            lines.push(Line::from(Span::styled("no active session", dim)));
+        } else {
+            if st.focus.is_some() {
+                lines.push(Line::raw(""));
+            }
+            for row in rows {
+                let text = session_line(row.session, row.agent, row.timer.as_deref(), now);
+                let selected = !app.menu && app.sel_session == Some(row.session.id);
+                let style = if selected {
+                    Style::default().fg(Color::Black).bg(ACCENT)
+                } else if row.agent.is_some_and(|a| a.state == AgentState::Waiting) {
+                    Style::default().fg(Color::Yellow)
+                } else {
+                    Style::default()
+                };
+                lines.push(Line::styled(format!(" {text} "), style));
+            }
+        }
+        if let Some(s) = st.awaiting_result.first() {
             lines.push(Line::raw(""));
-            lines.push(Line::from(vec![Span::styled("result? ", dim), Span::raw(s.goal.clone())]));
+            let more = if st.awaiting_result.len() > 1 {
+                format!(" (+{})", st.awaiting_result.len() - 1)
+            } else {
+                String::new()
+            };
+            lines.push(Line::from(vec![Span::styled("result? ", dim), Span::raw(format!("#{} {}{more}", s.id, s.goal))]));
         }
         if let Some(q) = st.quiet_until {
             lines.push(Line::from(Span::styled(format!("quiet until {}", &rfc3339(app.svc.clock(), q)[11..16]), dim)));
@@ -481,9 +716,9 @@ fn help(app: &App) -> String {
     if app.menu {
         keys.extend(["↑↓ +- target", "Enter domain", "d close"]);
     }
-    match app.active() {
-        Some(a) => {
-            keys.push(if a.running.is_some() { "space pause" } else { "space next unit" });
+    match app.focus() {
+        Some(f) => {
+            keys.push(if f.running.is_some() { "space pause" } else { "space next unit" });
             if !app.menu {
                 keys.push("+- 5 min");
             }
@@ -491,10 +726,20 @@ fn help(app: &App) -> String {
         }
         None => keys.push("s start"),
     }
+    keys.push("b delegate");
+    if app.sel_session.is_some() {
+        if !app.menu {
+            keys.push("Enter go");
+        }
+        keys.push("m move");
+        if app.selected_session().is_some_and(|s| s.kind == Kind::Background) {
+            keys.push("x end bg");
+        }
+    }
     if !app.menu {
         keys.push("d domains");
     }
-    if app.status.as_ref().is_some_and(|s| s.awaiting_result.is_some()) {
+    if app.status.as_ref().is_some_and(|s| !s.awaiting_result.is_empty()) {
         keys.push("r result");
     }
     keys.extend(["z quiet", "q quit"]);
@@ -509,7 +754,7 @@ fn draw_menu(f: &mut Frame, app: &App, area: Rect) {
     }
     let day = app.svc.today().map(|d| d.date).unwrap_or_default();
     let width = st.today.iter().map(|d| d.domain.as_deref().unwrap_or("(none)").chars().count()).max().unwrap_or(0);
-    let texts: Vec<String> = st.today.iter().map(|d| day_line(d, st.active.as_ref(), day, width)).collect();
+    let texts: Vec<String> = st.today.iter().map(|d| day_line(d, st.focus.as_ref(), day, width)).collect();
     let empty = "no domain yet";
     let content = texts.iter().map(|t| t.chars().count()).chain([empty.len(), " today ".len()]).max().unwrap_or(0);
     let w = (content as u16 + 4).min(area.width);
@@ -571,9 +816,9 @@ fn big(text: &str, width: usize) -> Option<Vec<String>> {
 /// @tui/splash-due, @tui/splash-over: alone on a colored screen, but for why a key failed.
 fn draw_splash(f: &mut Frame, app: &App, s: Splash) {
     let area = f.area();
-    let Some(a) = app.active() else { return };
-    let (what, over, length, bg, keys) = match (s.kind, a.running, a.pause) {
-        (SplashKind::Due, Some(r), _) => ("PAUSE DUE", r.due_for, format!("work unit {}", mins(r.length)), Color::Yellow, "space pause · + 5 min more · other keys: back"),
+    let Some(fc) = app.focus() else { return };
+    let (what, over, length, bg, keys) = match (s.kind, fc.running, fc.pause) {
+        (SplashKind::Due, Some(r), _) => ("PAUSE DUE", r.due_for, format!("focus unit {}", mins(r.length)), Color::Yellow, "space pause · + 5 min more · other keys: back"),
         (SplashKind::Over, _, Some(p)) => ("PAUSE OVER", p.over_for, format!("pause {}", mins(p.length)), ACCENT, "space next unit · e end · + 5 min more · other keys: back"),
         _ => return,
     };
@@ -589,7 +834,7 @@ fn draw_splash(f: &mut Frame, app: &App, s: Splash) {
     lines.push(Line::styled(format!("{} over", mins(over)), base));
     lines.push(Line::raw(""));
     lines.push(Line::styled(length, base));
-    lines.push(Line::styled(a.session.goal.clone(), base));
+    lines.push(Line::styled(fc.session.goal.clone(), base));
     let h = lines.len() as u16;
     let body = Rect { y: area.y + area.height.saturating_sub(h + 4) / 2, height: h.min(area.height), ..area };
     // Untrimmed, so the clock's rows keep their leading spaces and stay aligned.
@@ -643,40 +888,46 @@ pub fn run(svc: Svc, sync: Option<Live>) -> (Result<()>, Option<Live>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dwa_core::model::{Unit, WorkSession};
+    use dwa_core::model::Unit;
     use dwa_core::service::{Service, UnitView};
-    use dwa_core::time::{Clock, FixedClock, Ts};
+    use dwa_core::time::{Clock, FixedClock};
     use dwa_store::SqliteStore;
     use ratatui::backend::TestBackend;
     use ratatui::Terminal;
     use std::sync::Arc;
 
-    fn day(domain: Option<&str>, strategy: Option<Strategy>, sessions: &[u32], target: Option<u32>, last: Option<&str>) -> DomainDay {
+    fn day(domain: Option<&str>, strategy: Option<Strategy>, sessions: &[u32], background: u32, target: Option<u32>, last: Option<&str>) -> DomainDay {
         DomainDay {
             domain: domain.map(str::to_string),
             strategy,
             done: sessions.iter().sum(),
             sessions: sessions.to_vec(),
+            background,
             target,
             last_day: last.map(|l| NaiveDate::parse_from_str(l, "%Y-%m-%d").unwrap()),
         }
     }
 
-    fn active(domain: Option<&str>, running: bool) -> ActiveView {
-        let session = WorkSession {
+    fn focus_view(domain: Option<&str>, running: bool) -> FocusView {
+        let session = Session {
             id: 1,
+            kind: Kind::Focus,
+            parent: None,
             domain: domain.map(str::to_string),
             project: None,
             task: None,
+            folder: None,
+            branch: None,
+            agent_session: None,
             goal: "g".into(),
-            expectation: "e".into(),
             result: None,
+            result_at: None,
             started_at: 0,
             ended_at: None,
         };
-        let unit = Unit { id: 1, session_id: 1, ..Default::default() };
+        let unit = Unit { id: 1, ..Default::default() };
         let running = running.then_some(UnitView { unit, length: 60, meant: 2700, due: false, due_for: 0 });
-        ActiveView { session, units: 1, running, pause: None }
+        FocusView { session, agent: None, units: 1, running, pause: None }
     }
 
     fn today() -> NaiveDate {
@@ -684,27 +935,29 @@ mod tests {
     }
 
     #[test]
-    fn circles_grouped_by_session_with_the_running_unit_and_what_is_to_go() {
-        let d = day(Some("work"), Some(Strategy::Daily), &[3, 1, 0], Some(6), None);
-        assert_eq!(day_line(&d, Some(&active(Some("work"), true)), today(), 4), "work ●●● ● ◐ ○ 4/6");
+    fn circles_grouped_by_session_with_running_unit_background_and_to_go() {
+        let d = day(Some("work"), Some(Strategy::Daily), &[3, 1, 0], 2, Some(6), None);
+        assert_eq!(day_line(&d, Some(&focus_view(Some("work"), true)), today(), 4), "work ●●● ● ◐ ◆◆ ○ 4/6");
         // Between units, the active session's empty group isn't shown.
-        assert_eq!(day_line(&d, Some(&active(Some("work"), false)), today(), 4), "work ●●● ● ○○ 4/6");
+        assert_eq!(day_line(&d, Some(&focus_view(Some("work"), false)), today(), 4), "work ●●● ● ◆◆ ○○ 4/6");
         // A running unit in another domain doesn't show here.
-        assert_eq!(day_line(&d, Some(&active(Some("music"), true)), today(), 6), "work   ●●● ● ○○ 4/6");
-        let none = day(None, None, &[1], None, Some("2026-12-03"));
-        assert_eq!(day_line(&none, Some(&active(None, true)), today(), 6), "(none) ●◐");
-        let met = day(Some("work"), Some(Strategy::Daily), &[2, 3], Some(4), None);
+        assert_eq!(day_line(&d, Some(&focus_view(Some("music"), true)), today(), 6), "work   ●●● ● ◆◆ ○○ 4/6");
+        let none = day(None, None, &[1], 0, None, Some("2026-12-03"));
+        assert_eq!(day_line(&none, Some(&focus_view(None, true)), today(), 6), "(none) ●◐");
+        let met = day(Some("work"), Some(Strategy::Daily), &[2, 3], 0, Some(4), None);
         assert_eq!(day_line(&met, None, today(), 4), "work ●● ●●● 5/4");
     }
 
     #[test]
-    fn a_free_domain_shows_how_long_ago() {
-        let free = |last| day(Some("guitar"), Some(Strategy::Free), &[], None, last);
+    fn a_free_domain_shows_how_long_ago_unless_units_or_background_count_today() {
+        let free = |last| day(Some("guitar"), Some(Strategy::Free), &[], 0, None, last);
         assert_eq!(day_line(&free(Some("2026-11-21")), None, today(), 6), "guitar 12 days ago");
         assert_eq!(day_line(&free(Some("2026-12-02")), None, today(), 6), "guitar 1 day ago");
         assert_eq!(day_line(&free(None), None, today(), 6), "guitar never");
-        let practised = day(Some("guitar"), Some(Strategy::Free), &[2], None, Some("2026-12-03"));
+        let practised = day(Some("guitar"), Some(Strategy::Free), &[2], 0, None, Some("2026-12-03"));
         assert_eq!(day_line(&practised, None, today(), 6), "guitar ●●");
+        let bg_only = day(Some("guitar"), Some(Strategy::Free), &[], 1, None, Some("2026-12-03"));
+        assert_eq!(day_line(&bg_only, None, today(), 6), "guitar ◆");
     }
 
     /// A clock the test moves while the pane holds the service.
@@ -728,7 +981,7 @@ mod tests {
     }
 
     fn start(app: &mut App) {
-        let a = StartArgs { goal: Some("g".into()), expectation: Some("e".into()), ..Default::default() };
+        let a = Start { goal: Some("g".into()), ..Default::default() };
         app.svc.start(a).unwrap();
         app.read();
     }
@@ -737,13 +990,20 @@ mod tests {
         app.on_key(KeyCode::Char(c), KeyModifiers::NONE);
     }
 
+    fn enter_text(app: &mut App, s: &str) {
+        for c in s.chars() {
+            app.on_key(KeyCode::Char(c), KeyModifiers::NONE);
+        }
+        app.on_key(KeyCode::Enter, KeyModifiers::NONE);
+    }
+
     fn later(app: &mut App, clock: &FixedClock, minutes: i64) {
         clock.advance(minutes * 60);
         app.read();
     }
 
     fn unit_extension(app: &App) -> i64 {
-        app.active().and_then(|a| a.running).map(|r| r.unit.extension).unwrap()
+        app.focus().and_then(|f| f.running).map(|r| r.unit.extension).unwrap()
     }
 
     #[test]
@@ -756,9 +1016,13 @@ mod tests {
         assert!(app.menu);
         app.read();
         assert!(app.menu, "stays as it is between those moments");
+        // Moving on to a new focus session leaves the menu as it is (@tui/menu-default).
+        app.svc.move_on(Start { goal: Some("next".into()), ..Default::default() }).unwrap();
+        app.read();
+        assert!(app.menu, "move keeps menu state");
         key(&mut app, 'd');
         assert!(!app.menu);
-        app.svc.end(None).unwrap();
+        app.svc.end(None, None).unwrap();
         app.read();
         assert!(app.menu, "open when the session ends");
     }
@@ -815,34 +1079,115 @@ mod tests {
         assert_eq!(unit_extension(&app), 5);
         app.closed = None;
         key(&mut app, ' ');
-        assert!(app.active().unwrap().running.is_none(), "space ends the unit");
+        assert!(app.focus().unwrap().running.is_none(), "space ends the unit");
         later(&mut app, &clock, 10);
         assert_eq!(app.splash().map(|s| s.kind), Some(SplashKind::Over));
         key(&mut app, 'e');
-        assert!(matches!(app.ask, Some((Ask::EndResult, _))));
+        assert!(matches!(app.ask, Some((Ask::EndFocus, _))));
         assert_eq!(app.splash(), None, "never while the pane asks something");
         app.on_key(KeyCode::Esc, KeyModifiers::NONE);
         key(&mut app, ' ');
-        assert!(app.active().unwrap().running.is_some(), "space starts the next unit");
+        assert!(app.focus().unwrap().running.is_some(), "space starts the next unit");
     }
 
     #[test]
     fn space_pauses_and_resumes_by_what_the_pane_shows() {
         let (mut app, clock) = pane();
         key(&mut app, ' ');
-        assert!(app.active().is_none() && app.ask.is_none(), "no session: space does nothing");
+        assert!(app.focus().is_none() && app.ask.is_none(), "no session: space does nothing");
         start(&mut app);
         later(&mut app, &clock, 10);
         key(&mut app, ' ');
-        assert!(app.active().unwrap().running.is_none(), "a pause");
+        assert!(app.focus().unwrap().running.is_none(), "a pause");
         key(&mut app, ' ');
-        assert_eq!(app.active().unwrap().units, 2, "the next unit");
+        assert_eq!(app.focus().unwrap().units, 2, "the next unit");
         // Another frontend ends the unit before this pane reads it: space fails, starts nothing.
         app.svc.stop_unit().unwrap();
         key(&mut app, ' ');
         assert!(app.flash.starts_with('✗'), "{}", app.flash);
-        assert_eq!(app.active().unwrap().units, 2);
-        assert!(app.active().unwrap().running.is_none());
+        assert_eq!(app.focus().unwrap().units, 2);
+        assert!(app.focus().unwrap().running.is_none());
+    }
+
+    #[test]
+    fn session_lines_selection_x_and_m_and_pause_hides_background() {
+        let (mut app, clock) = pane();
+        // No line selected: Enter, x, m do nothing (@tui/pane-no-line).
+        key(&mut app, 'd'); // close menu
+        key(&mut app, 'x');
+        key(&mut app, 'm');
+        app.on_key(KeyCode::Enter, KeyModifiers::NONE);
+        assert!(app.ask.is_none() && app.flash.is_empty());
+
+        start(&mut app);
+        app.svc
+            .delegate(Start {
+                goal: Some("bg1".into()),
+                project: Some("p".into()),
+                agent_session: Some("ag-1".into()),
+                ..Default::default()
+            })
+            .unwrap();
+        app.svc.agent_report("waiting", "ag-1").unwrap();
+        later(&mut app, &clock, 7);
+        assert_eq!(app.sel_session, Some(1));
+        // `x` on the focus session does nothing (@tui/pane-no-line).
+        key(&mut app, 'x');
+        assert!(app.ask.is_none());
+
+        // Move down to the background session; render shows waiting minutes.
+        app.on_key(KeyCode::Down, KeyModifiers::NONE);
+        assert_eq!(app.sel_session, Some(2));
+        let st = app.status.as_ref().unwrap();
+        let rows = visible_sessions(st);
+        assert_eq!(rows.len(), 2);
+        assert!(session_line(rows[0].session, rows[0].agent, rows[0].timer.as_deref(), app.svc.now()).contains("no agent"));
+        assert!(session_line(rows[1].session, rows[1].agent, rows[1].timer.as_deref(), app.svc.now()).contains("waiting 7m"));
+
+        // Pause hides background lines and resets selection to focus (@tui/pane-sessions, @tui/pane-select).
+        key(&mut app, ' ');
+        assert_eq!(visible_sessions(app.status.as_ref().unwrap()).len(), 1);
+        assert_eq!(app.sel_session, Some(1));
+        key(&mut app, ' '); // resume
+        app.on_key(KeyCode::Down, KeyModifiers::NONE);
+        assert_eq!(app.sel_session, Some(2));
+
+        // `m` moves on from the selected background session (@tui/pane-move).
+        key(&mut app, 'm');
+        assert_eq!(app.ask.as_ref().unwrap().0.prompt(), GOAL_PROMPT);
+        enter_text(&mut app, "take up bg1");
+        enter_text(&mut app, "bg1 done");
+        enter_text(&mut app, ""); // task
+        enter_text(&mut app, ""); // project -> inherits "p"
+        assert_eq!(app.focus().unwrap().session.goal, "take up bg1");
+        assert_eq!(app.focus().unwrap().session.parent, Some(2));
+        assert_eq!(app.focus().unwrap().session.project.as_deref(), Some("p"));
+        assert!(app.status.as_ref().unwrap().background.is_empty());
+
+        // Another background session ended with `x` (@tui/pane-end-session).
+        app.svc.delegate(Start { goal: Some("bg2".into()), ..Default::default() }).unwrap();
+        app.read();
+        app.on_key(KeyCode::Down, KeyModifiers::NONE);
+        assert_eq!(app.sel_session, Some(4));
+        key(&mut app, 'x');
+        enter_text(&mut app, "bg2 done");
+        assert!(app.status.as_ref().unwrap().background.is_empty());
+        assert_eq!(app.sel_session, Some(3), "selection returns to first visible line");
+    }
+
+    #[test]
+    fn start_asks_for_goal_with_expected_prompt_and_no_expect_step() {
+        let (mut app, _) = pane();
+        key(&mut app, 's');
+        assert_eq!(app.ask.as_ref().unwrap().0.prompt(), GOAL_PROMPT);
+        enter_text(&mut app, "ship it");
+        assert!(matches!(app.ask, Some((Ask::StartTask { .. }, _))));
+        enter_text(&mut app, "t#1");
+        assert!(matches!(app.ask, Some((Ask::StartProject { .. }, _))));
+        enter_text(&mut app, "proj");
+        assert_eq!(app.focus().unwrap().session.goal, "ship it");
+        assert_eq!(app.focus().unwrap().session.task.as_deref(), Some("t#1"));
+        assert_eq!(app.focus().unwrap().session.project.as_deref(), Some("proj"));
     }
 
     #[test]
@@ -861,7 +1206,7 @@ mod tests {
         start(&mut app);
         later(&mut app, &clock, 46);
         let s = screen(&mut t, &app);
-        assert!(s.contains("PAUSE DUE") && s.contains("1 min over") && s.contains("work unit 46 min"), "{s}");
+        assert!(s.contains("PAUSE DUE") && s.contains("1 min over") && s.contains("focus unit 46 min"), "{s}");
         assert!(!s.contains("today"), "{s}");
     }
 }

@@ -1,7 +1,9 @@
 # Don't Work Alone
 
-A shared record of your time: work sessions of one or more work units, each with a goal, an
-expectation and a result. You drive it from a terminal pane, and the agents in your
+A shared record of your time: a **focus session** that holds your attention in focus units with
+pauses between them, and **background sessions** carried on beside it by agents in multiplexer
+windows or set aside for later. Every session has a **goal** (what you expect to have when it ends)
+and, once it ends, a **result**. You drive it from a terminal pane, and the agents in your
 repositories drive it with the same commands.
 
 Specification: [`spec/`](spec), kept by the workflow in [`spec/process/workflow.medl`](spec/process/workflow.medl).
@@ -18,63 +20,81 @@ bb open                                        # requirements open: unstamped or
 ## Use
 
 ```sh
-dwa start --goal "Read Real & Crespo" --expect "Three assumptions they make about the network"
-                       # in a git repository, the session records it as its project
-dwa stop               # end the work unit: take a pause
-dwa unit               # start the next one
+dwa start --goal "Three assumptions Real & Crespo make about the network"
+                       # records folder, git project and branch; prints `session N`
+dwa stop               # end the focus unit: take a pause
+dwa unit               # start the next focus unit
 dwa extend 10          # the running unit, or the pause, 10 minutes more (-10: fewer)
-dwa end --result "Two of three held; they assume no network at all"
-dwa result "..."       # or add the result later
+dwa move --goal "Verify assumption 2 on a real trace" --result "Found all three"
+                       # end active focus and start the next one, carrying unit/pause over
+dwa delegate --goal "Draft regression test for #14" --brief "Write a test covering ..."
+                       # start a background session and open an agent window (or --no-agent)
+dwa go 2               # show session 2's window in tmux/psmux, resuming its agent if closed
+dwa end --result "Confirmed on trace; filed follow-up"
+dwa end --session 2 --result "Test passes"
+dwa result "..." --session 1
 dwa status             # the state in one line; --json for scripts and agents
 dwa                    # the terminal interface
 ```
 
-- A work unit runs until you end it. After 45 minutes (`dwa config set due-length 50`) a pause
+- A focus unit runs until you end it. After 45 minutes (`dwa config set due-length 50`) a pause
   is due: dwa says so, and alerts once (a bell, and an OS pop-up), but never ends it for you.
   After a 10-minute pause (`dwa config set pause-length 15`) dwa says that too, without an
-  alert. `dwa extend <minutes>` gives the one unit or pause more time, or less.
+  alert. `dwa extend <minutes>` gives the one unit or pause more time, or less. Background work
+  never alerts.
+- `dwa move` ends the active focus session and starts the next one, keeping the running unit or
+  pause going (a unit counts for whichever focus session it ran longest in, or the later on a
+  tie). `--parent <id>` starts or moves on from a past session or an active background session
+  (ending it and taking its folder, project and agent session by default).
+- A background session counts one **background unit** on the day its result is recorded, beside
+  your daily focus-unit target (never towards it).
 - A session is in the domain of its project, and a project is in none until you put it in one:
   `dwa project --domain work` (in the repository; `dwa project <name> --domain work` from
-  anywhere, `--domain ""` for none). `dwa projects` lists them. A session started without a
-  repository or `--project` is in no domain.
-- `dwa target work 4` sets how many work units a day you mean to complete in a domain;
+  anywhere, `--domain ""` for none). `dwa projects` lists them.
+- `dwa target work 4` sets how many focus units a day you mean to complete in a domain;
   `dwa target work 2 --today` changes only today's. `dwa strategy guitar free` drops the target
   for a domain where any time given is enough: dwa then shows what you did and how long ago.
-- `--task dwa#12` names what the session works on; `--project` overrides the repository.
+- `--task dwa#12` names what the session works on; `--folder` and `--project` override the
+  working directory and repository.
+- `dwa config set agent <kind>`, `agent.<kind>.open`, and `agent.<kind>.resume` configure agent
+  command templates (`{id}`, `{brief}`; `claude` is configured by default).
+- `dwa agent working|waiting|closed --agent-session <id>` reports an agent session's state and
+  marks `TMUX_PANE` with `@dwa-agent-session`.
 - `dwa quiet 90` keeps dwa from alerting for 90 minutes; `dwa quiet off` ends it.
-- `dwa sessions --from 2026-12-01 --to 2026-12-07` lists the sessions with their expectations
-  and results, for you or an agent to review; `dwa time --from ... --to ...` adds up the time
-  per project and task. Both take `--json`.
+- `dwa sessions --from 2026-12-01 --to 2026-12-07` lists sessions with their goals, results,
+  folders, branches and parents; `dwa time --from ... --to ...` sums focus minutes and background
+  units per project and task. Both take `--json`.
 - A day starts at 4:00 local time (`dwa config set day-start 5`).
 
 ## The terminal interface
 
-`s` start · `space` pause, or start the next unit · `e` end · `+` `-` the unit or the pause 5
-minutes more or less · `r` add a result · `z` quiet for an hour · `d` today's domains · `q` quit.
+`s` start · `b` delegate · `m` move on / take up selected · `x` end selected background session ·
+`Enter` go to selected session's window · `↑` `↓` select session · `space` pause or start next
+unit · `e` end focus · `+` `-` extend unit or pause by 5 minutes · `r` add a result · `z` quiet
+for an hour · `d` today's domains · `q` quit.
 It reads the state every second, so it shows what other panes and agents did.
 
-When a unit is due, a splash fills the pane: `space` takes the pause, `+` gives 5 minutes
+When a focus unit is due, a splash fills the pane: `space` takes the pause, `+` gives 5 minutes
 more. When the pause is over: `space` starts the next unit, `e` ends the session, `+` gives 5
-minutes more. Any other key closes it until the unit's or the pause's time changes.
+minutes more. Any other key closes it until the unit's or the pause's time changes. During a pause
+or a splash, background sessions are hidden.
 
-`d` opens the domains menu over the right of the pane; it is open while no session runs. In it,
-`↑` `↓` pick a domain, `+` `-` change its target for today, and `Enter` puts the project in a
-domain. Each domain has a line: a `●` per work unit done today, grouped by work session, `◐`
-for the running one, `○` for each still to go to the target:
+`d` opens the domains menu over the right of the pane; it is open while no focus session runs. In
+it, `↑` `↓` pick a domain, `+` `-` change its target for today, and `Enter` puts the project in a
+domain. Each domain shows a `●` per focus unit done today grouped by focus session, `◐` for the
+running one, `◆` for each background unit, and `○` for each focus unit still to go to the target:
 
 ```
-work   ●●● ● ◐ ○ 4/6
+work   ●●● ● ◐ ◆◆ ○ 4/6
 guitar 12 days ago
 ```
 
 ## Status lines
 
-dwa ships none. `dwa status --json` gives everything one is built from: the active session (goal,
-expectation, domain, project, task, units, the running unit's minutes, extension and whether it
-is due, or the pause's minutes, extension and whether it is over), today per domain (strategy,
-work units done, grouped by session, target, last day), the goal of a session still awaiting its
-result, and the end of a quiet period. Its keys are fixed by `@status/status-json`,
-`@status/status-active` and `@status/status-today`.
+dwa ships none. `dwa status --json` gives everything one is built from: `focus`, `background`,
+`today` (including `background` units), `awaiting_result` (array of `{id, goal}`), and
+`quiet_until`. Its keys are fixed by `@status/status-json`, `@status/status-session`,
+`@status/status-focus` and `@status/status-today`.
 
 ## Where the state lives
 
@@ -92,7 +112,7 @@ dwa sync status
 Use one machine at a time: if dwa is open on another one, dwa asks to take over. Conflicting
 changes are kept on both sides until `dwa sync resolve --keep local|remote`.
 
-## tmux
+## tmux / psmux
 
 ```tmux
 bind D split-window -h -l 38 dwa
@@ -104,10 +124,12 @@ set -g bell-action other
 
 The repository is a plugin marketplace. Its plugin `dwa` (in [`claude/`](claude)) adds:
 
-- the `/dwa:ws` skill: Claude starts, pauses and ends work sessions with the same commands, always
-  with your own goal, expectation and result, offers to put a new project in a domain, and reviews
-  past sessions against their expectations (`spec/agent.medl`);
-- a session-start hook that tells every new Claude session, in any repository, what `dwa status --json` says.
+- the `/dwa:ws` skill: Claude starts, moves on, delegates (with a brief you accept), pauses, ends
+  and reviews sessions with the same commands, always using your own goal and result
+  (`spec/agent.medl`);
+- hooks for `SessionStart` (minimal session context and agent session id), `UserPromptSubmit`
+  (reports `working` and warns when a focus unit is due), `Stop` / `PermissionRequest` (`waiting`),
+  and `SessionEnd` (`closed`), all quiet on failure.
 
 ```sh
 claude plugin marketplace add MateusMolina/dont-work-alone   # or the path of a checkout
@@ -119,8 +141,10 @@ claude plugin install dwa@dont-work-alone
 ```
 spec/                  the specification, one document per component (dwa.medl lists them), and the workflow (process/)
 test/corpus/           the conformance corpus: cases.edn per section, run by tools/corpus.clj
-crates/dwa-core        work sessions, units, days, reports (no I/O)
+test/state/            requirement stamps (medl workflow)
+test/inspections.medl  manual inspections for requirements no conformance case can drive
+crates/dwa-core        sessions, units, agents, days, reports (no I/O)
 crates/dwa-store       the SQLite store
-crates/dwa-cli         the `dwa` command, the terminal interface, sync
-claude/                the Claude Code plugin (the /dwa:ws skill, the session-start hook; spec/agent.medl)
+crates/dwa-cli         the `dwa` command, multiplexer integration, the terminal interface, sync
+claude/                the Claude Code plugin (the /dwa:ws skill and hooks; spec/agent.medl)
 ```

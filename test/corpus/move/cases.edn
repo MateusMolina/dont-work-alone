@@ -1,0 +1,58 @@
+{:repos {"notes" {:origin "https://github.com/alice/notes.git"}
+         "other" {:origin "https://github.com/bob/other.git" :branch "dev"}}
+ :cases
+ [{:name "move-ends-focus-and-carries-over-the-running-unit"
+   :satisfy [session/move session/move-carry session/session-print-id session/start-goal dwa/cmd-exit dwa/cmd-atomic]
+   :steps [{:at "2026-12-03T09:00:00Z" :run ["start" "--goal" "A"] :out-has "session 1"}
+           {:at "2026-12-03T09:10:00Z" :run ["extend" "10"]}
+           {:at "2026-12-03T09:15:00Z" :run ["move" "--goal" ""] :exit :fail :err? true}
+           {:run ["move" "--goal" "B" "--result" "RA"] :out-has "session 2"}
+           {:at "2026-12-03T09:20:00Z" :run ["status" "--json"]
+            :json-has {"focus" {"id" 2 "parent" 1 "goal" "B"
+                                "unit" {"minutes" 20 "extension" 10 "due" false "due_minutes" 0} "pause" nil}
+                       "awaiting_result" []}}
+           ;; moving without --result leaves the ended focus session awaiting a result
+           {:at "2026-12-03T09:25:00Z" :run ["move" "--goal" "C"] :out-has "session 3"}
+           {:run ["status" "--json"]
+            :json-has {"focus" {"id" 3 "parent" 2 "goal" "C"}
+                       "awaiting_result" [{"id" 2 "goal" "B"}]}}]}
+
+  {:name "move-carries-over-the-pause-and-its-extension"
+   :satisfy [session/move session/move-carry]
+   :steps [{:at "2026-12-03T09:00:00Z" :run ["start" "--goal" "A"]}
+           {:at "2026-12-03T09:45:00Z" :run ["stop"]}
+           {:at "2026-12-03T09:48:00Z" :run ["extend" "5"]}
+           {:at "2026-12-03T09:50:00Z" :run ["move" "--goal" "B" "--result" "Done"]}
+           {:at "2026-12-03T09:56:00Z" :run ["status" "--json"]
+            :json-has {"focus" {"id" 2 "parent" 1 "goal" "B" "unit" nil
+                                "pause" {"minutes" 11 "extension" 5 "over" false "over_minutes" 0}}}}]}
+
+  {:name "move-from-an-active-background-session"
+   :satisfy [session/move-from session/parent-defaults workspace/agent-record]
+   :steps [{:at "2026-12-03T09:00:00Z" :in "notes" :run ["start" "--goal" "Main"]}
+           {:at "2026-12-03T09:05:00Z" :in "other" :run ["delegate" "--goal" "Side" "--agent-session" "ag-side"]}
+           {:at "2026-12-03T09:20:00Z" :in "notes" :run ["move" "--goal" "Take up side" "--parent" "2" "--result" "Reviewed"]}
+           {:run ["status" "--json"]
+            :json-has {"focus" {"id" 3 "parent" 2 "goal" "Take up side"
+                                "folder" "{root}/other" "project" "bob/other" "branch" "dev"
+                                "agent" {"kind" "claude" "session" "ag-side" "state" "working"}
+                                "unit" {"minutes" 20}}
+                       "background" []
+                       "awaiting_result" [{"id" 1 "goal" "Main"}]}}
+           {:run ["sessions" "--from" "2026-12-03" "--to" "2026-12-03" "--json"]
+            :json [{"id" 1 "kind" "focus" "parent" nil "start" "2026-12-03T09:00:00+00:00" "end" "2026-12-03T09:20:00+00:00"
+                    "domain" nil "project" "alice/notes" "task" nil "folder" "{root}/notes" "branch" "main" "agent_session" nil
+                    "goal" "Main" "result" nil "units" 0 "minutes" 0}
+                   {"id" 2 "kind" "background" "parent" 1 "start" "2026-12-03T09:05:00+00:00" "end" "2026-12-03T09:20:00+00:00"
+                    "domain" nil "project" "bob/other" "task" nil "folder" "{root}/other" "branch" "dev" "agent_session" "ag-side"
+                    "goal" "Side" "result" "Reviewed" "units" 0 "minutes" 0}
+                   {"id" 3 "kind" "focus" "parent" 2 "start" "2026-12-03T09:20:00+00:00" "end" nil
+                    "domain" nil "project" "bob/other" "task" nil "folder" "{root}/other" "branch" "dev" "agent_session" "ag-side"
+                    "goal" "Take up side" "result" nil "units" 0 "minutes" 0}]}]}
+
+  {:name "move-fails-without-a-focus-session"
+   :satisfy [session/move-none dwa/cmd-exit dwa/cmd-atomic]
+   :steps [{:at "2026-12-03T09:00:00Z" :run ["move" "--goal" "G"] :exit :fail :err? true}
+           {:run ["delegate" "--goal" "BG" "--no-agent"]}
+           {:run ["move" "--goal" "G"] :exit :fail :err? true}
+           {:run ["status" "--json"] :json-has {"focus" nil}}]}]}

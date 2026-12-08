@@ -3,10 +3,10 @@
  :cases
  [{:name "the-same-state-from-every-folder"
    :satisfy [dwa/state-everywhere]
-   :steps [{:at "2026-12-03T09:00:00Z" :in "notes" :run ["start" "--goal" "G" "--expect" "E"]}
-           {:at "2026-12-03T09:10:00Z" :run ["status" "--json"] :json-has {"active" {"goal" "G" "project" "alice/notes" "unit" {"minutes" 10}}}}
+   :steps [{:at "2026-12-03T09:00:00Z" :in "notes" :run ["start" "--goal" "G"]}
+           {:at "2026-12-03T09:10:00Z" :run ["status" "--json"] :json-has {"focus" {"goal" "G" "project" "alice/notes" "folder" "{root}/notes" "branch" "main" "unit" {"minutes" 10}}}}
            {:in "bare" :run ["stop"]}
-           {:in "notes" :run ["status" "--json"] :json-has {"active" {"unit" nil "units" 1}}}
+           {:in "notes" :run ["status" "--json"] :json-has {"focus" {"unit" nil "units" 1}}}
            {:run ["unit"]}
            {:in "bare" :run ["end" "--result" "R"]}
-           {:in "notes" :run ["status" "--json"] :json-has {"active" nil "awaiting_result" nil}}]}]}
+           {:in "notes" :run ["status" "--json"] :json-has {"focus" nil "awaiting_result" []}}]}]}

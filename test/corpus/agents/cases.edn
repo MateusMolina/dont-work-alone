@@ -1,0 +1,30 @@
+{:repos {"notes" {:origin "https://github.com/alice/notes.git"}}
+ :cases
+ [{:name "agent-session-recorded-and-state-reported"
+   :satisfy [workspace/agent-record workspace/agent-record-kind workspace/agent-state-set workspace/agent-state-unknown status/status-session dwa/cmd-exit dwa/cmd-atomic]
+   :steps [{:at "2026-12-03T09:00:00Z" :in "notes" :run ["start" "--goal" "Work" "--agent-session" "sess-1" "--agent" "codex"]}
+           {:at "2026-12-03T09:05:00Z" :run ["status" "--json"]
+            :json-has {"focus" {"agent" {"kind" "codex" "session" "sess-1" "state" "working" "minutes" 5}}}}
+           {:at "2026-12-03T09:10:00Z" :run ["agent" "waiting" "--agent-session" "sess-1"]}
+           {:at "2026-12-03T09:17:30Z" :run ["status" "--json"]
+            :json-has {"focus" {"agent" {"kind" "codex" "session" "sess-1" "state" "waiting" "minutes" 7}}}}
+           {:at "2026-12-03T09:20:00Z" :run ["agent" "closed" "--agent-session" "sess-1"]}
+           {:run ["status" "--json"]
+            :json-has {"focus" {"agent" {"kind" "codex" "session" "sess-1" "state" "closed" "minutes" 0}}}}
+           ;; unknown agent session succeeds and changes nothing
+           {:at "2026-12-03T09:25:00Z" :run ["agent" "waiting" "--agent-session" "unknown-99"]}
+           {:run ["status" "--json"]
+            :json-has {"focus" {"agent" {"kind" "codex" "session" "sess-1" "state" "closed" "minutes" 5}}}}
+           ;; invalid state fails
+           {:run ["agent" "sleeping" "--agent-session" "sess-1"] :exit :fail :err? true}
+           {:run ["status" "--json"]
+            :json-has {"focus" {"agent" {"state" "closed" "minutes" 5}}}}]}
+
+  {:name "go-fails-without-an-agent-session-or-focus-session"
+   :satisfy [workspace/go-fail session/session-name dwa/cmd-exit dwa/cmd-atomic]
+   :steps [{:at "2026-12-03T09:00:00Z" :run ["go"] :exit :fail :err? true}
+           {:run ["go" "99"] :exit :fail :err? true}
+           {:run ["start" "--goal" "Manual"]}
+           {:run ["go"] :exit :fail :err? true}
+           {:run ["go" "1"] :exit :fail :err? true}
+           {:run ["status" "--json"] :json-has {"focus" {"id" 1 "goal" "Manual"}}}]}]}

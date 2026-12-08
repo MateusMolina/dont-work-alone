@@ -1,28 +1,28 @@
 {:cases
  [{:name "dwa-now-is-the-present"
    :satisfy [dwa/test-now]
-   :steps [{:at "2026-12-03T09:00:00Z" :run ["start" "--goal" "G" "--expect" "E"]}
-           {:at "2030-01-01T09:00:00Z" :run ["status" "--json"] :json-has {"active" {"unit" {"minutes" 1620000}}}}
-           {:at "2026-12-03T09:30:00Z" :run ["status" "--json"] :json-has {"active" {"unit" {"minutes" 30}}}}]}
+   :steps [{:at "2026-12-03T09:00:00Z" :run ["start" "--goal" "G"]}
+           {:at "2030-01-01T09:00:00Z" :run ["status" "--json"] :json-has {"focus" {"unit" {"minutes" 1620000}}}}
+           {:at "2026-12-03T09:30:00Z" :run ["status" "--json"] :json-has {"focus" {"unit" {"minutes" 30}}}}]}
 
   {:name "an-invalid-dwa-now-fails-every-command"
    :satisfy [dwa/test-now dwa/cmd-exit dwa/cmd-atomic]
-   :steps [{:env {"DWA_NOW" "half past nine"} :run ["start" "--goal" "G" "--expect" "E"] :exit :fail :err? true}
+   :steps [{:env {"DWA_NOW" "half past nine"} :run ["start" "--goal" "G"] :exit :fail :err? true}
            {:env {"DWA_NOW" "2026-12-03 09:00"} :run ["status" "--json"] :exit :fail}
            {:env {"DWA_NOW" ""} :run ["target" "work" "3"] :exit :fail}
-           {:at "2026-12-03T09:00:00Z" :run ["status" "--json"] :json {"active" nil "today" [] "awaiting_result" nil "quiet_until" nil}}]}
+           {:at "2026-12-03T09:00:00Z" :run ["status" "--json"] :json {"focus" nil "background" [] "today" [] "awaiting_result" [] "quiet_until" nil}}]}
 
   {:name "local-time-from-the-offset-of-dwa-now"
    :satisfy [dwa/test-local domain/unit-count]
    :steps [;; 04:30 local is after the day starts; 03:30 UTC would not be
-           {:at "2026-12-03T04:30:00+01:00" :run ["start" "--goal" "G" "--expect" "E"]}
+           {:at "2026-12-03T04:30:00+01:00" :run ["start" "--goal" "G"]}
            {:at "2026-12-03T04:40:00+01:00" :run ["end"]}
-           {:at "2026-12-03T05:00:00+01:00" :run ["status" "--json"] :json-has {"today" [{"domain" nil "strategy" nil "done" 1 "sessions" [1] "target" nil "last_day" "2026-12-03"}]}}
+           {:at "2026-12-03T05:00:00+01:00" :run ["status" "--json"] :json-has {"today" [{"domain" nil "strategy" nil "done" 1 "sessions" [1] "background" 0 "target" nil "last_day" "2026-12-03"}]}}
            {:at "2026-12-03T04:00:00Z" :run ["status" "--json"] :json-has {"today" []}}]}
 
   {:name "each-home-its-own-state"
    :satisfy [dwa/test-home]
-   :steps [{:at "2026-12-03T09:00:00Z" :home "a" :run ["start" "--goal" "G" "--expect" "E"]}
-           {:home "b" :run ["status" "--json"] :json {"active" nil "today" [] "awaiting_result" nil "quiet_until" nil}}
-           {:home "b" :run ["start" "--goal" "H" "--expect" "E"]}
-           {:home "a" :run ["status" "--json"] :json-has {"active" {"goal" "G"}}}]}]}
+   :steps [{:at "2026-12-03T09:00:00Z" :home "a" :run ["start" "--goal" "G"]}
+           {:home "b" :run ["status" "--json"] :json {"focus" nil "background" [] "today" [] "awaiting_result" [] "quiet_until" nil}}
+           {:home "b" :run ["start" "--goal" "H"]}
+           {:home "a" :run ["status" "--json"] :json-has {"focus" {"goal" "G"}}}]}]}

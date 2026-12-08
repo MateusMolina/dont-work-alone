@@ -1,0 +1,14 @@
+{["spec/alert.medl" :alert-background]
+ {:digest "sha256:4301ee3992f7b7ec8b72e662aeb6872eaa71e89c6e3f5277723be70bfabdadf3"
+  :deps {["spec/alert.medl" :alert] "sha256:f3c1c7f9059eaa84020ce114f3384f36cd56f2776510576bde1c450942d9d1de"
+         ["spec/session.medl" :background-session] "sha256:8a132e9978943e4bd40c65cfec32778cd8d706d08e6d73d9eacbbb335d638847"
+         ["spec/workspace.medl" :agent-state] "sha256:5eccfd537524d874cf86c008f43e2adc65c1f8679dc55e15ad1f9cc29a0c74f1"}}
+
+ ["spec/alert.medl" :quiet-set]
+ {:digest "sha256:0bb74577f804af168fc62e857fb865a12b09ba541d12b68d4760fd59eb02acc0"
+  :deps {["spec/alert.medl" :quiet] "sha256:359f0e188da29d8947a326b2e9f126690c4184daa3ec92172f0bfd3c0374e88e"}}
+
+ ["spec/alert.medl" :quiet-silent]
+ {:digest "sha256:bd8355a0e4c803ab27579bdab12275ad6227d08656edd92e98ac389520f86a60"
+  :deps {["spec/alert.medl" :alert] "sha256:f3c1c7f9059eaa84020ce114f3384f36cd56f2776510576bde1c450942d9d1de"
+         ["spec/alert.medl" :quiet] "sha256:359f0e188da29d8947a326b2e9f126690c4184daa3ec92172f0bfd3c0374e88e"}}}
