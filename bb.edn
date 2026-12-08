@@ -17,7 +17,7 @@
   index        {:doc "The relation graph of the specification and the corpus, as EDN"
                 :task (do (require 'medl.workflow) (System/exit ((resolve 'medl.workflow/index-cmd))))}
   corpus-index {:doc "The indexer: the corpus's tests and their :satisfy relations, as medl text"
-                :task (do (require 'medl.workflow) (System/exit ((resolve 'medl.workflow/corpus-index-cmd))))}
+                :task (do (require 'corpus-index) ((resolve 'corpus-index/-main)))}
   impl-test    {:doc "The implementation tests of every impl part the working tree changes"
                 :task (do (require 'medl.workflow) (System/exit (apply (resolve 'medl.workflow/impl-test-cmd) *command-line-args*)))}
   check-commit {:doc "Check a commit message against the staged changes (the commit-msg hook)"

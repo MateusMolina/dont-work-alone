@@ -13,6 +13,6 @@
          :impl ["crates/**" "claude/**"]}
  ;; implementation tests per part of the impl area (@workflow/impl-test-run)
  :impl-tests {"crates/**" "cargo test --workspace && bb corpus"}
- ;; the indexer (@workflow/indexer): medl's, which reads the :satisfy of each case
- ;; in a cases.edn (run by `bb corpus`, tools/corpus.clj)
+ ;; the indexer (@workflow/indexer): reads the :satisfy of each case
+ ;; in a cases.edn (tools/corpus_index.clj)
  :indexer "bb corpus-index"}
