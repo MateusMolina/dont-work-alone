@@ -4,7 +4,7 @@
 //! processes (the TUI and an agent's command, say) can't both start a focus session.
 
 use dwa_core::model::*;
-use dwa_core::store::{Claim, Extended, Store};
+use dwa_core::store::{Claim, Extended, Pausing, Store};
 use dwa_core::time::Ts;
 use dwa_core::{Error, Result};
 use rusqlite::{params, Connection, OptionalExtension, Row, TransactionBehavior};
@@ -35,10 +35,16 @@ CREATE TABLE unit (
     ended_at    INTEGER,
     alerted     INTEGER NOT NULL DEFAULT 0,
     extension   INTEGER NOT NULL DEFAULT 0,
-    pause_extension INTEGER NOT NULL DEFAULT 0,
+    break_extension INTEGER NOT NULL DEFAULT 0,
     extended    INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX unit_started ON unit(started_at);
+CREATE TABLE pause (
+    id          INTEGER PRIMARY KEY,
+    started_at  INTEGER NOT NULL,
+    ended_at    INTEGER
+);
+CREATE INDEX pause_started ON pause(started_at);
 CREATE TABLE agent_session (
     id          TEXT PRIMARY KEY,
     kind        TEXT NOT NULL,
@@ -73,7 +79,7 @@ CREATE TABLE day_target (
 /// `PRAGMA application_id` of a dwa database ("dwa1"); older databases have none and are wiped.
 const APP_ID: i64 = 0x6477_6131;
 /// `PRAGMA user_version` of the current schema.
-const VERSION: i64 = 4;
+const VERSION: i64 = 5;
 
 /// The tables version 2 added: projects in domains, strategies, a day's own target.
 const ADDED_V2: &str = r#"
@@ -113,7 +119,7 @@ ALTER TABLE work_session_v2 RENAME TO work_session;
 CREATE INDEX work_session_started ON work_session(started_at);
 "#;
 
-/// Version 2 to 3: the extension of each unit and of the pause after it.
+/// Version 2 to 3: the extension of each unit and of the pause after it (a break since version 5).
 const MIGRATE_V2: &str = r#"
 ALTER TABLE work_unit ADD COLUMN extension INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE work_unit ADD COLUMN pause_extension INTEGER NOT NULL DEFAULT 0;
@@ -171,6 +177,21 @@ CREATE TABLE agent_session (
 );
 "#;
 
+/// Version 4 to 5: the rest between units, a pause until now, is a break, and a pause stops the
+/// clock of a unit or a break (@session/pause). The extensions recorded for pauses become those
+/// of breaks, and a `pause-length` set becomes `break-length`, which is then the only setting of it.
+const MIGRATE_V4: &str = r#"
+ALTER TABLE unit RENAME COLUMN pause_extension TO break_extension;
+CREATE TABLE pause (
+    id          INTEGER PRIMARY KEY,
+    started_at  INTEGER NOT NULL,
+    ended_at    INTEGER
+);
+CREATE INDEX pause_started ON pause(started_at);
+UPDATE OR IGNORE setting SET key = 'break-length' WHERE key = 'pause-length';
+DELETE FROM setting WHERE key = 'pause-length';
+"#;
+
 pub struct SqliteStore {
     conn: Connection,
 }
@@ -186,7 +207,8 @@ impl<T> Q<T> for rusqlite::Result<T> {
 
 const SESSION_COLS: &str =
     "id, kind, parent, domain, project, task, folder, branch, agent_session, goal, result, result_at, started_at, ended_at";
-const UNIT_COLS: &str = "id, started_at, ended_at, extension, pause_extension, extended";
+const UNIT_COLS: &str = "id, started_at, ended_at, extension, break_extension, extended";
+const PAUSE_COLS: &str = "id, started_at, ended_at";
 
 fn session_row(r: &Row) -> rusqlite::Result<Session> {
     let kind: String = r.get(1)?;
@@ -214,9 +236,13 @@ fn unit_row(r: &Row) -> rusqlite::Result<Unit> {
         started_at: r.get(1)?,
         ended_at: r.get(2)?,
         extension: r.get(3)?,
-        pause_extension: r.get(4)?,
+        break_extension: r.get(4)?,
         extended: r.get(5)?,
     })
+}
+
+fn pause_row(r: &Row) -> rusqlite::Result<Pause> {
+    Ok(Pause { id: r.get(0)?, started_at: r.get(1)?, ended_at: r.get(2)? })
 }
 
 fn agent_row(r: &Row) -> rusqlite::Result<AgentSession> {
@@ -240,6 +266,25 @@ fn units(conn: &Connection, filter: &str, p: impl rusqlite::Params) -> Result<Ve
     let mut st = conn.prepare(&format!("SELECT {UNIT_COLS} FROM unit {filter}")).q()?;
     let rows = st.query_map(p, unit_row).q()?;
     rows.collect::<rusqlite::Result<_>>().q()
+}
+
+fn pauses(conn: &Connection, filter: &str, p: impl rusqlite::Params) -> Result<Vec<Pause>> {
+    let mut st = conn.prepare(&format!("SELECT {PAUSE_COLS} FROM pause {filter}")).q()?;
+    let rows = st.query_map(p, pause_row).q()?;
+    rows.collect::<rusqlite::Result<_>>().q()
+}
+
+fn lasting(conn: &Connection) -> Result<Option<Pause>> {
+    Ok(pauses(conn, "WHERE ended_at IS NULL ORDER BY id DESC LIMIT 1", [])?.pop())
+}
+
+/// Ends the pause that lasts, when one does: the unit or the break it pauses ends
+/// (@session/pause-end), or the person resumes (@session/pause-resume).
+fn end_pause(conn: &Connection, at: Ts) -> Result<Option<Pause>> {
+    let Some(mut p) = lasting(conn)? else { return Ok(None) };
+    conn.execute("UPDATE pause SET ended_at = ?1 WHERE ended_at IS NULL", [at]).q()?;
+    p.ended_at = Some(at);
+    Ok(Some(p))
 }
 
 fn active_focus(conn: &Connection) -> Result<Option<Session>> {
@@ -328,6 +373,9 @@ impl SqliteStore {
             if version < 4 {
                 tx.execute_batch(MIGRATE_V3).q()?;
             }
+            if version < 5 {
+                tx.execute_batch(MIGRATE_V4).q()?;
+            }
             tx.pragma_update(None, "user_version", VERSION).q()?;
             tx.commit().q()?;
             conn.execute_batch("PRAGMA foreign_keys = ON;").q()?;
@@ -397,6 +445,8 @@ impl Store for SqliteStore {
             .q()?;
             let id = c.last_insert_rowid();
             if s.kind == Kind::Focus && ending.focus.is_none() {
+                // No pause outlives its focus session; none should be lasting here.
+                end_pause(c, at)?;
                 c.execute("INSERT INTO unit (started_at) VALUES (?1)", [at]).q()?;
             }
             Ok(Claim::Done(session_by_id(c, id)?.expect("the session just inserted")))
@@ -445,6 +495,7 @@ impl Store for SqliteStore {
             if running(c)?.is_some() {
                 return Ok(Claim::Busy(s));
             }
+            end_pause(c, at)?;
             c.execute("INSERT INTO unit (started_at) VALUES (?1)", [at]).q()?;
             Ok(Claim::Done(Unit { id: c.last_insert_rowid(), started_at: at, ..Default::default() }))
         })
@@ -453,6 +504,7 @@ impl Store for SqliteStore {
     fn end_unit(&self, at: Ts) -> Result<Option<Unit>> {
         self.write(|c| {
             let Some(mut u) = running(c)? else { return Ok(None) };
+            end_pause(c, at)?;
             c.execute("UPDATE unit SET ended_at = ?1 WHERE id = ?2", params![at, u.id]).q()?;
             u.ended_at = Some(at);
             Ok(Some(u))
@@ -467,6 +519,7 @@ impl Store for SqliteStore {
             };
             let Some(s) = s else { return Ok(None) };
             if s.kind == Kind::Focus {
+                end_pause(c, at)?;
                 c.execute("UPDATE unit SET ended_at = ?1 WHERE ended_at IS NULL", [at]).q()?;
             }
             end(c, s.id, at, result)?;
@@ -500,16 +553,21 @@ impl Store for SqliteStore {
 
     fn last_counts(&self) -> Result<Vec<(Option<String>, Ts)>> {
         // Each ended unit with the focus session it ran longest in, the later one on a tie
-        // (@session/unit-session), as dwa_core::service does it.
+        // (@session/unit-session), its pauses no moments of it, as dwa_core::service does it.
         let mut st = self
             .conn
             .prepare(
-                "WITH o AS ( \
+                "WITH b AS ( \
                    SELECT u.id AS uid, u.started_at AS ustart, s.id AS sid, s.started_at AS sstart, s.domain AS domain, \
-                          MIN(u.ended_at, COALESCE(s.ended_at, u.ended_at)) - MAX(u.started_at, s.started_at) AS len \
+                          MAX(u.started_at, s.started_at) AS lo, MIN(u.ended_at, COALESCE(s.ended_at, u.ended_at)) AS hi \
                    FROM unit u JOIN session s ON s.kind = 'focus' AND s.started_at <= u.ended_at \
                         AND (s.ended_at IS NULL OR s.ended_at >= u.started_at) \
                    WHERE u.ended_at IS NOT NULL), \
+                 o AS ( \
+                   SELECT uid, ustart, sid, sstart, domain, hi - lo - COALESCE(( \
+                       SELECT SUM(MAX(0, MIN(COALESCE(p.ended_at, b.hi), b.hi) - MAX(p.started_at, b.lo))) \
+                       FROM pause p WHERE p.started_at < b.hi AND (p.ended_at IS NULL OR p.ended_at > b.lo)), 0) AS len \
+                   FROM b), \
                  r AS (SELECT domain, ustart, ROW_NUMBER() OVER (PARTITION BY uid ORDER BY len DESC, sstart DESC, sid DESC) AS rn FROM o) \
                  SELECT domain, MAX(t) FROM ( \
                    SELECT domain, ustart AS t FROM r WHERE rn = 1 \
@@ -526,7 +584,7 @@ impl Store for SqliteStore {
         Ok(self.conn.execute("UPDATE unit SET alerted = 1 WHERE id = ?1 AND alerted = 0", [unit_id]).q()? == 1)
     }
 
-    fn extend(&self, minutes: i64, due: i64, pause: i64) -> Result<Extended> {
+    fn extend(&self, minutes: i64, due: i64, brk: i64) -> Result<Extended> {
         self.write(|c| {
             if active_focus(c)?.is_none() {
                 return Ok(Extended::Idle);
@@ -539,15 +597,41 @@ impl Store for SqliteStore {
                 c.execute("UPDATE unit SET extension = ?1, extended = extended + (?3 <> 0), alerted = 0 WHERE id = ?2", params![ext, u.id, minutes]).q()?;
                 return Ok(Extended::Unit(ext));
             }
-            // The pause after the latest ended unit.
+            // The break after the latest ended unit.
             let Some(u) = last_ended(c)? else { return Ok(Extended::Idle) };
-            let ext = u.pause_extension + minutes;
-            if pause + ext < 1 {
+            let ext = u.break_extension + minutes;
+            if brk + ext < 1 {
                 return Ok(Extended::TooShort);
             }
-            c.execute("UPDATE unit SET pause_extension = ?1, extended = extended + (?3 <> 0) WHERE id = ?2", params![ext, u.id, minutes]).q()?;
-            Ok(Extended::Pause(ext))
+            c.execute("UPDATE unit SET break_extension = ?1, extended = extended + (?3 <> 0) WHERE id = ?2", params![ext, u.id, minutes]).q()?;
+            Ok(Extended::Break(ext))
         })
+    }
+
+    fn pauses_between(&self, from: Ts, to: Ts) -> Result<Vec<Pause>> {
+        pauses(&self.conn, "WHERE started_at < ?2 AND (ended_at IS NULL OR ended_at >= ?1) ORDER BY started_at, id", [from, to])
+    }
+
+    fn lasting_pause(&self) -> Result<Option<Pause>> {
+        lasting(&self.conn)
+    }
+
+    fn start_pause(&self, at: Ts) -> Result<Pausing> {
+        self.write(|c| {
+            if active_focus(c)?.is_none() {
+                return Ok(Pausing::Idle);
+            }
+            if let Some(p) = lasting(c)? {
+                return Ok(Pausing::Lasting(p));
+            }
+            c.execute("INSERT INTO pause (started_at) VALUES (?1)", [at]).q()?;
+            let p = Pause { id: c.last_insert_rowid(), started_at: at, ended_at: None };
+            Ok(if running(c)?.is_some() { Pausing::Unit(p) } else { Pausing::Break(p) })
+        })
+    }
+
+    fn end_pause(&self, at: Ts) -> Result<Option<Pause>> {
+        self.write(|c| end_pause(c, at))
     }
 
     fn agent(&self, id: &str) -> Result<Option<AgentSession>> {
@@ -823,7 +907,7 @@ CREATE TABLE setting (
         let s = SqliteStore::open(&path).unwrap();
         assert_eq!(s.extend(5, 45, 10).unwrap(), Extended::Unit(5));
         let u = s.running_unit().unwrap().unwrap();
-        assert_eq!((u.extension, u.pause_extension, u.extended), (5, 0, 1));
+        assert_eq!((u.extension, u.break_extension, u.extended), (5, 0, 1));
         assert_eq!(s.active_focus().unwrap().unwrap().goal, "g (expected: e)");
         drop(s);
         let _ = std::fs::remove_file(&path);
@@ -854,6 +938,105 @@ CREATE TABLE setting (
         assert_eq!(s.targets().unwrap(), vec![("work".to_string(), 4)]);
         drop(s);
         let _ = std::fs::remove_file(&path);
+    }
+
+    /// The pause table version 5 added, as the current schema writes it.
+    const PAUSE_TABLE: &str = "CREATE TABLE pause (
+    id          INTEGER PRIMARY KEY,
+    started_at  INTEGER NOT NULL,
+    ended_at    INTEGER
+);
+CREATE INDEX pause_started ON pause(started_at);
+";
+
+    #[test]
+    fn a_version_4_database_keeps_its_pause_length_and_pause_extensions_as_those_of_breaks() {
+        let path = scratch("v4");
+        {
+            let c = Connection::open(&path).unwrap();
+            let v4 = SCHEMA.replace("break_extension", "pause_extension").replace(PAUSE_TABLE, "");
+            assert!(!v4.contains("break") && !v4.contains("TABLE pause"), "{v4}");
+            c.execute_batch(&v4).unwrap();
+            c.pragma_update(None, "application_id", APP_ID).unwrap();
+            c.pragma_update(None, "user_version", 4).unwrap();
+            // A focus session in the rest after its first unit, which was given 5 minutes more.
+            c.execute_batch(
+                "INSERT INTO session (id, kind, goal, started_at) VALUES (1, 'focus', 'g', 0);                  INSERT INTO unit (started_at, ended_at, extension, pause_extension, extended) VALUES (0, 2700, 3, 5, 2);                  INSERT INTO setting (key, value) VALUES ('pause-length', '15');                  INSERT INTO setting (key, value) VALUES ('due-length', '50');",
+            )
+            .unwrap();
+        }
+        let s = SqliteStore::open(&path).unwrap();
+        let v: i64 = s.conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(v, VERSION);
+        assert_eq!(s.setting("break-length").unwrap().as_deref(), Some("15"));
+        assert_eq!(s.setting("pause-length").unwrap(), None);
+        assert_eq!(s.setting("due-length").unwrap().as_deref(), Some("50"));
+        let u = s.last_ended_unit().unwrap().unwrap();
+        assert_eq!((u.extension, u.break_extension, u.extended), (3, 5, 2));
+        assert_eq!(s.lasting_pause().unwrap(), None);
+        drop(s);
+        // As the commands see it: a break of 15 + 5 minutes; `pause-length` is no setting.
+        let svc = Service::new(SqliteStore::open(&path).unwrap(), Box::new(FixedClock::new(2700 + 19 * 60)));
+        let st = svc.status_json().unwrap();
+        assert_eq!(
+            st["focus"]["break"],
+            serde_json::json!({"minutes": 19, "extension": 5, "over": false, "over_minutes": 0, "paused": false, "paused_minutes": 0})
+        );
+        assert_eq!(svc.setting("break-length").unwrap(), "15");
+        assert!(svc.setting("pause-length").is_err());
+        assert!(svc.set_setting("pause-length", Some("5")).is_err());
+        assert!(matches!(svc.pause().unwrap(), Pausing::Break(_)));
+        drop(svc);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_pause_ends_with_its_unit_or_break_and_moves_with_the_session() {
+        let clock = Arc::new(FixedClock::new(0));
+        let svc = Service::new(SqliteStore::open_in_memory().unwrap(), Box::new(clock.clone()));
+        assert!(svc.pause().is_err(), "no focus session");
+        assert!(svc.resume().is_err());
+        svc.start(start("A")).unwrap();
+        clock.set(20 * 60);
+        assert!(matches!(svc.pause().unwrap(), Pausing::Unit(_)));
+        assert!(svc.pause().is_err(), "one lasts");
+        clock.set(30 * 60);
+        svc.move_on(start("B")).unwrap();
+        let f = svc.focus().unwrap().unwrap();
+        let r = f.running.unwrap();
+        assert_eq!((f.session.id, r.length, r.paused.map(|p| p.started_at)), (2, 20 * 60, Some(20 * 60)));
+        clock.set(40 * 60);
+        let (_, length) = svc.stop_unit().unwrap();
+        assert_eq!(length, 20 * 60, "stopped while paused");
+        assert_eq!(svc.store().lasting_pause().unwrap(), None);
+        assert!(svc.resume().is_err());
+        assert!(matches!(svc.pause().unwrap(), Pausing::Break(_)));
+        clock.set(45 * 60);
+        svc.end(None, None).unwrap();
+        assert_eq!(svc.store().lasting_pause().unwrap(), None, "ended with the session");
+        // The unit: 20 minutes, none of them in B, which started when it was paused.
+        let last: std::collections::BTreeMap<_, _> = svc.store().last_counts().unwrap().into_iter().collect();
+        assert_eq!(last.get(&None), Some(&0));
+    }
+
+    #[test]
+    fn last_counts_leave_pauses_out() {
+        let clock = Arc::new(FixedClock::new(0));
+        let svc = Service::new(SqliteStore::open_in_memory().unwrap(), Box::new(clock.clone()));
+        svc.set_project_domain(Some("a".into()), "x").unwrap();
+        svc.set_project_domain(Some("b".into()), "y").unwrap();
+        svc.start(Start { project: Some("a".into()), ..start("A") }).unwrap();
+        clock.set(5 * 60);
+        svc.pause().unwrap();
+        clock.set(40 * 60);
+        svc.move_on(Start { project: Some("b".into()), ..start("B") }).unwrap();
+        svc.resume().unwrap();
+        clock.set(50 * 60);
+        svc.stop_unit().unwrap();
+        // 5 minutes in A, 10 in B, though A was active for 40: B's (@session/unit-session).
+        let last: std::collections::BTreeMap<_, _> = svc.store().last_counts().unwrap().into_iter().collect();
+        assert_eq!(last.get(&Some("y".to_string())), Some(&0));
+        assert_eq!(last.get(&Some("x".to_string())), None);
     }
 
     #[test]

@@ -2,7 +2,7 @@
  {:digest "sha256:1ad8eed6cf8041085f0b57d47693fd7b984f02bc3bd9563bf074c703136fa14c"
   :deps {["spec/domain.medl" :domain] "sha256:a5250440670e76338fa055418caa80110ed9b9e1f982bfd65bad7ea66c3dfac4"
          ["spec/dwa.medl" :day] "sha256:311ab2db0ad5f9564e8efd331c12789c7316d1b5bab58242d72a4105c82bc1ac"
-         ["spec/session.medl" :background-session] "sha256:8a132e9978943e4bd40c65cfec32778cd8d706d08e6d73d9eacbbb335d638847"
+         ["spec/session.medl" :background-session] "sha256:1ab6730956e25831a45781a999cf7f1f634bcbc7d83edc4355c84a8ab468b4fd"
          ["spec/session.medl" :background-unit] "sha256:89e530e7344d042dbf315ee0d967aaca1b0917fc899b31564d60db10487594b2"
          ["spec/session.medl" :result] "sha256:02195c3b42a6b4df8df8a088a316143d564e4b376bfc3ff160e55f4a44bedaef"}}
 
@@ -69,6 +69,6 @@
  {:digest "sha256:4bdf0e1d69fd5e0db65381b0c9b0939bf35cbbc17660675b33e396dcdbc8ae35"
   :deps {["spec/domain.medl" :domain] "sha256:a5250440670e76338fa055418caa80110ed9b9e1f982bfd65bad7ea66c3dfac4"
          ["spec/dwa.medl" :day] "sha256:311ab2db0ad5f9564e8efd331c12789c7316d1b5bab58242d72a4105c82bc1ac"
-         ["spec/session.medl" :focus-session] "sha256:f1020d658a92026a2f0c21b67a904fad226106bd01bfb6bf71e5b39d435c59f4"
-         ["spec/session.medl" :focus-unit] "sha256:dd328641aa515bd866642f65eca66ca6e2e241e20e4159e8916eee000a9e3f66"
+         ["spec/session.medl" :focus-session] "sha256:791fb9e4a3d1f747388f8be179741a379bc1f6a1a80bd46bc2a3a31500ab7002"
+         ["spec/session.medl" :focus-unit] "sha256:d3e008efdc37e7b92b915d68b790fbc67a38a9165fbd5b8b06e3c9ffcff4d28e"
          ["spec/session.medl" :unit-session] "sha256:08d20697491dad81254fc8f46fa560494a240e0c97fc8a2c01da0864e3b3ccd3"}}}

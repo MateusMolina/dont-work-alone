@@ -10,7 +10,7 @@ use anyhow::Result;
 use chrono::NaiveDate;
 use dwa_core::model::{AgentSession, AgentState, Id, Kind, Session, Strategy};
 use dwa_core::service::{DomainDay, FocusView, Start, StatusView};
-use dwa_core::store::Extended;
+use dwa_core::store::{Extended, Pausing};
 use dwa_core::time::{fmt_clock, rfc3339, Ts};
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -77,11 +77,11 @@ impl Ask {
 enum SplashKind {
     /// The running unit is due (@tui/splash-due).
     Due,
-    /// The pause is over (@tui/splash-over).
+    /// The break is over (@tui/splash-over).
     Over,
 }
 
-/// A splash and what it is about: the running unit, or the unit the pause follows, and how
+/// A splash and what it is about: the running unit, or the unit the break follows, and how
 /// many times its extensions had changed, so a closed one shows again once they change
 /// (@tui/splash-hold).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -95,9 +95,9 @@ impl Splash {
     /// The splash `st` calls for, closed or not.
     fn of(st: &StatusView) -> Option<Splash> {
         let f = st.focus.as_ref()?;
-        match (f.running, f.pause) {
+        match (f.running, f.brk) {
             (Some(r), _) if r.due => Some(Splash { kind: SplashKind::Due, unit: r.unit.id, extended: r.unit.extended }),
-            (None, Some(p)) if p.over => Some(Splash { kind: SplashKind::Over, unit: p.after.id, extended: p.after.extended }),
+            (None, Some(b)) if b.over => Some(Splash { kind: SplashKind::Over, unit: b.after.id, extended: b.after.extended }),
             _ => None,
         }
     }
@@ -107,26 +107,34 @@ impl Splash {
 struct SessionRow<'a> {
     session: &'a Session,
     agent: Option<&'a AgentSession>,
-    /// For the active focus session: the length of its running unit or pause.
+    /// For the active focus session: the length of its running unit or break, and whether it
+    /// is paused.
     timer: Option<String>,
 }
 
+/// Whether the pane shows the running unit or the break paused (@tui/pane-pause).
+fn shows_paused(f: &FocusView) -> bool {
+    f.running.is_some_and(|r| r.paused.is_some()) || f.brk.is_some_and(|b| b.paused.is_some())
+}
+
 /// The active sessions shown by the pane in order: focus first, then background sessions
-/// except during a pause (@tui/pane-sessions).
+/// except during a break (@tui/pane-sessions).
 fn visible_sessions(st: &StatusView) -> Vec<SessionRow<'_>> {
     let mut rows = Vec::new();
-    let pausing = st.focus.as_ref().is_some_and(|f| f.running.is_none());
+    let in_break = st.focus.as_ref().is_some_and(|f| f.running.is_none());
     if let Some(f) = &st.focus {
-        let timer = match (f.running, f.pause) {
+        let timer = match (f.running, f.brk) {
+            (Some(r), _) if r.paused.is_some() => Some(format!("⏸ {} paused", fmt_clock(r.length))),
             (Some(r), _) if r.due => Some(format!("! {}", fmt_clock(r.length))),
             (Some(r), _) => Some(format!("● {}", fmt_clock(r.length))),
-            (None, Some(p)) if p.over => Some(format!("! {}", fmt_clock(p.length))),
-            (None, Some(p)) => Some(format!("‖ {}", fmt_clock(p.length))),
-            (None, None) => Some("‖".into()),
+            (None, Some(b)) if b.paused.is_some() => Some(format!("⏸ break {} paused", fmt_clock(b.length))),
+            (None, Some(b)) if b.over => Some(format!("! break {}", fmt_clock(b.length))),
+            (None, Some(b)) => Some(format!("‖ break {}", fmt_clock(b.length))),
+            (None, None) => Some("‖ break".into()),
         };
         rows.push(SessionRow { session: &f.session, agent: f.agent.as_ref(), timer });
     }
-    if !pausing {
+    if !in_break {
         for b in &st.background {
             rows.push(SessionRow { session: &b.session, agent: b.agent.as_ref(), timer: None });
         }
@@ -205,7 +213,7 @@ impl App {
     fn read(&mut self) {
         self.last_read = Instant::now();
         match self.svc.take_due_alert() {
-            Ok(Some((s, _))) => notify::alert("Pause due", &format!("{}: time for a pause", s.goal)),
+            Ok(Some((s, _))) => notify::alert("Break due", &format!("{}: time for a break", s.goal)),
             Ok(None) => {}
             Err(e) => self.flash = format!("{e}"),
         }
@@ -453,6 +461,9 @@ impl App {
             KeyCode::Char(' ') if self.focus().is_some_and(|f| f.running.is_some()) => self.stop_unit(),
             KeyCode::Char(' ') if has_focus => self.start_unit(),
             KeyCode::Char('e') if has_focus => self.ask_end_focus(),
+            // @tui/pane-pause: by what the pane shows; if that changed meanwhile, the command fails.
+            KeyCode::Char('p') if self.focus().is_some_and(shows_paused) => self.resume(),
+            KeyCode::Char('p') if has_focus => self.pause(),
             // @tui/pane-extend
             KeyCode::Char('+' | '=') => self.extend(STEP),
             KeyCode::Char('-') => self.extend(-STEP),
@@ -502,7 +513,26 @@ impl App {
     fn stop_unit(&mut self) {
         if self.can_write() {
             let r = self.svc.stop_unit();
-            self.done(r, |u| format!("focus unit ended after {} min: take a pause", u.length(0) / 60));
+            self.done(r, |(_, length)| format!("focus unit ended after {} min: take a break", length / 60));
+        }
+    }
+
+    /// @tui/pane-pause: `p` while the pane shows nothing paused
+    fn pause(&mut self) {
+        if self.can_write() {
+            let r = self.svc.pause();
+            self.done(r, |p| match p {
+                Pausing::Break(_) => "break paused: p goes on".into(),
+                _ => "focus unit paused: p goes on".into(),
+            });
+        }
+    }
+
+    /// @tui/pane-pause: `p` while the pane shows the unit or the break paused
+    fn resume(&mut self) {
+        if self.can_write() {
+            let (r, now) = (self.svc.resume(), self.svc.now());
+            self.done(r, |p| format!("resumed after a pause of {} min", p.length(now) / 60));
         }
     }
 
@@ -521,13 +551,13 @@ impl App {
         }
     }
 
-    /// @tui/pane-extend: the running unit, or the pause, `minutes` more or fewer.
+    /// @tui/pane-extend: the running unit, or the break, `minutes` more or fewer.
     fn extend(&mut self, minutes: i64) {
         if self.can_write() {
             let r = self.svc.extend(&minutes.to_string());
             let more = if minutes > 0 { "more" } else { "less" };
             self.done(r, |e| match e {
-                Extended::Pause(_) => format!("pause: {} min {more}", minutes.abs()),
+                Extended::Break(_) => format!("break: {} min {more}", minutes.abs()),
                 _ => format!("focus unit: {} min {more}", minutes.abs()),
             });
         }
@@ -627,12 +657,19 @@ fn draw(f: &mut Frame, app: &App) {
     if let Some(st) = &app.status {
         if let Some(fc) = &st.focus {
             let warn = Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD);
-            let (head, style) = match (fc.running, fc.pause) {
-                (Some(r), _) if r.due => (format!("! PAUSE DUE +{}", fmt_clock(r.due_for)), warn),
+            let paused = Style::default().fg(Color::Magenta).add_modifier(Modifier::BOLD);
+            let (head, style) = match (fc.running, fc.brk) {
+                (Some(r), _) if r.paused.is_some() => {
+                    (format!("⏸ FOCUS PAUSED {} / {} · paused {}", fmt_clock(r.length), mins(r.meant), fmt_clock(r.paused_for)), paused)
+                }
+                (Some(r), _) if r.due => (format!("! BREAK DUE +{}", fmt_clock(r.due_for)), warn),
                 (Some(r), _) => (format!("● FOCUS {} / {}", fmt_clock(r.length), mins(r.meant)), Style::default().fg(Color::Green).add_modifier(Modifier::BOLD)),
-                (None, Some(p)) if p.over => (format!("! PAUSE OVER +{}", fmt_clock(p.over_for)), warn),
-                (None, Some(p)) => (format!("‖ PAUSE {} / {}", fmt_clock(p.length), mins(p.meant)), Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)),
-                (None, None) => ("‖ PAUSE".to_string(), Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)),
+                (None, Some(b)) if b.paused.is_some() => {
+                    (format!("⏸ BREAK PAUSED {} / {} · paused {}", fmt_clock(b.length), mins(b.meant), fmt_clock(b.paused_for)), paused)
+                }
+                (None, Some(b)) if b.over => (format!("! BREAK OVER +{}", fmt_clock(b.over_for)), warn),
+                (None, Some(b)) => (format!("‖ BREAK {} / {}", fmt_clock(b.length), mins(b.meant)), Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)),
+                (None, None) => ("‖ BREAK".to_string(), Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)),
             };
             lines.push(Line::from(Span::styled(head, style)));
             let mut ctx: Vec<String> = fc.session.domain.iter().cloned().collect();
@@ -718,7 +755,8 @@ fn help(app: &App) -> String {
     }
     match app.focus() {
         Some(f) => {
-            keys.push(if f.running.is_some() { "space pause" } else { "space next unit" });
+            keys.push(if f.running.is_some() { "space break" } else { "space next unit" });
+            keys.push(if shows_paused(f) { "p resume" } else { "p pause" });
             if !app.menu {
                 keys.push("+- 5 min");
             }
@@ -817,9 +855,9 @@ fn big(text: &str, width: usize) -> Option<Vec<String>> {
 fn draw_splash(f: &mut Frame, app: &App, s: Splash) {
     let area = f.area();
     let Some(fc) = app.focus() else { return };
-    let (what, over, length, bg, keys) = match (s.kind, fc.running, fc.pause) {
-        (SplashKind::Due, Some(r), _) => ("PAUSE DUE", r.due_for, format!("focus unit {}", mins(r.length)), Color::Yellow, "space pause · + 5 min more · other keys: back"),
-        (SplashKind::Over, _, Some(p)) => ("PAUSE OVER", p.over_for, format!("pause {}", mins(p.length)), ACCENT, "space next unit · e end · + 5 min more · other keys: back"),
+    let (what, over, length, bg, keys) = match (s.kind, fc.running, fc.brk) {
+        (SplashKind::Due, Some(r), _) => ("BREAK DUE", r.due_for, format!("focus unit {}", mins(r.length)), Color::Yellow, "space take the break · + 5 min more · other keys: back"),
+        (SplashKind::Over, _, Some(b)) => ("BREAK OVER", b.over_for, format!("break {}", mins(b.length)), ACCENT, "space next unit · e end · + 5 min more · other keys: back"),
         _ => return,
     };
     let base = Style::default().fg(Color::Black).bg(bg);
@@ -890,6 +928,7 @@ mod tests {
     use super::*;
     use dwa_core::model::Unit;
     use dwa_core::service::{Service, UnitView};
+    use dwa_core::store::Store;
     use dwa_core::time::{Clock, FixedClock};
     use dwa_store::SqliteStore;
     use ratatui::backend::TestBackend;
@@ -926,8 +965,8 @@ mod tests {
             ended_at: None,
         };
         let unit = Unit { id: 1, ..Default::default() };
-        let running = running.then_some(UnitView { unit, length: 60, meant: 2700, due: false, due_for: 0 });
-        FocusView { session, agent: None, units: 1, running, pause: None }
+        let running = running.then_some(UnitView { unit, length: 60, meant: 2700, due: false, due_for: 0, paused: None, paused_for: 0 });
+        FocusView { session, agent: None, units: 1, running, brk: None }
     }
 
     fn today() -> NaiveDate {
@@ -1091,14 +1130,14 @@ mod tests {
     }
 
     #[test]
-    fn space_pauses_and_resumes_by_what_the_pane_shows() {
+    fn space_takes_the_break_and_starts_the_next_unit_by_what_the_pane_shows() {
         let (mut app, clock) = pane();
         key(&mut app, ' ');
         assert!(app.focus().is_none() && app.ask.is_none(), "no session: space does nothing");
         start(&mut app);
         later(&mut app, &clock, 10);
         key(&mut app, ' ');
-        assert!(app.focus().unwrap().running.is_none(), "a pause");
+        assert!(app.focus().unwrap().running.is_none(), "a break");
         key(&mut app, ' ');
         assert_eq!(app.focus().unwrap().units, 2, "the next unit");
         // Another frontend ends the unit before this pane reads it: space fails, starts nothing.
@@ -1110,7 +1149,7 @@ mod tests {
     }
 
     #[test]
-    fn session_lines_selection_x_and_m_and_pause_hides_background() {
+    fn session_lines_selection_x_and_m_and_a_break_hides_background() {
         let (mut app, clock) = pane();
         // No line selected: Enter, x, m do nothing (@tui/pane-no-line).
         key(&mut app, 'd'); // close menu
@@ -1144,11 +1183,11 @@ mod tests {
         assert!(session_line(rows[0].session, rows[0].agent, rows[0].timer.as_deref(), app.svc.now()).contains("no agent"));
         assert!(session_line(rows[1].session, rows[1].agent, rows[1].timer.as_deref(), app.svc.now()).contains("waiting 7m"));
 
-        // Pause hides background lines and resets selection to focus (@tui/pane-sessions, @tui/pane-select).
+        // A break hides background lines and resets selection to focus (@tui/pane-sessions, @tui/pane-select).
         key(&mut app, ' ');
         assert_eq!(visible_sessions(app.status.as_ref().unwrap()).len(), 1);
         assert_eq!(app.sel_session, Some(1));
-        key(&mut app, ' '); // resume
+        key(&mut app, ' '); // the next unit
         app.on_key(KeyCode::Down, KeyModifiers::NONE);
         assert_eq!(app.sel_session, Some(2));
 
@@ -1173,6 +1212,46 @@ mod tests {
         enter_text(&mut app, "bg2 done");
         assert!(app.status.as_ref().unwrap().background.is_empty());
         assert_eq!(app.sel_session, Some(3), "selection returns to first visible line");
+    }
+
+    #[test]
+    fn p_pauses_and_resumes_by_what_the_pane_shows() {
+        let (mut app, clock) = pane();
+        key(&mut app, 'p');
+        assert!(app.flash.is_empty(), "no session: p does nothing");
+        start(&mut app);
+        later(&mut app, &clock, 20);
+        key(&mut app, 'p');
+        let r = app.focus().unwrap().running.unwrap();
+        assert!(r.paused.is_some(), "{}", app.flash);
+        let line = |app: &App| {
+            let rows = visible_sessions(app.status.as_ref().unwrap());
+            session_line(rows[0].session, rows[0].agent, rows[0].timer.as_deref(), app.svc.now())
+        };
+        later(&mut app, &clock, 30);
+        assert!(line(&app).contains("⏸ 20:00 paused"), "{}", line(&app));
+        assert_eq!(app.splash(), None, "paused at 20 minutes for 30: not due");
+        key(&mut app, 'p');
+        assert!(app.focus().unwrap().running.unwrap().paused.is_none(), "{}", app.flash);
+        later(&mut app, &clock, 25);
+        assert_eq!(app.splash().map(|s| s.kind), Some(SplashKind::Due), "45 minutes of focus");
+        app.closed = app.splash();
+        // In the break, p pauses the break.
+        app.svc.stop_unit().unwrap();
+        app.read();
+        key(&mut app, 'p');
+        assert!(app.focus().unwrap().brk.unwrap().paused.is_some());
+        assert!(line(&app).contains("⏸ break 00:00 paused"), "{}", line(&app));
+        // Another frontend resumes before this pane reads it: p fails, pauses nothing.
+        app.svc.resume().unwrap();
+        key(&mut app, 'p');
+        assert!(app.flash.starts_with('✗'), "{}", app.flash);
+        assert!(app.svc.store().lasting_pause().unwrap().is_none());
+        // And one that pauses before this pane reads it: p fails, resumes nothing.
+        app.svc.pause().unwrap();
+        key(&mut app, 'p');
+        assert!(app.flash.starts_with('✗'), "{}", app.flash);
+        assert!(app.svc.store().lasting_pause().unwrap().is_some());
     }
 
     #[test]
@@ -1206,7 +1285,7 @@ mod tests {
         start(&mut app);
         later(&mut app, &clock, 46);
         let s = screen(&mut t, &app);
-        assert!(s.contains("PAUSE DUE") && s.contains("1 min over") && s.contains("focus unit 46 min"), "{s}");
+        assert!(s.contains("BREAK DUE") && s.contains("1 min over") && s.contains("focus unit 46 min"), "{s}");
         assert!(!s.contains("today"), "{s}");
     }
 }

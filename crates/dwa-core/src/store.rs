@@ -12,10 +12,23 @@ use crate::Result;
 pub enum Extended {
     /// The running unit's extension, now.
     Unit(i64),
-    /// The extension of the pause, now.
-    Pause(i64),
+    /// The extension of the break, now.
+    Break(i64),
     /// The time it is meant to last would be under a minute (@session/extend-fail).
     TooShort,
+    /// No focus session is active.
+    Idle,
+}
+
+/// What `dwa pause` did (@session/pause-start, @session/pause-one).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pausing {
+    /// Started this pause of the running unit.
+    Unit(Pause),
+    /// Started this pause of the break, while no unit runs.
+    Break(Pause),
+    /// A pause lasts already.
+    Lasting(Pause),
     /// No focus session is active.
     Idle,
 }
@@ -35,7 +48,8 @@ pub trait Store {
     /// one more than the number of sessions so far, ending what `ending` says at the same
     /// moment. A focus session started while none is active (`ending.focus` is `None`) gets
     /// its first unit, and is `Busy` while one is; one that ends the active focus session
-    /// (`dwa move`) is `Idle` while none is, and takes over the running unit or the pause.
+    /// (`dwa move`) is `Idle` while none is, and takes over the running unit or the break, with
+    /// its pauses.
     /// Fails, changing nothing, when `ending.background` names no active background session.
     fn start_session(&self, s: &NewSession, ending: &Ending, at: Ts) -> Result<Claim<Session>>;
     fn session(&self, id: Id) -> Result<Option<Session>>;
@@ -49,16 +63,18 @@ pub trait Store {
     fn focus_sessions_between(&self, from: Ts, to: Ts) -> Result<Vec<Session>>;
 
     fn running_unit(&self) -> Result<Option<Unit>>;
-    /// The unit that ended last: while a focus session is active and none runs, the pause follows it.
+    /// The unit that ended last: while a focus session is active and none runs, the break follows it.
     fn last_ended_unit(&self) -> Result<Option<Unit>>;
     /// Units that started before `to` and had not ended before `from`, in the order they started.
     fn units_between(&self, from: Ts, to: Ts) -> Result<Vec<Unit>>;
-    /// Starts a unit, unless one runs (`Busy`) or no focus session is active (`Idle`).
+    /// Starts a unit, unless one runs (`Busy`) or no focus session is active (`Idle`), ending
+    /// the break and so a pause of it (@session/pause-end).
     fn start_unit(&self, at: Ts) -> Result<Claim<Unit>>;
-    /// Ends the running unit; `Ok(None)` when none runs.
+    /// Ends the running unit, and a pause of it (@session/pause-end); `Ok(None)` when none runs.
     fn end_unit(&self, at: Ts) -> Result<Option<Unit>>;
     /// Ends the active session `id`, or without one the active focus session, recording
-    /// `result`, and the running unit when it is the focus session; `Ok(None)` when it is not active.
+    /// `result`, and the running unit or the break, with a lasting pause, when it is the focus
+    /// session; `Ok(None)` when it is not active.
     fn end_session(&self, id: Option<Id>, at: Ts, result: Option<&str>) -> Result<Option<Session>>;
     /// The sessions that ended without a result, the most recently ended first.
     fn awaiting_results(&self) -> Result<Vec<Session>>;
@@ -73,9 +89,19 @@ pub trait Store {
     /// Marks the unit as alerted; `false` when it already was (another pane alerted).
     fn mark_alerted(&self, unit_id: Id) -> Result<bool>;
     /// Adds `minutes` to the extension of the running unit, or while none runs to that of the
-    /// pause, unless its length in minutes (`due` for a unit, `pause` for a pause) plus the
+    /// break, unless its length in minutes (`due` for a unit, `brk` for a break) plus the
     /// new extension would be under one minute. A unit extended can alert again.
-    fn extend(&self, minutes: i64, due: i64, pause: i64) -> Result<Extended>;
+    fn extend(&self, minutes: i64, due: i64, brk: i64) -> Result<Extended>;
+
+    /// Pauses that started before `to` and had not ended before `from`, in the order they started.
+    fn pauses_between(&self, from: Ts, to: Ts) -> Result<Vec<Pause>>;
+    /// The pause that lasts, if any.
+    fn lasting_pause(&self) -> Result<Option<Pause>>;
+    /// Starts a pause of the running unit, or while none runs of the break, unless one lasts
+    /// or no focus session is active.
+    fn start_pause(&self, at: Ts) -> Result<Pausing>;
+    /// Ends the pause that lasts; `Ok(None)` when none does.
+    fn end_pause(&self, at: Ts) -> Result<Option<Pause>>;
 
     fn agent(&self, id: &str) -> Result<Option<AgentSession>>;
     /// Records `state` from `at` for agent session `id`, unless it is in that state already;

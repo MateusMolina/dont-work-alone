@@ -9,7 +9,7 @@
            {:run ["move" "--goal" "B" "--result" "RA"] :out-has "session 2"}
            {:at "2026-12-03T09:20:00Z" :run ["status" "--json"]
             :json-has {"focus" {"id" 2 "parent" 1 "goal" "B"
-                                "unit" {"minutes" 20 "extension" 10 "due" false "due_minutes" 0} "pause" nil}
+                                "unit" {"minutes" 20 "extension" 10 "due" false "due_minutes" 0} "break" nil}
                        "awaiting_result" []}}
            ;; moving without --result leaves the ended focus session awaiting a result
            {:at "2026-12-03T09:25:00Z" :run ["move" "--goal" "C"] :out-has "session 3"}
@@ -17,7 +17,7 @@
             :json-has {"focus" {"id" 3 "parent" 2 "goal" "C"}
                        "awaiting_result" [{"id" 2 "goal" "B"}]}}]}
 
-  {:name "move-carries-over-the-pause-and-its-extension"
+  {:name "move-carries-over-the-break-and-its-extension"
    :satisfy [session/move session/move-carry]
    :steps [{:at "2026-12-03T09:00:00Z" :run ["start" "--goal" "A"]}
            {:at "2026-12-03T09:45:00Z" :run ["stop"]}
@@ -25,7 +25,7 @@
            {:at "2026-12-03T09:50:00Z" :run ["move" "--goal" "B" "--result" "Done"]}
            {:at "2026-12-03T09:56:00Z" :run ["status" "--json"]
             :json-has {"focus" {"id" 2 "parent" 1 "goal" "B" "unit" nil
-                                "pause" {"minutes" 11 "extension" 5 "over" false "over_minutes" 0}}}}]}
+                                "break" {"minutes" 11 "extension" 5 "over" false "over_minutes" 0}}}}]}
 
   {:name "move-from-an-active-background-session"
    :satisfy [session/move-from session/parent-defaults workspace/agent-record]

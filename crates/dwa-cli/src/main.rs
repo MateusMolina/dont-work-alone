@@ -67,7 +67,7 @@ pub enum Cmd {
         #[arg(long)]
         agent: Option<String>,
     },
-    /// End the active focus session and start the next one, carrying the unit or pause over
+    /// End the active focus session and start the next one, carrying the unit or break over
     Move {
         /// What you expect to have when this session ends
         #[arg(long, short)]
@@ -124,11 +124,15 @@ pub enum Cmd {
         #[arg(long)]
         no_agent: bool,
     },
-    /// End the running focus unit (the focus session stays active: take a pause)
+    /// End the running focus unit, paused or not (the focus session stays active: take a break)
     Stop,
-    /// Start the next focus unit of the active focus session
+    /// Start the next focus unit of the active focus session, ending the break
     Unit,
-    /// Give the running focus unit, or the pause, that many minutes more (fewer when negative)
+    /// Stop the clock of the running focus unit, or of the break, until `dwa resume`
+    Pause,
+    /// Go on with the paused focus unit or break where it stood
+    Resume,
+    /// Give the running focus unit, or the break, that many minutes more (fewer when negative)
     Extend {
         #[arg(allow_negative_numbers = true)]
         minutes: String,
@@ -213,7 +217,7 @@ pub enum Cmd {
         #[arg(long)]
         json: bool,
     },
-    /// Read or change settings (`due-length`, `pause-length`, `day-start`, `agent`, `agent.<kind>.open|resume`; `data_dir` for this machine)
+    /// Read or change settings (`due-length`, `break-length`, `day-start`, `agent`, `agent.<kind>.open|resume`; `data_dir` for this machine)
     #[command(subcommand)]
     Config(cmd::ConfigCmd),
     /// Print where the state is stored

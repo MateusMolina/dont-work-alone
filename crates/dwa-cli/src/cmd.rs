@@ -5,7 +5,7 @@ use anyhow::{bail, Result};
 use clap::Subcommand;
 use dwa_core::model::{AgentState, Id, Session};
 use dwa_core::service::{keys, Start};
-use dwa_core::store::Extended;
+use dwa_core::store::{Extended, Pausing};
 use dwa_core::time::{fmt_clock, rfc3339};
 use uuid::Uuid;
 
@@ -180,8 +180,17 @@ pub fn run(svc: &Svc, cmd: Cmd) -> Result<()> {
             println!("session {}: {}{}", s.id, s.goal, ctx_suffix(&s));
         }
         Cmd::Stop => {
-            let u = svc.stop_unit()?;
-            println!("focus unit ended after {}; take a pause, then `dwa unit` or `dwa end`", minutes(u.length(0)));
+            let (_, length) = svc.stop_unit()?;
+            println!("focus unit ended after {}; take a break, then `dwa unit` or `dwa end`", minutes(length));
+        }
+        Cmd::Pause => match svc.pause()? {
+            Pausing::Unit(_) => println!("focus unit paused; `dwa resume` goes on with it"),
+            Pausing::Break(_) => println!("break paused; `dwa resume` goes on with it"),
+            Pausing::Lasting(_) | Pausing::Idle => unreachable!("the service fails these"),
+        },
+        Cmd::Resume => {
+            let p = svc.resume()?;
+            println!("resumed after a pause of {}", minutes(p.length(svc.now())));
         }
         Cmd::Unit => {
             svc.start_unit()?;
@@ -189,7 +198,7 @@ pub fn run(svc: &Svc, cmd: Cmd) -> Result<()> {
         }
         Cmd::Extend { minutes } => match svc.extend(&minutes)? {
             Extended::Unit(e) => println!("focus unit extended: {} min in all", svc.setting(keys::DUE_LENGTH)?.parse::<i64>().unwrap_or(45) + e),
-            Extended::Pause(e) => println!("pause extended: {} min in all", svc.setting(keys::PAUSE_LENGTH)?.parse::<i64>().unwrap_or(10) + e),
+            Extended::Break(e) => println!("break extended: {} min in all", svc.setting(keys::BREAK_LENGTH)?.parse::<i64>().unwrap_or(10) + e),
             Extended::TooShort | Extended::Idle => unreachable!("the service fails these"),
         },
         Cmd::End { session, result } => {

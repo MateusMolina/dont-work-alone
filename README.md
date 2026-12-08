@@ -1,7 +1,7 @@
 # Don't Work Alone
 
 A shared record of your time: a **focus session** that holds your attention in focus units with
-pauses between them, and **background sessions** carried on beside it by agents in multiplexer
+breaks between them, and **background sessions** carried on beside it by agents in multiplexer
 windows or set aside for later. Every session has a **goal** (what you expect to have when it ends)
 and, once it ends, a **result**. You drive it from a terminal pane, and the agents in your
 repositories drive it with the same commands.
@@ -22,11 +22,13 @@ bb open                                        # requirements open: unstamped or
 ```sh
 dwa start --goal "Three assumptions Real & Crespo make about the network"
                        # records folder, git project and branch; prints `session N`
-dwa stop               # end the focus unit: take a pause
+dwa stop               # end the focus unit: take a break
 dwa unit               # start the next focus unit
-dwa extend 10          # the running unit, or the pause, 10 minutes more (-10: fewer)
+dwa pause              # stop the clock of the running unit, or of the break (a call, a colleague)
+dwa resume             # go on with it where it stood
+dwa extend 10          # the running unit, or the break, 10 minutes more (-10: fewer)
 dwa move --goal "Verify assumption 2 on a real trace" --result "Found all three"
-                       # end active focus and start the next one, carrying unit/pause over
+                       # end active focus and start the next one, carrying unit/break over
 dwa delegate --goal "Draft regression test for #14" --brief "Write a test covering ..."
                        # start a background session and open an agent window (or --no-agent; --model sonnet)
 dwa go 2               # show session 2's window in tmux/psmux, resuming its agent if closed
@@ -37,14 +39,18 @@ dwa status             # the state in one line; --json for scripts and agents
 dwa                    # the terminal interface
 ```
 
-- A focus unit runs until you end it. After 45 minutes (`dwa config set due-length 50`) a pause
+- A focus unit runs until you end it. After 45 minutes (`dwa config set due-length 50`) a break
   is due: dwa says so, and alerts once (a bell, and an OS pop-up), but never ends it for you.
-  After a 10-minute pause (`dwa config set pause-length 15`) dwa says that too, without an
-  alert. `dwa extend <minutes>` gives the one unit or pause more time, or less. Background work
+  After a 10-minute break (`dwa config set break-length 15`) dwa says that too, without an
+  alert. `dwa extend <minutes>` gives the one unit or break more time, or less. Background work
   never alerts.
+- `dwa pause` stops the clock of the running unit, or of the break, when something interrupts
+  you; `dwa resume` goes on with it at the length it had. Paused time counts neither as focus nor
+  as rest, nothing is due or over while paused, and `dwa stop`, `dwa unit` and `dwa end` end a
+  pause with what they end.
 - `dwa move` ends the active focus session and starts the next one, keeping the running unit or
-  pause going (a unit counts for whichever focus session it ran longest in, or the later on a
-  tie). `--parent <id>` starts or moves on from a past session or an active background session
+  break going, paused or not (a unit counts for whichever focus session it ran longest in, or the
+  later on a tie). `--parent <id>` starts or moves on from a past session or an active background session
   (ending it and taking its folder, project and agent session by default).
 - A background session counts one **background unit** on the day its result is recorded, beside
   your daily focus-unit target (never towards it).
@@ -70,15 +76,15 @@ dwa                    # the terminal interface
 ## The terminal interface
 
 `s` start · `b` delegate · `m` move on / take up selected · `x` end selected background session ·
-`Enter` go to selected session's window · `↑` `↓` select session · `space` pause or start next
-unit · `e` end focus · `+` `-` extend unit or pause by 5 minutes · `r` add a result · `z` quiet
-for an hour · `d` today's domains · `q` quit.
+`Enter` go to selected session's window · `↑` `↓` select session · `space` take a break or start
+next unit · `p` pause or resume · `e` end focus · `+` `-` extend unit or break by 5 minutes ·
+`r` add a result · `z` quiet for an hour · `d` today's domains · `q` quit.
 It reads the state every second, so it shows what other panes and agents did.
 
-When a focus unit is due, a splash fills the pane: `space` takes the pause, `+` gives 5 minutes
-more. When the pause is over: `space` starts the next unit, `e` ends the session, `+` gives 5
-minutes more. Any other key closes it until the unit's or the pause's time changes. During a pause
-or a splash, background sessions are hidden.
+When a focus unit is due, a splash fills the pane: `space` takes the break, `+` gives 5 minutes
+more. When the break is over: `space` starts the next unit, `e` ends the session, `+` gives 5
+minutes more. Any other key closes it until the unit's or the break's time changes. During a break
+or a splash, background sessions are hidden. A paused unit or break shows `⏸`, and no splash.
 
 `d` opens the domains menu over the right of the pane; it is open while no focus session runs. In
 it, `↑` `↓` pick a domain, `+` `-` change its target for today, and `Enter` puts the project in a
@@ -125,7 +131,7 @@ set -g bell-action other
 
 The repository is a plugin marketplace. Its plugin `dwa` (in [`claude/`](claude)) adds:
 
-- the `/dwa:session` skill: Claude starts, moves on, delegates (with a brief you accept), pauses, ends
+- the `/dwa:session` skill: Claude starts, moves on, delegates (with a brief you accept), stops a unit, pauses, ends
   and reviews sessions with the same commands, always using your own goal and result
   (`spec/agent.medl`);
 - hooks for `SessionStart` (minimal session context and agent session id), `UserPromptSubmit`

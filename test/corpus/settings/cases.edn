@@ -6,13 +6,13 @@
            {:at "2026-12-03T09:46:00Z" :run ["status" "--json"] :json-has {"focus" {"unit" {"minutes" 46 "due" false "due_minutes" 0}}}}
            {:at "2026-12-03T09:53:00Z" :run ["status" "--json"] :json-has {"focus" {"unit" {"minutes" 53 "due" true "due_minutes" 3}}}}]}
 
-  {:name "pause-length-set"
+  {:name "break-length-set"
    :satisfy [dwa/setting-set]
-   :steps [{:at "2026-12-03T08:00:00Z" :run ["config" "set" "pause-length" "15"]}
+   :steps [{:at "2026-12-03T08:00:00Z" :run ["config" "set" "break-length" "15"]}
            {:at "2026-12-03T09:00:00Z" :run ["start" "--goal" "G"]}
            {:at "2026-12-03T09:45:00Z" :run ["stop"]}
-           {:at "2026-12-03T09:59:00Z" :run ["status" "--json"] :json-has {"focus" {"pause" {"minutes" 14 "over" false "over_minutes" 0}}}}
-           {:at "2026-12-03T10:03:00Z" :run ["status" "--json"] :json-has {"focus" {"pause" {"minutes" 18 "over" true "over_minutes" 3}}}}]}
+           {:at "2026-12-03T09:59:00Z" :run ["status" "--json"] :json-has {"focus" {"break" {"minutes" 14 "over" false "over_minutes" 0}}}}
+           {:at "2026-12-03T10:03:00Z" :run ["status" "--json"] :json-has {"focus" {"break" {"minutes" 18 "over" true "over_minutes" 3}}}}]}
 
   {:name "day-start-set"
    :satisfy [dwa/setting-set dwa/setting-defaults domain/unit-count]
@@ -26,11 +26,14 @@
    :satisfy [dwa/cmd-exit dwa/cmd-atomic]
    :steps [{:at "2026-12-03T08:00:00Z" :run ["config" "set" "due-length" "soon"] :exit :fail :err? true}
            {:run ["config" "set" "day-start" "25"] :exit :fail}
-           {:run ["config" "set" "pause-length" "0"] :exit :fail :err? true}
+           {:run ["config" "set" "break-length" "0"] :exit :fail :err? true}
+           ;; the rest between units is a break: `pause-length` is no setting
+           {:run ["config" "set" "pause-length" "15"] :exit :fail :err? true}
+           {:run ["config" "get" "pause-length"] :exit :fail :err? true}
            {:at "2026-12-03T09:00:00Z" :run ["start" "--goal" "G"]}
            {:at "2026-12-03T09:45:00Z" :run ["status" "--json"] :json-has {"focus" {"unit" {"due" true}}}}
            {:run ["stop"]}
-           {:at "2026-12-03T09:55:00Z" :run ["status" "--json"] :json-has {"focus" {"pause" {"over" true}}}}]}
+           {:at "2026-12-03T09:55:00Z" :run ["status" "--json"] :json-has {"focus" {"break" {"over" true}}}}]}
 
   {:name "target-set-for-every-day"
    :satisfy [domain/target-set status/status-json]

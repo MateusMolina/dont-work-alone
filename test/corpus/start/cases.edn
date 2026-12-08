@@ -12,7 +12,7 @@
            {:at "2026-12-03T09:10:00Z" :run ["status" "--json"]
             :json {"focus" {"id" 1 "parent" nil "goal" "G" "domain" nil "project" nil "task" nil
                             "folder" "{root}/_" "branch" nil "agent" nil
-                            "units" 1 "unit" {"minutes" 10 "extension" 0 "due" false "due_minutes" 0} "pause" nil}
+                            "units" 1 "unit" {"minutes" 10 "extension" 0 "due" false "due_minutes" 0 "paused" false "paused_minutes" 0} "break" nil}
                    "background" []
                    "today" [{"domain" nil "strategy" nil "done" 0 "sessions" [0] "background" 0 "target" nil "last_day" nil}]
                    "awaiting_result" [] "quiet_until" nil}}]}

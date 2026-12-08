@@ -18,25 +18,24 @@ fn progress(st: &StatusView, domain: Option<&str>) -> Option<String> {
     Some(s)
 }
 
-/// `● work 32:10 · 1/4 · goal`, `! pause due +03:12 · ...`, `‖ pause · ...`, or today's progress.
+/// `● work 32:10 · 1/4 · goal`, `! break due +03:12 · ...`, `‖ break 04:10 · ...`, `⏸ work
+/// 20:00 paused 05:00 · ...` (or `⏸ break ...`), or today's progress.
 pub fn render(st: &StatusView) -> String {
-    let pausing = st.focus.as_ref().is_some_and(|f| f.running.is_none());
+    let in_break = st.focus.as_ref().is_some_and(|f| f.running.is_none());
     let mut out = match &st.focus {
         Some(f) => {
             let prog = progress(st, f.session.domain.as_deref()).map(|p| format!(" · {p}")).unwrap_or_default();
             let goal = format!(" · {}", f.session.goal);
-            match f.running {
-                Some(r) if r.due => format!("! pause due +{}", fmt_clock(r.due_for)) + &prog + &goal,
-                Some(r) => {
-                    format!("● {}{}", f.session.domain.as_deref().map(|d| format!("{d} ")).unwrap_or_default(), fmt_clock(r.length))
-                        + &prog
-                        + &goal
-                }
-                None => match f.pause {
-                    Some(p) if p.over => format!("! pause over +{}", fmt_clock(p.over_for)) + &prog + &goal,
-                    Some(p) => format!("‖ pause {}", fmt_clock(p.length)) + &prog + &goal,
-                    None => "‖ pause".to_string() + &prog + &goal,
-                },
+            let domain = f.session.domain.as_deref().map(|d| format!("{d} ")).unwrap_or_default();
+            let paused = |secs: i64| format!(" paused {}", fmt_clock(secs));
+            match (f.running, f.brk) {
+                (Some(r), _) if r.paused.is_some() => format!("⏸ {domain}{}", fmt_clock(r.length)) + &paused(r.paused_for) + &prog + &goal,
+                (Some(r), _) if r.due => format!("! break due +{}", fmt_clock(r.due_for)) + &prog + &goal,
+                (Some(r), _) => format!("● {domain}{}", fmt_clock(r.length)) + &prog + &goal,
+                (None, Some(b)) if b.paused.is_some() => format!("⏸ break {}", fmt_clock(b.length)) + &paused(b.paused_for) + &prog + &goal,
+                (None, Some(b)) if b.over => format!("! break over +{}", fmt_clock(b.over_for)) + &prog + &goal,
+                (None, Some(b)) => format!("‖ break {}", fmt_clock(b.length)) + &prog + &goal,
+                (None, None) => "‖ break".to_string() + &prog + &goal,
             }
         }
         None => {
@@ -53,7 +52,7 @@ pub fn render(st: &StatusView) -> String {
             s
         }
     };
-    if !pausing && !st.background.is_empty() {
+    if !in_break && !st.background.is_empty() {
         out.push_str(&format!(" · {} bg", st.background.len()));
     }
     if st.quiet_until.is_some() {

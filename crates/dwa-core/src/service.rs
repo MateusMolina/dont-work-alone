@@ -1,7 +1,7 @@
 //! What every command does (spec/*.medl). Frontends parse and print; this decides.
 
 use crate::model::*;
-use crate::store::{Claim, Extended, Store};
+use crate::store::{Claim, Extended, Pausing, Store};
 use crate::time::{rfc3339, Clock, Day, Ts};
 use crate::{Error, Result};
 use chrono::NaiveDate;
@@ -12,8 +12,8 @@ use std::collections::{BTreeMap, BTreeSet};
 pub mod keys {
     /// Minutes a focus unit is meant to last (@session/due-length).
     pub const DUE_LENGTH: &str = "due-length";
-    /// Minutes a pause is meant to last (@session/pause-length).
-    pub const PAUSE_LENGTH: &str = "pause-length";
+    /// Minutes a break is meant to last (@session/break-length).
+    pub const BREAK_LENGTH: &str = "break-length";
     /// Hour (0-23) at which a day starts.
     pub const DAY_START: &str = "day-start";
     /// End of the quiet span (internal, set by `dwa quiet`).
@@ -21,7 +21,7 @@ pub mod keys {
     /// The default agent kind (@workspace/agent-kind-set).
     pub const AGENT: &str = "agent";
     /// The settings that hold a whole number.
-    pub const USER: &[&str] = &[DUE_LENGTH, PAUSE_LENGTH, DAY_START];
+    pub const USER: &[&str] = &[DUE_LENGTH, BREAK_LENGTH, DAY_START];
     /// The agent kind dwa knows until the person sets others (@workspace/agent-kind-default).
     pub const CLAUDE: &str = "claude";
 
@@ -29,7 +29,7 @@ pub mod keys {
     pub fn default_of(key: &str) -> Option<&'static str> {
         match key {
             DUE_LENGTH => Some("45"),
-            PAUSE_LENGTH => Some("10"),
+            BREAK_LENGTH => Some("10"),
             DAY_START => Some("4"),
             AGENT => Some(CLAUDE),
             "agent.claude.open" => Some("claude --session-id {id} --model={model} {brief}"),
@@ -80,27 +80,37 @@ pub struct Start {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct UnitView {
     pub unit: Unit,
+    /// Its length in seconds, its pauses left out (@session/focus-unit).
     pub length: i64,
     /// Seconds it is meant to last: the due length plus its extension.
     pub meant: i64,
-    /// @session/due: its length is at least the due length plus its extension.
+    /// @session/due: not paused, and its length is at least the due length plus its extension.
     pub due: bool,
     /// Seconds by which its length exceeds the due length plus its extension (0 when not due).
     pub due_for: i64,
+    /// The pause of it that lasts (@session/pause).
+    pub paused: Option<Pause>,
+    /// The length in seconds of that pause, or 0.
+    pub paused_for: i64,
 }
 
-/// The pause (@session/pause): after the latest ended unit, while a focus session is active.
+/// The break (@session/break): after the latest ended unit, while a focus session is active.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct PauseView {
-    /// The unit it follows; its `pause_extension` is the pause's extension.
+pub struct BreakView {
+    /// The unit it follows; its `break_extension` is the break's extension.
     pub after: Unit,
+    /// Its length in seconds, its pauses left out.
     pub length: i64,
-    /// Seconds it is meant to last: the pause length plus its extension.
+    /// Seconds it is meant to last: the break length plus its extension.
     pub meant: i64,
-    /// @session/over: its length is at least the pause length plus its extension.
+    /// @session/over: not paused, and its length is at least the break length plus its extension.
     pub over: bool,
-    /// Seconds by which its length exceeds the pause length plus its extension (0 when not over).
+    /// Seconds by which its length exceeds the break length plus its extension (0 when not over).
     pub over_for: i64,
+    /// The pause of it that lasts (@session/pause).
+    pub paused: Option<Pause>,
+    /// The length in seconds of that pause, or 0.
+    pub paused_for: i64,
 }
 
 /// An active session and the agent session it refers to (@status/status-session).
@@ -118,8 +128,8 @@ pub struct FocusView {
     /// The units counted as its own, the running one as if it ended now (@session/unit-session).
     pub units: usize,
     pub running: Option<UnitView>,
-    /// `None` while a unit runs.
-    pub pause: Option<PauseView>,
+    /// The break; `None` while a unit runs.
+    pub brk: Option<BreakView>,
 }
 
 /// A domain's current day (@status/status-today); `domain: None` is no domain.
@@ -175,13 +185,14 @@ fn minutes(secs: i64) -> i64 {
 }
 
 /// The focus session a unit counts as one of: the one it ran longest in, the later of them on
-/// a tie (@session/unit-session). `focus` must hold every focus session the unit touches.
-pub fn owner<'a>(u: &Unit, focus: &'a [Session], now: Ts) -> Option<&'a Session> {
+/// a tie (@session/unit-session), its pauses no moments of it. `focus` must hold every focus
+/// session the unit touches, and `pauses` every pause within it.
+pub fn owner<'a>(u: &Unit, focus: &'a [Session], pauses: &[Pause], now: Ts) -> Option<&'a Session> {
     let end = u.ended_at.unwrap_or(now);
     focus
         .iter()
         .filter(|s| s.kind == Kind::Focus && s.started_at <= end && s.ended_at.map_or(true, |e| e >= u.started_at))
-        .max_by_key(|s| (u.within(s, now), s.started_at, s.id))
+        .max_by_key(|s| (u.within(s, pauses, now), s.started_at, s.id))
 }
 
 impl<S: Store> Service<S> {
@@ -253,7 +264,7 @@ impl<S: Store> Service<S> {
         if let Some(v) = value {
             let n: u32 = v.trim().parse().map_err(|_| Error::invalid(format!("{key} must be a whole number, not '{v}'")))?;
             match key {
-                keys::DUE_LENGTH | keys::PAUSE_LENGTH if n == 0 => return Err(Error::invalid(format!("{key} must be at least 1 minute"))),
+                keys::DUE_LENGTH | keys::BREAK_LENGTH if n == 0 => return Err(Error::invalid(format!("{key} must be at least 1 minute"))),
                 keys::DAY_START if n > 23 => return Err(Error::invalid("day-start must be an hour from 0 to 23")),
                 _ => {}
             }
@@ -266,8 +277,8 @@ impl<S: Store> Service<S> {
         Ok(i64::from(self.setting(keys::DUE_LENGTH)?.parse::<u32>().unwrap_or(45)))
     }
 
-    fn pause_minutes(&self) -> Result<i64> {
-        Ok(i64::from(self.setting(keys::PAUSE_LENGTH)?.parse::<u32>().unwrap_or(10)))
+    fn break_minutes(&self) -> Result<i64> {
+        Ok(i64::from(self.setting(keys::BREAK_LENGTH)?.parse::<u32>().unwrap_or(10)))
     }
 
     fn day_start(&self) -> Result<u32> {
@@ -414,7 +425,7 @@ impl<S: Store> Service<S> {
         nonempty(a.goal.clone()).map(|_| ()).ok_or_else(|| Error::invalid("a session needs a goal (--goal)"))
     }
 
-    /// @session/unit-start, @session/unit-one
+    /// @session/unit-start, @session/unit-one, @session/pause-end
     pub fn start_unit(&self) -> Result<Unit> {
         match self.store.start_unit(self.now())? {
             Claim::Done(u) => Ok(u),
@@ -423,9 +434,28 @@ impl<S: Store> Service<S> {
         }
     }
 
-    /// @session/unit-stop
-    pub fn stop_unit(&self) -> Result<Unit> {
-        self.store.end_unit(self.now())?.ok_or_else(|| Error::invalid("no focus unit is running"))
+    /// @session/unit-stop, @session/pause-end: the unit ended, and its length in seconds.
+    pub fn stop_unit(&self) -> Result<(Unit, i64)> {
+        let u = self.store.end_unit(self.now())?.ok_or_else(|| Error::invalid("no focus unit is running"))?;
+        let end = u.ended_at.unwrap_or(self.now());
+        let pauses = self.store.pauses_between(u.started_at, end.saturating_add(1))?;
+        Ok((u, u.length(&pauses, end)))
+    }
+
+    /// `dwa pause`: @session/pause-start, @session/pause-one.
+    pub fn pause(&self) -> Result<Pausing> {
+        match self.store.start_pause(self.now())? {
+            Pausing::Idle => Err(Error::invalid("no focus session is active (dwa start)")),
+            Pausing::Lasting(p) => {
+                Err(Error::invalid(format!("paused already, for {} min (dwa resume goes on)", minutes(p.length(self.now())))))
+            }
+            done => Ok(done),
+        }
+    }
+
+    /// `dwa resume`: @session/pause-resume, @session/pause-resume-none. The pause it ended.
+    pub fn resume(&self) -> Result<Pause> {
+        self.store.end_pause(self.now())?.ok_or_else(|| Error::invalid("nothing is paused"))
     }
 
     /// `dwa end [--session <id>]`: @session/end, @session/end-session, @session/end-result
@@ -469,7 +499,7 @@ impl<S: Store> Service<S> {
             .parse::<i32>()
             .map_err(|_| Error::invalid(format!("extend takes a whole number of minutes, not '{minutes}'")))?
             .into();
-        match self.store.extend(m, self.due_minutes()?, self.pause_minutes()?)? {
+        match self.store.extend(m, self.due_minutes()?, self.break_minutes()?)? {
             Extended::Idle => Err(Error::invalid("no focus session is active")),
             Extended::TooShort => Err(Error::invalid("that would leave less than a minute")),
             done => Ok(done),
@@ -614,37 +644,45 @@ impl<S: Store> Service<S> {
         s.agent_session.as_deref().map(|a| self.store.agent(a)).transpose().map(Option::flatten)
     }
 
-    /// The units that touch `[from, to]`, and every focus session they touch.
-    fn units_and_owners(&self, from: Ts, to: Ts) -> Result<(Vec<Unit>, Vec<Session>)> {
+    /// The units that touch `[from, to]`, every focus session they touch, and every pause within them.
+    fn units_and_owners(&self, from: Ts, to: Ts) -> Result<(Vec<Unit>, Vec<Session>, Vec<Pause>)> {
         let now = self.now();
         let units = self.store.units_between(from, to.saturating_add(1))?;
         let lo = units.iter().map(|u| u.started_at).min().unwrap_or(from);
         let hi = units.iter().map(|u| u.ended_at.unwrap_or(now)).max().unwrap_or(to);
-        Ok((units, self.store.focus_sessions_between(lo, hi)?))
+        Ok((units, self.store.focus_sessions_between(lo, hi)?, self.store.pauses_between(lo, hi.saturating_add(1))?))
     }
 
     pub fn focus(&self) -> Result<Option<FocusView>> {
         let Some(session) = self.store.active_focus()? else { return Ok(None) };
         let now = self.now();
-        let (due, pause) = (self.due_minutes()?, self.pause_minutes()?);
-        let running = self.store.running_unit()?.map(|u| {
-            let length = u.length(now);
-            let meant = (due + u.extension) * 60;
-            UnitView { unit: u, length, meant, due: length >= meant, due_for: (length - meant).max(0) }
-        });
-        let pause = match running {
-            Some(_) => None,
-            None => self.store.last_ended_unit()?.map(|u| {
-                let ended = u.ended_at.unwrap_or(now);
-                let length = (now - ended).max(0);
-                let meant = (pause + u.pause_extension) * 60;
-                PauseView { after: u, length, meant, over: length >= meant, over_for: (length - meant).max(0) }
-            }),
+        let (due, brk) = (self.due_minutes()?, self.break_minutes()?);
+        let lasting = self.store.lasting_pause()?;
+        let paused_for = lasting.map_or(0, |p| p.length(now));
+        let running = match self.store.running_unit()? {
+            Some(u) => {
+                let length = u.length(&self.store.pauses_between(u.started_at, now.saturating_add(1))?, now);
+                let meant = (due + u.extension) * 60;
+                let due = lasting.is_none() && length >= meant;
+                Some(UnitView { unit: u, length, meant, due, due_for: if due { length - meant } else { 0 }, paused: lasting, paused_for })
+            }
+            None => None,
         };
-        let (units, focus) = self.units_and_owners(session.started_at, now)?;
-        let own = units.iter().filter(|u| owner(u, &focus, now).is_some_and(|o| o.id == session.id)).count();
+        let brk = match (running, self.store.last_ended_unit()?) {
+            (None, Some(u)) => {
+                let ended = u.ended_at.unwrap_or(now);
+                let paused = paused_within(&self.store.pauses_between(ended, now.saturating_add(1))?, ended, now, now);
+                let length = ((now - ended) - paused).max(0);
+                let meant = (brk + u.break_extension) * 60;
+                let over = lasting.is_none() && length >= meant;
+                Some(BreakView { after: u, length, meant, over, over_for: if over { length - meant } else { 0 }, paused: lasting, paused_for })
+            }
+            _ => None,
+        };
+        let (units, focus, pauses) = self.units_and_owners(session.started_at, now)?;
+        let own = units.iter().filter(|u| owner(u, &focus, &pauses, now).is_some_and(|o| o.id == session.id)).count();
         let agent = self.agent_of(&session)?;
-        Ok(Some(FocusView { session, agent, units: own, running, pause }))
+        Ok(Some(FocusView { session, agent, units: own, running, brk }))
     }
 
     pub fn background(&self) -> Result<Vec<SessionView>> {
@@ -678,9 +716,9 @@ impl<S: Store> Service<S> {
 
         // Per domain: (focus session's start, id) -> its units that count today.
         let mut groups: BTreeMap<Option<String>, BTreeMap<(Ts, Id), u32>> = BTreeMap::new();
-        let (units, focus) = self.units_and_owners(day.start, now.min(end))?;
+        let (units, focus, pauses) = self.units_and_owners(day.start, now.min(end))?;
         for u in units.iter().filter(|u| !u.is_running() && u.started_at >= day.start && u.started_at < end) {
-            if let Some(o) = owner(u, &focus, now) {
+            if let Some(o) = owner(u, &focus, &pauses, now) {
                 *groups.entry(o.domain.clone()).or_default().entry((o.started_at, o.id)).or_default() += 1;
             }
         }
@@ -758,14 +796,28 @@ impl<S: Store> Service<S> {
         let focus = st.focus.as_ref().map(|f| {
             let mut m = self.session_json(&f.session, &f.agent);
             let unit = f.running.map(|r| {
-                json!({"minutes": minutes(r.length), "extension": r.unit.extension, "due": r.due, "due_minutes": minutes(r.due_for)})
+                json!({
+                    "minutes": minutes(r.length),
+                    "extension": r.unit.extension,
+                    "due": r.due,
+                    "due_minutes": minutes(r.due_for),
+                    "paused": r.paused.is_some(),
+                    "paused_minutes": minutes(r.paused_for),
+                })
             });
-            let pause = f.pause.map(|p| {
-                json!({"minutes": minutes(p.length), "extension": p.after.pause_extension, "over": p.over, "over_minutes": minutes(p.over_for)})
+            let brk = f.brk.map(|b| {
+                json!({
+                    "minutes": minutes(b.length),
+                    "extension": b.after.break_extension,
+                    "over": b.over,
+                    "over_minutes": minutes(b.over_for),
+                    "paused": b.paused.is_some(),
+                    "paused_minutes": minutes(b.paused_for),
+                })
             });
             m.insert("units".into(), json!(f.units));
             m.insert("unit".into(), unit.unwrap_or(Value::Null));
-            m.insert("pause".into(), pause.unwrap_or(Value::Null));
+            m.insert("break".into(), brk.unwrap_or(Value::Null));
             Value::Object(m)
         });
         let background: Vec<Value> = st.background.iter().map(|b| Value::Object(self.session_json(&b.session, &b.agent))).collect();
@@ -806,10 +858,10 @@ impl<S: Store> Service<S> {
             }
             let (mut units, mut secs) = (0, 0);
             if s.kind == Kind::Focus {
-                let (us, focus) = self.units_and_owners(s.started_at, until)?;
+                let (us, focus, pauses) = self.units_and_owners(s.started_at, until)?;
                 for u in us.iter().filter(|u| !u.is_running()) {
-                    secs += u.within(&s, now);
-                    units += usize::from(owner(u, &focus, now).is_some_and(|o| o.id == s.id));
+                    secs += u.within(&s, &pauses, now);
+                    units += usize::from(owner(u, &focus, &pauses, now).is_some_and(|o| o.id == s.id));
                 }
             }
             out.push(json!({
@@ -839,11 +891,11 @@ impl<S: Store> Service<S> {
         let now = self.now();
         // Per project: the project, its seconds, its background units and its tasks; no project last.
         let mut by: BTreeMap<Key, (Option<String>, i64, u32, Tasks)> = BTreeMap::new();
-        let (units, focus) = self.units_and_owners(start, end)?;
+        let (units, focus, pauses) = self.units_and_owners(start, end)?;
         for u in units.iter().filter(|u| !u.is_running() && u.started_at >= start && u.started_at < end) {
-            let own = owner(u, &focus, now).map(|o| o.id);
+            let own = owner(u, &focus, &pauses, now).map(|o| o.id);
             for s in &focus {
-                let len = u.within(s, now);
+                let len = u.within(s, &pauses, now);
                 if len == 0 && own != Some(s.id) {
                     continue;
                 }
@@ -901,13 +953,33 @@ mod tests {
     #[test]
     fn a_unit_is_owned_by_the_session_it_ran_longest_in_the_later_on_a_tie() {
         let focus = [s(1, 0, Some(100)), s(2, 100, Some(300)), s(3, 300, None)];
-        assert_eq!(owner(&u(50, Some(120)), &focus, 1000).map(|o| o.id), Some(1));
-        assert_eq!(owner(&u(80, Some(130)), &focus, 1000).map(|o| o.id), Some(2));
-        assert_eq!(owner(&u(50, Some(150)), &focus, 1000).map(|o| o.id), Some(2), "50 and 50: the later");
-        assert_eq!(owner(&u(290, None), &focus, 400).map(|o| o.id), Some(3), "running: to the present");
-        assert_eq!(owner(&u(100, Some(100)), &focus, 1000).map(|o| o.id), Some(2), "no length: the later it touches");
-        assert_eq!(u(50, Some(150)).within(&focus[0], 1000), 50);
-        assert_eq!(u(290, None).within(&focus[2], 400), 100);
+        assert_eq!(owner(&u(50, Some(120)), &focus, &[], 1000).map(|o| o.id), Some(1));
+        assert_eq!(owner(&u(80, Some(130)), &focus, &[], 1000).map(|o| o.id), Some(2));
+        assert_eq!(owner(&u(50, Some(150)), &focus, &[], 1000).map(|o| o.id), Some(2), "50 and 50: the later");
+        assert_eq!(owner(&u(290, None), &focus, &[], 400).map(|o| o.id), Some(3), "running: to the present");
+        assert_eq!(owner(&u(100, Some(100)), &focus, &[], 1000).map(|o| o.id), Some(2), "no length: the later it touches");
+        assert_eq!(u(50, Some(150)).within(&focus[0], &[], 1000), 50);
+        assert_eq!(u(290, None).within(&focus[2], &[], 400), 100);
+    }
+
+    fn p(start: Ts, end: Option<Ts>) -> Pause {
+        Pause { id: 1, started_at: start, ended_at: end }
+    }
+
+    #[test]
+    fn a_pause_is_no_moment_of_the_unit() {
+        // Paused from 60 to 90, and again from 130 to the present.
+        let pauses = [p(60, Some(90)), p(130, None)];
+        assert_eq!(u(0, None).length(&pauses, 150), 150 - 30 - 20);
+        assert_eq!(u(0, Some(120)).length(&pauses, 150), 90);
+        assert_eq!(paused_within(&pauses, 70, 140, 150), 20 + 10);
+        // 60 of the unit's moments in session 1 (0..80 less 60..80), 30 in session 2 (80..120 less 80..90).
+        let focus = [s(1, 0, Some(80)), s(2, 80, None)];
+        assert_eq!(u(0, Some(120)).within(&focus[0], &pauses, 150), 60);
+        assert_eq!(u(0, Some(120)).within(&focus[1], &pauses, 150), 30);
+        assert_eq!(owner(&u(0, Some(120)), &focus, &pauses, 150).map(|o| o.id), Some(1));
+        // Paused from 10 to 70 instead: 20 in session 1 against 40 in session 2.
+        assert_eq!(owner(&u(0, Some(120)), &focus, &[p(10, Some(70))], 150).map(|o| o.id), Some(2));
     }
 
     #[test]

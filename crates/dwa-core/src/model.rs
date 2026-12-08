@@ -108,8 +108,8 @@ pub struct Unit {
     pub ended_at: Option<Ts>,
     /// Minutes added to the time it is meant to last (@session/extension).
     pub extension: i64,
-    /// Minutes added to the time the pause after it is meant to last.
-    pub pause_extension: i64,
+    /// Minutes added to the time the break after it is meant to last.
+    pub break_extension: i64,
     /// How many times `dwa extend` changed either extension: a pane shows a splash it closed
     /// again once this moves (@tui/splash-hold).
     pub extended: i64,
@@ -120,17 +120,48 @@ impl Unit {
         self.ended_at.is_none()
     }
 
-    /// Its length in seconds: to its end, or to `now` while it runs.
+    /// Its length in seconds: from its start to its end, or to `now` while it runs, less the
+    /// moments of `pauses` (@session/focus-unit).
+    pub fn length(&self, pauses: &[Pause], now: Ts) -> i64 {
+        let end = self.ended_at.unwrap_or(now);
+        ((end - self.started_at) - paused_within(pauses, self.started_at, end, now)).max(0)
+    }
+
+    /// The seconds of it, ended at `now` while it runs, that belong to `s`: its moments, so
+    /// none of `pauses`, while `s` is active.
+    pub fn within(&self, s: &Session, pauses: &[Pause], now: Ts) -> i64 {
+        let end = self.ended_at.unwrap_or(now);
+        let s_end = s.ended_at.unwrap_or(now.max(end));
+        let (from, to) = (self.started_at.max(s.started_at), end.min(s_end));
+        ((to - from) - paused_within(pauses, from, to, now)).max(0)
+    }
+}
+
+/// A span within a focus unit or a break that its length leaves out (@session/pause). It ends
+/// when they end (@session/pause-end), and a unit and a break never overlap, so it records
+/// neither: whatever it falls in is what it pauses.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Pause {
+    pub id: Id,
+    pub started_at: Ts,
+    /// `None` while it lasts.
+    pub ended_at: Option<Ts>,
+}
+
+impl Pause {
+    pub fn lasts(&self) -> bool {
+        self.ended_at.is_none()
+    }
+
+    /// Its length in seconds: to its end, or to `now` while it lasts.
     pub fn length(&self, now: Ts) -> i64 {
         (self.ended_at.unwrap_or(now) - self.started_at).max(0)
     }
+}
 
-    /// The seconds of it, ended at `now` while it runs, that belong to `s`.
-    pub fn within(&self, s: &Session, now: Ts) -> i64 {
-        let end = self.ended_at.unwrap_or(now);
-        let s_end = s.ended_at.unwrap_or(now.max(end));
-        (end.min(s_end) - self.started_at.max(s.started_at)).max(0)
-    }
+/// The seconds of `pauses`, a lasting one up to `now`, that fall within `[from, to)`.
+pub fn paused_within(pauses: &[Pause], from: Ts, to: Ts, now: Ts) -> i64 {
+    pauses.iter().map(|p| (p.ended_at.unwrap_or(now).min(to) - p.started_at.max(from)).max(0)).sum()
 }
 
 /// What an agent session is doing (@workspace/agent-state).
