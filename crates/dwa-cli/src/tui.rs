@@ -324,7 +324,7 @@ impl App {
             Ask::DelegateBrief { goal, task, folder } => {
                 let folder = (!folder.is_empty()).then_some(folder);
                 let brief = (!text.is_empty()).then_some(text);
-                let r = cmd::delegate(&self.svc, Some(goal), brief, None, Some(task), folder, None, None, false);
+                let r = cmd::delegate(&self.svc, Some(goal), brief, None, Some(task), folder, None, None, None, false);
                 self.done_anyhow(r, |s| format!("session {}: {}", s.id, s.goal));
             }
             Ask::MoveGoal { .. } if text.is_empty() => self.flash = "✗ a session needs a goal".into(),

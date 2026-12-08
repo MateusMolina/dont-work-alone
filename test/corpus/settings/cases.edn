@@ -46,7 +46,7 @@
   {:name "agent-kind-defaults-and-settings"
    :satisfy [workspace/agent-kind-default workspace/agent-kind-set workspace/agent-kind-missing dwa/cmd-exit dwa/cmd-atomic]
    :steps [{:at "2026-12-03T09:00:00Z" :run ["config" "get" "agent"] :out-has "claude"}
-           {:run ["config" "get" "agent.claude.open"] :out-has "claude --session-id {id} {brief}"}
+           {:run ["config" "get" "agent.claude.open"] :out-has "claude --session-id {id} --model={model} {brief}"}
            {:run ["config" "get" "agent.claude.resume"] :out-has "claude --resume {id}"}
            {:run ["config" "set" "agent.codex.open" "codex --id {id} {brief}"]}
            {:run ["config" "set" "agent.codex.resume" "codex --resume {id}"]}

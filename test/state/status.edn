@@ -39,7 +39,7 @@
          ["spec/session.medl" :session] "sha256:cdfe79562f1eb4e8dec136c9186d0e8ecca91fbc13e2e084aadfacd7a5256601"
          ["spec/session.medl" :session-id] "sha256:b494878bb1289498fec17a048ef5dd856a5473aa1178603be346d4b47ab7c165"
          ["spec/status.medl" :status-json] "sha256:b49eca1d13bf3d218c526cf047868842b1102b9417a96f657d373ffbf917fbf7"
-         ["spec/workspace.medl" :agent-kind] "sha256:3f352f152ab9208b520cd8ed416511e6478359b53993646770701b7d6468e905"
+         ["spec/workspace.medl" :agent-kind] "sha256:02bea4e121a75eeaf30dc08ef0cdab9b4bab770cb40178cd5428dc87197fcf3b"
          ["spec/workspace.medl" :agent-session] "sha256:11ebf47cb3803bff8b80e4d498bc8e548f4aed72568e8f7e4d99fe6f78d2367c"
          ["spec/workspace.medl" :agent-state] "sha256:5eccfd537524d874cf86c008f43e2adc65c1f8679dc55e15ad1f9cc29a0c74f1"}}
 

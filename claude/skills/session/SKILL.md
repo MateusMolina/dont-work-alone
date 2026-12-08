@@ -45,6 +45,7 @@ This skill implements `spec/agent.medl` of dont-work-alone; each rule names its 
   1. Ask for the person's goal in their own words (`agent-ask-goal`).
   2. If the folder is already recorded by an active session (check `dwa status --json`), offer to create a git worktree for the delegated work and delegate there (`--folder <path>`) (`agent-worktree`).
   3. You may draft the `--brief` for the new agent from their goal and what you know of the project, but show the brief to the person first and run `dwa delegate` only once they accept it, changed as they ask (`agent-brief`).
+  4. To run the delegated agent on a given model, such as Sonnet, pass `--model <m>` (`--model sonnet`); without it the agent kind's own default runs.
 
 ## Commands
 
@@ -58,7 +59,7 @@ dwa status --json      # {focus: {id, parent, goal, domain, project, task, folde
                        #  awaiting_result: [{id, goal}], quiet_until: time | null}
 dwa start --goal "<goal>" [--parent <id>] [--result "<r>"] [--folder <dir>] [--project <p>] [--task <ref>] [--agent-session <id> --agent claude]
 dwa move --goal "<goal>" [--parent <id>] [--result "<r>"] [--folder <dir>] [--project <p>] [--task <ref>] [--agent-session <id> --agent claude]
-dwa delegate --goal "<goal>" [--brief "<brief>"] [--folder <dir>] [--project <p>] [--task <ref>] [--no-agent | --agent-session <id>] [--agent <kind>]
+dwa delegate --goal "<goal>" [--brief "<brief>"] [--folder <dir>] [--project <p>] [--task <ref>] [--no-agent | --agent-session <id>] [--agent <kind>] [--model <m>]
 dwa stop                                 # end the running focus unit
 dwa unit                                 # start the next focus unit
 dwa extend <minutes>                     # the running unit or pause, more (or negative: fewer) minutes

@@ -31,9 +31,12 @@ impl Window {
 
 /// Splits a command template at ASCII spaces outside double quotes, removes the quotes, and
 /// replaces `{id}` with `id` and `{brief}` with `brief` as one argument, dropping a bare
-/// `{brief}` token when there is no brief (@workspace/agent-kind-fill).
-pub fn fill(template: &str, id: &str, brief: Option<&str>) -> Vec<String> {
+/// `{brief}` token when there is no brief (@workspace/agent-kind-fill), and `{model}` with
+/// `model`, dropping every token that contains it when there is none
+/// (@workspace/agent-kind-fill-model).
+pub fn fill(template: &str, id: &str, brief: Option<&str>, model: Option<&str>) -> Vec<String> {
     let brief = brief.filter(|b| !b.is_empty());
+    let model = model.filter(|m| !m.is_empty());
     let mut tokens: Vec<String> = Vec::new();
     let mut cur = String::new();
     let mut in_quotes = false;
@@ -65,11 +68,19 @@ pub fn fill(template: &str, id: &str, brief: Option<&str>) -> Vec<String> {
         if tok == "{brief}" && brief.is_none() {
             continue;
         }
+        if model.is_none() && tok.contains("{model}") {
+            continue;
+        }
         let mut s = String::with_capacity(tok.len());
         let mut rest = tok.as_str();
         while !rest.is_empty() {
             if let Some(after) = rest.strip_prefix("{id}") {
                 s.push_str(id);
+                rest = after;
+            } else if let Some(after) = rest.strip_prefix("{model}") {
+                if let Some(m) = model {
+                    s.push_str(m);
+                }
                 rest = after;
             } else if let Some(after) = rest.strip_prefix("{brief}") {
                 if let Some(b) = brief {
@@ -206,19 +217,19 @@ mod tests {
     #[test]
     fn fill_splits_outside_quotes_and_substitutes_id_and_brief() {
         assert_eq!(
-            fill("claude --session-id {id} {brief}", "abc-1", Some("fix the bug")),
+            fill("claude --session-id {id} {brief}", "abc-1", Some("fix the bug"), None),
             vec!["claude", "--session-id", "abc-1", "fix the bug"]
         );
         assert_eq!(
-            fill("claude --session-id {id} {brief}", "abc-1", None),
+            fill("claude --session-id {id} {brief}", "abc-1", None, None),
             vec!["claude", "--session-id", "abc-1"]
         );
         assert_eq!(
-            fill("claude --session-id {id} {brief}", "abc-1", Some("")),
+            fill("claude --session-id {id} {brief}", "abc-1", Some(""), None),
             vec!["claude", "--session-id", "abc-1"]
         );
         assert_eq!(
-            fill("claude --resume {id}", "abc-1", None),
+            fill("claude --resume {id}", "abc-1", None, None),
             vec!["claude", "--resume", "abc-1"]
         );
     }
@@ -226,20 +237,38 @@ mod tests {
     #[test]
     fn fill_handles_quotes_spaces_and_does_not_reexpand_brief() {
         assert_eq!(
-            fill(r#"my-agent  --name "hello world"  --id={id}  {brief}"#, "u1", Some("check {id} now")),
+            fill(r#"my-agent  --name "hello world"  --id={id}  {brief}"#, "u1", Some("check {id} now"), None),
             vec!["my-agent", "--name", "hello world", "--id=u1", "check {id} now"]
         );
         assert_eq!(
-            fill(r#"agent "" "{brief}""#, "u1", None),
+            fill(r#"agent "" "{brief}""#, "u1", None, None),
             vec!["agent", ""]
         );
         assert_eq!(
-            fill(r#"agent --msg="hi {brief}""#, "u1", Some("there")),
+            fill(r#"agent --msg="hi {brief}""#, "u1", Some("there"), None),
             vec!["agent", "--msg=hi there"]
         );
         assert_eq!(
-            fill(r#"agent --msg="hi {brief}""#, "u1", None),
+            fill(r#"agent --msg="hi {brief}""#, "u1", None, None),
             vec!["agent", "--msg=hi "]
+        );
+    }
+
+    #[test]
+    fn fill_leaves_out_arguments_with_model_when_there_is_none() {
+        let open = "claude --session-id {id} --model={model} {brief}";
+        assert_eq!(
+            fill(open, "abc-1", Some("fix"), Some("sonnet")),
+            vec!["claude", "--session-id", "abc-1", "--model=sonnet", "fix"]
+        );
+        assert_eq!(
+            fill(open, "abc-1", Some("fix"), None),
+            vec!["claude", "--session-id", "abc-1", "fix"]
+        );
+        assert_eq!(fill(open, "abc-1", None, Some("")), vec!["claude", "--session-id", "abc-1"]);
+        assert_eq!(
+            fill("agent --model {model}", "u1", None, Some("opus")),
+            vec!["agent", "--model", "opus"]
         );
     }
 }

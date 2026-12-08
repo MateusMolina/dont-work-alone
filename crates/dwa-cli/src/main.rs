@@ -117,6 +117,9 @@ pub enum Cmd {
         /// The agent kind (default: `config get agent`)
         #[arg(long)]
         agent: Option<String>,
+        /// The model the agent runs on, such as `sonnet` (fills `{model}` in the open command)
+        #[arg(long, short)]
+        model: Option<String>,
         /// Start with no agent (work set aside for later)
         #[arg(long)]
         no_agent: bool,

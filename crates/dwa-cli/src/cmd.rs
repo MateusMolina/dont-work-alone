@@ -88,6 +88,7 @@ pub fn delegate(
     folder: Option<String>,
     agent_session: Option<String>,
     agent_kind: Option<String>,
+    model: Option<String>,
     no_agent: bool,
 ) -> Result<Session> {
     let resolved = place::resolve(svc, None, folder, project)?;
@@ -112,7 +113,7 @@ pub fn delegate(
         let template = svc.agent_template(&kind, true)?;
         let id = Uuid::new_v4().to_string();
         let brief = brief.as_deref().filter(|b| !b.trim().is_empty());
-        let cmd = mux::fill(&template, &id, brief);
+        let cmd = mux::fill(&template, &id, brief, model.as_deref().map(str::trim));
         let folder = start.folder.as_deref().unwrap_or(".");
         mux::open_window(folder, &cmd, &id)?;
         start.agent_session = Some(id);
@@ -129,7 +130,7 @@ pub fn go(svc: &Svc, id: Option<Id>) -> Result<Session> {
         Some(w) => w,
         None => {
             let template = svc.agent_template(&agent.kind, false)?;
-            let cmd = mux::fill(&template, &agent.id, None);
+            let cmd = mux::fill(&template, &agent.id, None, None);
             let folder = match agent.folder {
                 Some(f) => f,
                 None => place::cwd_string()?,
@@ -174,8 +175,8 @@ pub fn run(svc: &Svc, cmd: Cmd) -> Result<()> {
             })?;
             println!("session {}: {}{}", s.id, s.goal, ctx_suffix(&s));
         }
-        Cmd::Delegate { goal, brief, project, task, folder, agent_session, agent, no_agent } => {
-            let s = delegate(svc, goal, brief, project, task, folder, agent_session, agent, no_agent)?;
+        Cmd::Delegate { goal, brief, project, task, folder, agent_session, agent, model, no_agent } => {
+            let s = delegate(svc, goal, brief, project, task, folder, agent_session, agent, model, no_agent)?;
             println!("session {}: {}{}", s.id, s.goal, ctx_suffix(&s));
         }
         Cmd::Stop => {

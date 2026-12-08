@@ -28,7 +28,7 @@ dwa extend 10          # the running unit, or the pause, 10 minutes more (-10: f
 dwa move --goal "Verify assumption 2 on a real trace" --result "Found all three"
                        # end active focus and start the next one, carrying unit/pause over
 dwa delegate --goal "Draft regression test for #14" --brief "Write a test covering ..."
-                       # start a background session and open an agent window (or --no-agent)
+                       # start a background session and open an agent window (or --no-agent; --model sonnet)
 dwa go 2               # show session 2's window in tmux/psmux, resuming its agent if closed
 dwa end --result "Confirmed on trace; filed follow-up"
 dwa end --session 2 --result "Test passes"
@@ -57,7 +57,8 @@ dwa                    # the terminal interface
 - `--task dwa#12` names what the session works on; `--folder` and `--project` override the
   working directory and repository.
 - `dwa config set agent <kind>`, `agent.<kind>.open`, and `agent.<kind>.resume` configure agent
-  command templates (`{id}`, `{brief}`; `claude` is configured by default).
+  command templates (`{id}`, `{brief}`, `{model}`; `claude` is configured by default). `dwa delegate --model sonnet`
+  fills `{model}` for one delegation; an argument containing `{model}` is left out when none is given.
 - `dwa agent working|waiting|closed --agent-session <id>` reports an agent session's state and
   marks `TMUX_PANE` with `@dwa-agent-session`.
 - `dwa quiet 90` keeps dwa from alerting for 90 minutes; `dwa quiet off` ends it.

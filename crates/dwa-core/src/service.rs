@@ -32,7 +32,7 @@ pub mod keys {
             PAUSE_LENGTH => Some("10"),
             DAY_START => Some("4"),
             AGENT => Some(CLAUDE),
-            "agent.claude.open" => Some("claude --session-id {id} {brief}"),
+            "agent.claude.open" => Some("claude --session-id {id} --model={model} {brief}"),
             "agent.claude.resume" => Some("claude --resume {id}"),
             _ => None,
         }

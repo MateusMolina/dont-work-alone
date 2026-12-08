@@ -21,7 +21,7 @@
   :deps {["spec/agent.medl" :agent] "sha256:715dc10ed2a6929258c6e5dc5d095296371049b9a8ab31a34711c78a6905c897"
          ["spec/session.medl" :focus-session] "sha256:f1020d658a92026a2f0c21b67a904fad226106bd01bfb6bf71e5b39d435c59f4"
          ["spec/session.medl" :session] "sha256:cdfe79562f1eb4e8dec136c9186d0e8ecca91fbc13e2e084aadfacd7a5256601"
-         ["spec/workspace.medl" :agent-kind] "sha256:3f352f152ab9208b520cd8ed416511e6478359b53993646770701b7d6468e905"
+         ["spec/workspace.medl" :agent-kind] "sha256:02bea4e121a75eeaf30dc08ef0cdab9b4bab770cb40178cd5428dc87197fcf3b"
          ["spec/workspace.medl" :agent-record] "sha256:84a7f1122312cd08eb5d5c75b01f8768e99ec5b575d488a5026c1ec687fcc16c"
          ["spec/workspace.medl" :agent-session] "sha256:11ebf47cb3803bff8b80e4d498bc8e548f4aed72568e8f7e4d99fe6f78d2367c"}}
 
