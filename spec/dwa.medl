@@ -40,49 +40,49 @@ They are rationale, not requirements.
 ## Concepts
 [#concepts]
 
-[:def #person] Person
+[:def [#person]] Person
     The one human whose time dwa records.
 
-[:def #state] State
+[:def [#state]] State
     What dwa records: its @session|pl, with all they record, the @agent-session|pl they refer to, with their @agent-state|pl, the @focus-unit|pl, the @domain of each @project, the @extension of each @focus-unit and @pause, the @strategy, @default-target and @target|pl of each @domain, and the settings of the @person, its @agent-kind|pl among them.
 
-[:def #frontend] Frontend
+[:def [#frontend]] Frontend
     A program that shows or changes the @state: the command line, the terminal interface, a status line.
 
-[:def #local-time] Local Time
+[:def [#local-time]] Local Time
     The time of day and date at which dwa takes the present to be, in the offset @test-local gives.
 
-[:def #day] Day
+[:def [#day]] Day
     The span of @local-time from one day-start hour to the next, named by the date it starts on, written `YYYY-MM-DD`.
 
-[:def #timestamp] Timestamp
+[:def [#timestamp]] Timestamp
     A moment written in RFC 3339 in @local-time, to the second, rounded down, with a numeric offset: `+00:00` for UTC.
 
 ## Commands
 [#commands]
 
-[:req #cmd-exit]
+[:req [#cmd-exit]]
     A command MUST exit with status 0 when it succeeds, and with a non-zero status, after printing why, when it fails.
 
-[:req #cmd-atomic]
+[:req [#cmd-atomic]]
     A command that fails MUST leave the @state unchanged.
 
 ## Settings
 [#settings]
 
-[:req #setting-defaults]
+[:req [#setting-defaults]]
     The @due-length MUST be 45 minutes, the @pause-length 10 minutes, and the day-start hour of a @day 4, until the @person sets another.
 
-[:req #setting-set]
+[:req [#setting-set]]
     `dwa config set due-length <minutes>` MUST set the @due-length, `dwa config set pause-length <minutes>` the @pause-length, and `dwa config set day-start <hour>` the day-start hour, for every later command.
 
 ## Shared state
 [#shared]
 
-[:req #state-everywhere]
+[:req [#state-everywhere]]
     Every command MUST act on the same @state whichever working directory and @frontend it is run from; only the @folder it takes, and with it the @folder-project and the @branch, depends on the working directory.
 
-[:req #state-live]
+[:req [#state-live]]
     A change to the @state made by one @frontend MUST be shown by every other running @frontend within 5 seconds, without restarting it.
 
 No conformance case can wait on a long-running @frontend, so a person's inspection covers @state-live.
@@ -90,11 +90,11 @@ No conformance case can wait on a long-running @frontend, so a person's inspecti
 ## Testing
 [#testing]
 
-[:req #test-now]
+[:req [#test-now]]
     When the environment variable `DWA_NOW` is set, dwa MUST take the time it holds, in RFC 3339, as the present, and MUST fail on every command when it holds no such time.
 
-[:req #test-local]
+[:req [#test-local]]
     @local-time MUST be in the offset of `DWA_NOW` when it is set, and in the time zone of the machine otherwise.
 
-[:req #test-home]
+[:req [#test-home]]
     When the environment variable `DWA_HOME` is set, dwa MUST keep all of its @state in the folder it names and read no @state from anywhere else.

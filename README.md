@@ -12,7 +12,7 @@ Specification: [`spec/`](spec), kept by the workflow in [`spec/process/workflow.
 cargo install --path crates/dwa-cli --locked   # installs `dwa` into ~/.cargo/bin; rerun to update
 cargo test --workspace                         # implementation tests
 bb corpus                                      # the conformance corpus (test/corpus/), needs babashka
-bb open                                        # requirements open since the last unfold (needs ../medl)
+bb open                                        # requirements open: unstamped or escalated (needs ../medl)
 ```
 
 ## Use

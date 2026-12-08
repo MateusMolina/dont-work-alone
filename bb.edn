@@ -4,10 +4,16 @@
  :tasks
  {corpus       {:doc "Build dwa and run the conformance corpus (test/corpus/**/cases.edn): bb corpus"
                 :task (do (require 'corpus) ((resolve 'corpus/build)) ((resolve 'corpus/-main)))}
-  open         {:doc "Requirements open since the last unfold: bb open [--since <rev>] [--edn]"
+  open         {:doc "Requirements open: without a current stamp, or escalated: bb open [--edn]"
                 :task (do (require 'medl.workflow) (System/exit (apply (resolve 'medl.workflow/open-cmd) *command-line-args*)))}
   trace        {:doc "Requirements no test or inspection covers: bb trace [--edn]"
                 :task (do (require 'medl.workflow) (System/exit (apply (resolve 'medl.workflow/trace-cmd) *command-line-args*)))}
+  stamp        {:doc "Write or update the stamps of requirements an unfold handles: bb stamp --all | @doc/id ... | --inspection @doc/id ..."
+                :task (do (require 'medl.workflow) (System/exit (apply (resolve 'medl.workflow/stamp-cmd) *command-line-args*)))}
+  check-complete {:doc "The completeness gate: coverage, lint, stamps, escalations: bb check-complete [--edn]"
+                  :task (do (require 'medl.workflow) (System/exit (apply (resolve 'medl.workflow/check-complete-cmd) *command-line-args*)))}
+  check-change {:doc "Check a commit or change range: bb check-change [--base <rev>] [--head <rev>] [--message <str> | --message-file <path>]"
+                :task (do (require 'medl.workflow) (System/exit (apply (resolve 'medl.workflow/check-change-cmd) *command-line-args*)))}
   index        {:doc "The relation graph of the specification and the corpus, as EDN"
                 :task (do (require 'medl.workflow) (System/exit ((resolve 'medl.workflow/index-cmd))))}
   corpus-index {:doc "The indexer: the corpus's tests and their :satisfy relations, as medl text"

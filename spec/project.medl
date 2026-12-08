@@ -5,37 +5,37 @@ This document specifies the @project a @session is for, the @task-ref that names
 ## Concepts
 [#concepts]
 
-[:def #project] Project
+[:def [#project]] Project
     Something the @person works on, named by a text: a git repository, by the name @project-name gives it, or any other name the @person gives it.
 
-[:def #folder-project] Folder Project
+[:def [#folder-project]] Folder Project
     The @project of the innermost git repository that holds a folder, or none when no repository holds it.
 
-[:def #task-ref] Task Reference
+[:def [#task-ref]] Task Reference
     A text that names what in a @project a @session works on, such as `dependable-i40#1` for an issue.
 
-[:def #folder] Folder
+[:def [#folder]] Folder
     The absolute path of the folder a @session works in, such as a repository or one of its git worktrees.
 
-[:def #branch] Branch
+[:def [#branch]] Branch
     The name of the git branch checked out in a @session's @folder when the @session starts.
 
 ## What a session works on
 [#session-project]
 
-[:req #start-folder]
+[:req [#start-folder]]
     A @session MUST record as its @folder the absolute path of the folder given with `--folder`, relative to the working directory, or without it the working directory, and MUST fail to start when the folder given does not exist.
 
-[:req #start-project]
+[:req [#start-project]]
     A @session MUST record the @project given with `--project`, or without it the @folder-project of its @folder.
 
-[:req #project-name]
+[:req [#project-name]]
     The name of a repository's @project MUST be the last two path segments of the URL of its remote `origin`, joined by `/` and without a `.git` suffix, for HTTPS, SSH and `host:path` URLs alike, or the name of its root folder when it has no remote `origin`.
 
-[:req #start-task]
+[:req [#start-task]]
     A @session MUST record the @task-ref given with `--task` exactly as given, and none when it is missing or empty.
 
-[:req #start-branch]
+[:req [#start-branch]]
     A @session MUST record the @branch of its @folder, or none when no git repository holds it or no branch is checked out there.
 
 Two @session|pl of one @project at once, such as two @background-session|pl on two issues, each work in a git worktree of their own, so their @folder|pl and @branch|pl tell them apart.
@@ -46,14 +46,14 @@ The @branch is the one checked out when the @session started; the repository may
 
 A @domain is only for counting (@unit-count): a @project needs none, and the @session|pl of a @project in no @domain are recorded all the same.
 
-[:req #project-domain-one]
+[:req [#project-domain-one]]
     A @project MUST be in at most one @domain, and in none until @project-domain-set puts it in one.
 
-[:req #project-domain-set]
+[:req [#project-domain-set]]
     `dwa project [<project>] --domain <domain>` MUST put the @project given, or without one the @folder-project of the working directory, in that @domain for every later command, or in none when `<domain>` is empty, and MUST fail when neither names a @project.
 
-[:req #project-show]
+[:req [#project-show]]
     `dwa project [<project>] --json` MUST print one JSON object with the keys `project` and `domain` (`null` for none) for the @project given, or without one the @folder-project of the working directory, and MUST fail when neither names a @project.
 
-[:req #projects-list]
+[:req [#projects-list]]
     `dwa projects --json` MUST print a JSON array with one object per @project that a @session records or that is in a @domain, ordered by name, each with the keys `project` and `domain` (`null` for none).

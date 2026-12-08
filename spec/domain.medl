@@ -5,19 +5,19 @@ This document specifies the @domain|pl the @person groups their @project|pl in f
 ## Concepts
 [#concepts]
 
-[:def #domain] Domain
+[:def [#domain]] Domain
     A group of @project|pl whose @focus-unit|pl and @background-unit|pl the @person counts together, such as work or music, named by a text.
 
-[:def #known-domain] Known Domain
+[:def [#known-domain]] Known Domain
     A @domain whose @strategy, @default-target or @target on the current @day a command has set, or that a @project or a @session is in.
 
-[:def #strategy] Strategy
+[:def [#strategy]] Strategy
     How a @domain counts its @focus-unit|pl on a @day: `daily` or `free` (@targets).
 
-[:def #default-target] Default Target
+[:def [#default-target]] Default Target
     The @target the @person means a @domain to have on a usual @day.
 
-[:def #target] Target
+[:def [#target]] Target
     The number of @focus-unit|pl the @person means to complete in a @domain on one @day.
 
 A @target counts @focus-unit|pl, not @session|pl: it budgets the @person's attention, and a @focus-session can hold one @focus-unit or many.
@@ -27,10 +27,10 @@ What a @session produced is its @result; how many @focus-session|pl a @day held 
 ## The domain of a session
 [#domain-of-session]
 
-[:req #session-domain]
+[:req [#session-domain]]
     A @session MUST start in the @domain its @project is in at that moment, or in none when that @project is in none or it records no @project.
 
-[:req #session-domain-switch]
+[:req [#session-domain-switch]]
     When a @project is put in another @domain, or in none (@project-domain-set), every active @session of that @project MUST move with it, and every @session of it that has ended MUST stay in the @domain it was in.
 
 A @session that has ended keeps its @domain, so moving a finished side project into another @domain does not rewrite the @day|pl it was counted on; the active one moves, so a wrong @domain can be put right mid-session.
@@ -38,37 +38,37 @@ A @session that has ended keeps its @domain, so moving a finished side project i
 ## Counting units
 [#counting]
 
-[:req #unit-count]
+[:req [#unit-count]]
     A @focus-unit that has ended MUST count for the @day it started on, in the @domain of the @focus-session it is counted as one of (@unit-session), or in none when that @focus-session is in none.
 
-[:req #bu-count]
+[:req [#bu-count]]
     A @background-session that has a @result MUST count one @background-unit for the @day on which its @result was recorded, in its @domain, or in none when it is in none.
 
 ## Strategies and targets
 [#targets]
 
-[:req #domain-name]
+[:req [#domain-name]]
     `dwa target` and `dwa strategy` MUST fail for an empty `<domain>`.
 
-[:req #strategy-default]
+[:req [#strategy-default]]
     A @domain MUST have the @strategy `daily` until `dwa strategy` sets another.
 
-[:req #strategy-set]
+[:req [#strategy-set]]
     `dwa strategy <domain> <strategy>` MUST set the @strategy of that @domain for every later command, and MUST fail when `<strategy>` is neither `daily` nor `free`.
 
-[:req #target-set]
+[:req [#target-set]]
     `dwa target <domain> <n>` MUST set the @default-target of that @domain.
 
-[:req #target-today]
+[:req [#target-today]]
     `dwa target <domain> <n> --today` MUST set the @target of that @domain on the current @day, and leave its @default-target as it is.
 
-[:req #target-day]
+[:req [#target-day]]
     The @target of a @domain of @strategy `daily` on a @day MUST be the one set for that @day (@target-today), or else its @default-target, or else none.
 
-[:req #target-free]
+[:req [#target-free]]
     A @domain of @strategy `free` MUST have no @target on any @day.
 
-[:req #target-free-set]
+[:req [#target-free-set]]
     `dwa target` MUST fail for a @domain of @strategy `free`.
 
 `free` is for a part of life, such as a hobby, where any time given is already enough and a number to keep up with would only discourage (@uc-hobby): dwa shows what was done and how long ago it last was, and nothing to fall short of.
