@@ -1,7 +1,7 @@
 # dwa — agents
 
 This document specifies what an @agent does with dwa: it starts, moves on from, delegates and ends @session|pl for the @person with the commands they use themselves, reports its own @agent-state, and reviews past @session|pl with them.
-In this repository the Claude Code plugin in `claude/` implements it: its `/ws` skill and its hooks.
+In this repository the Claude Code plugin in `claude/` implements it: its skill and its hooks.
 
 ## Concepts
 [#concepts]
@@ -19,7 +19,7 @@ In this repository the Claude Code plugin in `claude/` implements it: its `/ws` 
     Every new @agent-session MUST be told its own id.
 
 [:req [#agent-told-sessions]]
-    Every new @agent-session MUST be told the @session-id and the @goal of each active @session that refers to it.
+    Every new @agent-session MUST be told the @session-id and the @goal of each active @session that refers to it, and whether that @session is a @focus-session or a @background-session.
 
 [:req [#agent-told-focus]]
     A new @agent-session that no active @session refers to MUST be told the @goal of the active @focus-session, when one is active.
@@ -88,6 +88,24 @@ Having to state what they expect is the moment the @person notices they started 
 
 [:req [#agent-new-project]]
     Before starting a @session in a @project that `dwa projects --json` does not list (@project-show names the @folder-project), an @agent MUST offer to put the @project in a @domain, naming the @known-domain|pl, and put it in the @domain the @person names, or in none when they name none.
+
+## The agent's own sessions
+[#own]
+
+[:req [#agent-own-session]]
+    An @agent asked to end a @session, or to record a @result, without being told of which @session, MUST take it to be the one that refers to its @agent-session and that this can be done to, an active one to end, one without a @result to record one, and MUST ask which when there are several.
+
+[:req [#agent-name-session]]
+    An @agent whose @agent-session a @background-session refers to MUST NOT run `dwa end` or `dwa result` without `--session`.
+
+[:req [#agent-result-active]]
+    An @agent asked to record the @result of an active @background-session MUST end that @session with it (@end-session, @end-result).
+
+[:req [#agent-done]]
+    When an @agent first finishes the work toward the @goal of an active @background-session that refers to its @agent-session, it MUST show that @goal, ask the @person for the @result and offer to end the @session.
+
+Without `--session`, `dwa end` and `dwa result` may act on another @session (@end, @result-later), such as the @person's @focus-session, asked for from the window of delegated work.
+A @background-unit is earned only when the work comes back to the @person (@bu-count), and an @agent that has finished is where it comes back.
 
 ## Delegating
 [#delegating]
