@@ -193,11 +193,76 @@ pub fn open_window(folder: &str, cmd: &[String], agent_session_id: &str) -> Resu
     } else {
         vec!["new-session", "-d", "-s", &sess, "-c", folder, "-P", "-F", fmt]
     };
-    args.extend(cmd.iter().map(String::as_str));
+    let name = window_name(cmd);
+    args.extend(["-n", name.as_str()]);
+    let launch = window_command(cmd);
+    args.push(&launch);
     let out = tmux(&args)?;
     let win = parse_window(&out)?;
     mark_pane(&win.pane_target(), agent_session_id, false)?;
     Ok(win)
+}
+
+/// The hidden subcommand a window runs to start an agent: `dwa run-agent <hex>`.
+pub const RUN_AGENT: &str = "run-agent";
+
+/// The one command line a new window runs for `cmd`: `dwa run-agent <hex>`, the hex encoding
+/// `cmd` as a JSON array. A multiplexer may join a window's command into one line and hand it to
+/// a shell, and which shell (sh, bash, PowerShell) depends on the multiplexer and on who called
+/// dwa, so `cmd` itself is never put on that line: the line holds only characters no shell
+/// interprets, and `run_agent` starts `cmd` with its arguments exactly as `fill` made them
+/// (@workspace/agent-kind-fill).
+pub fn window_command(cmd: &[String]) -> String {
+    let json = serde_json::to_string(cmd).expect("a list of strings serializes");
+    let hex: String = json.bytes().map(|b| format!("{b:02x}")).collect();
+    format!("{} {RUN_AGENT} {hex}", self_command())
+}
+
+/// How the window names this executable: its path with forward slashes, which every shell
+/// takes as it is, or `dwa` from `PATH` when the path holds a space or cannot be read.
+fn self_command() -> String {
+    std::env::current_exe()
+        .ok()
+        .and_then(|p| p.to_str().map(|s| s.replace('\\', "/")))
+        .filter(|s| !s.contains(' ') && !s.contains(['\'', '"', '$', '`', '(', ')', '&', ';', '#']))
+        .unwrap_or_else(|| "dwa".to_string())
+}
+
+/// The window's name: the file stem of the agent's program, such as `claude`.
+fn window_name(cmd: &[String]) -> String {
+    std::path::Path::new(&cmd[0])
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or("agent")
+        .to_string()
+}
+
+/// Decodes what `window_command` encoded.
+fn decode_command(hex: &str) -> Result<Vec<String>> {
+    if hex.len() % 2 != 0 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        bail!("run-agent: not a hex string");
+    }
+    let bytes: Vec<u8> = (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).expect("checked hex"))
+        .collect();
+    let cmd: Vec<String> = serde_json::from_slice(&bytes).context("run-agent: not a command")?;
+    if cmd.is_empty() {
+        bail!("run-agent: empty command");
+    }
+    Ok(cmd)
+}
+
+/// Runs the agent command `window_command` encoded in `hex`, without a shell, and exits with
+/// its exit status.
+pub fn run_agent(hex: &str) -> Result<()> {
+    let cmd = decode_command(hex)?;
+    let status = Command::new(&cmd[0])
+        .args(&cmd[1..])
+        .status()
+        .with_context(|| format!("running `{}`", cmd[0]))?;
+    std::process::exit(status.code().unwrap_or(1));
 }
 
 /// Shows `win` in the terminal multiplexer: selects it in its session, and when running inside
@@ -252,6 +317,30 @@ mod tests {
             fill(r#"agent --msg="hi {brief}""#, "u1", None, None),
             vec!["agent", "--msg=hi "]
         );
+    }
+
+    #[test]
+    fn window_command_keeps_the_brief_one_argument_whatever_the_shell() {
+        let brief = r#"Write it (see spec/): the repository's #4; "quoted" $HOME & `x` | y"#;
+        let cmd = fill("claude --session-id {id} --model={model} {brief}", "abc-1", Some(brief), Some("sonnet"));
+        let line = window_command(&cmd);
+        let mut words = line.split(' ');
+        let (_exe, sub, hex) = (words.next().unwrap(), words.next().unwrap(), words.next().unwrap());
+        assert_eq!(words.next(), None, "the line has three words: {line}");
+        assert_eq!(sub, RUN_AGENT);
+        assert!(
+            line.chars().all(|c| c.is_ascii_alphanumeric() || " /:._-".contains(c)),
+            "no character a shell interprets: {line}"
+        );
+        assert_eq!(decode_command(hex).unwrap(), cmd);
+        assert_eq!(window_name(&cmd), "claude");
+    }
+
+    #[test]
+    fn decode_command_rejects_what_window_command_cannot_make() {
+        assert!(decode_command("zz").is_err());
+        assert!(decode_command("616").is_err());
+        assert!(decode_command(&"[]".bytes().map(|b| format!("{b:02x}")).collect::<String>()).is_err());
     }
 
     #[test]

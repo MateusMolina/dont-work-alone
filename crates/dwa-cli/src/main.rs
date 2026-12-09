@@ -233,6 +233,9 @@ pub enum Cmd {
         #[arg(long, hide = true)]
         closing: bool,
     },
+    /// Start an agent in its window (run by the window dwa opens; see mux::window_command)
+    #[command(name = "run-agent", hide = true)]
+    RunAgent { hex: String },
 }
 
 /// Commands that only read: nothing to push after them (@workspace/go-attention).
@@ -279,6 +282,10 @@ fn main() {
 }
 
 fn main_result(cli: Cli) -> Result<()> {
+    // Starting an agent in its window touches no state.
+    if let Some(Cmd::RunAgent { hex }) = &cli.command {
+        return mux::run_agent(hex);
+    }
     // Every command fails on an invalid DWA_NOW, before it touches anything (@dwa/test-now).
     clock()?;
     match cli.command {

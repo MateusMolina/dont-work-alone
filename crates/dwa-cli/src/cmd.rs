@@ -144,7 +144,7 @@ pub fn go(svc: &Svc, id: Option<Id>) -> Result<Session> {
 
 pub fn run(svc: &Svc, cmd: Cmd) -> Result<()> {
     match cmd {
-        Cmd::Tui | Cmd::Sync { .. } => unreachable!("handled in main"),
+        Cmd::Tui | Cmd::Sync { .. } | Cmd::RunAgent { .. } => unreachable!("handled in main"),
         Cmd::Start { goal, parent, result, project, task, folder, agent_session, agent } => {
             let resolved = place::resolve(svc, parent, folder, project)?;
             let s = svc.start(Start {
