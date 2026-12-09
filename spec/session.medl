@@ -35,6 +35,9 @@ A @goal names an outcome, not a topic: "a spec of the inline forms, unfolded" ra
 [:def [#due-length]] Due Length
     The time a @focus-unit is meant to last, before any @extension.
 
+[:def [#min-unit-length]] Minimum Unit Length
+    The length below which a @focus-unit is too short to count (@unit-short).
+
 [:def [#break]] Break
     The span, while a @focus-session is active, from the end of one @focus-unit until the next starts; its length is the time from that end to the next start, or to the present while it lasts, less the length of its @pause|pl.
 
@@ -115,10 +118,15 @@ With `--parent`, the @person comes back to a @session that ended (its @goal stat
     A running @focus-unit MUST keep running until a command ends it, whatever its length.
 
 [:req [#unit-session]]
-    A @focus-unit MUST be counted as one of the @focus-session in which it ran longest, or of the later of them when two ran equally long.
+    A @focus-unit at least as long as the @min-unit-length MUST be counted as one of the @focus-session in which it ran longest, or of the later of them when two ran equally long.
+
+[:req [#unit-short]]
+    A @focus-unit shorter than the @min-unit-length MUST NOT be counted as one of any @focus-session.
 
 A @focus-unit counts whole: that the @person gave one to a @project says more than the minutes do.
-The minutes stay recorded, each with the @focus-session it belongs to, for @time-report.
+One too short to be a unit of focus, such as one ended by a key pressed by mistake, counts not at all, so a few presses cannot fill a @day's count.
+The minutes stay recorded either way, each with the @focus-session it belongs to, for @time-report.
+The @min-unit-length set now is the one every @focus-unit is measured against, those that ended before it was set too, so changing it recounts past @day|pl.
 
 ## Extending a focus unit or a break
 [#extending]

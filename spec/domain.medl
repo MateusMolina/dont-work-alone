@@ -39,7 +39,7 @@ A @session that has ended keeps its @domain, so moving a finished side project i
 [#counting]
 
 [:req [#unit-count]]
-    A @focus-unit that has ended MUST count for the @day it started on, in the @domain of the @focus-session it is counted as one of (@unit-session), or in none when that @focus-session is in none.
+    A @focus-unit that has ended and is counted as one of a @focus-session (@unit-session) MUST count for the @day it started on, in the @domain of the @focus-session it is counted as one of (@unit-session), or in none when that @focus-session is in none.
 
 [:req [#bu-count]]
     A @background-session that has a @result MUST count one @background-unit for the @day on which its @result was recorded, in its @domain, or in none when it is in none.

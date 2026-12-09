@@ -71,10 +71,10 @@ They are rationale, not requirements.
 [#settings]
 
 [:req [#setting-defaults]]
-    The @due-length MUST be 45 minutes, the @break-length 10 minutes, and the day-start hour of a @day 4, until the @person sets another.
+    The @due-length MUST be 45 minutes, the @break-length 10 minutes, the @min-unit-length 25 minutes, and the day-start hour of a @day 4, until the @person sets another.
 
 [:req [#setting-set]]
-    `dwa config set due-length <minutes>` MUST set the @due-length, `dwa config set break-length <minutes>` the @break-length, and `dwa config set day-start <hour>` the day-start hour, for every later command.
+    `dwa config set due-length <minutes>` MUST set the @due-length, `dwa config set break-length <minutes>` the @break-length, `dwa config set min-unit-length <minutes>` the @min-unit-length, and `dwa config set day-start <hour>` the day-start hour, for every later command.
 
 ## Shared state
 [#shared]

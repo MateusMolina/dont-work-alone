@@ -84,6 +84,12 @@ An @agent's hooks report its @agent-state on every prompt and every stop, from a
 [:req [#delegate-open-fail]]
     `dwa delegate` MUST fail when it cannot open the window.
 
+[:req [#window-hold]]
+    When the command that a window dwa opens runs for an @agent-session exits with a status other than success, or cannot start, the window MUST stay open, showing why, until the @person closes it.
+
+Going to an @agent-session whose resume command fails, such as one whose conversation never began, then shows why, instead of a window that closes before anyone sees it.
+The held window keeps its @mark, so going to it again shows the same window until the @person closes it; after that, going to it resumes it again (@go-resume).
+
 A @background-session started with `--no-agent` is work the @person sets aside, under a @goal, for later: they take it up (@start-from) when they come to it.
 
 ## Going to a session

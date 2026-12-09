@@ -39,7 +39,9 @@ dwa status             # the state in one line; --json for scripts and agents
 dwa                    # the terminal interface
 ```
 
-- A focus unit runs until you end it. After 45 minutes (`dwa config set due-length 50`) a break
+- A focus unit runs until you end it. One shorter than 25 minutes (`dwa config set
+  min-unit-length 20`) does not count as a unit, though its minutes are recorded; the setting
+  applies to past units too. After 45 minutes (`dwa config set due-length 50`) a break
   is due: dwa says so, and alerts once (a bell, and an OS pop-up), but never ends it for you.
   After a 10-minute break (`dwa config set break-length 15`) dwa says that too, without an
   alert. `dwa extend <minutes>` gives the one unit or break more time, or less. Background work
@@ -49,8 +51,8 @@ dwa                    # the terminal interface
   as rest, nothing is due or over while paused, and `dwa stop`, `dwa unit` and `dwa end` end a
   pause with what they end.
 - `dwa move` ends the active focus session and starts the next one, keeping the running unit or
-  break going, paused or not (a unit counts for whichever focus session it ran longest in, or the
-  later on a tie). `--parent <id>` starts or moves on from a past session or an active background session
+  break going, paused or not (a unit long enough to count counts for whichever focus session it
+  ran longest in, or the later on a tie). `--parent <id>` starts or moves on from a past session or an active background session
   (ending it and taking its folder, project and agent session by default).
 - A background session counts one **background unit** on the day its result is recorded, beside
   your daily focus-unit target (never towards it).
@@ -76,8 +78,8 @@ dwa                    # the terminal interface
 ## The terminal interface
 
 `s` start · `b` delegate · `m` move on / take up selected · `x` end selected background session ·
-`Enter` go to selected session's window · `↑` `↓` select session · `space` take a break or start
-next unit · `p` pause or resume · `e` end focus · `+` `-` extend unit or break by 5 minutes ·
+`Enter` go to selected session's window · `↑` `↓` select session · `u` take a break or start next
+unit · `space` pause or resume · `e` end focus · `+` `-` extend unit or break by 5 minutes ·
 `r` add a result · `z` quiet for an hour · `d` today's domains · `q` quit.
 It reads the state every second, so it shows what other panes and agents did.
 

@@ -21,12 +21,14 @@ This document specifies the @pane: the terminal interface the @person keeps open
     A key in the @pane MUST act as the first of these that applies says: while the @pane asks the @person something, it goes into the answer; on a @splash, it does what the @splash offers it for, and any other key only closes the @splash (@splash-close); while the @domains-menu is open, `↑`, `↓`, `+`, `-` and `Enter` do what the requirements of the @domains-menu say; and otherwise a key does what the other requirements of this section and of @pane-sessions-section say.
 
 [:req [#pane-keys]]
-    In the @pane, while a @focus-session is active, `Space` MUST end the running @focus-unit (@unit-stop) when the @pane shows one running, and otherwise start the next one (@unit-start), and `e` MUST ask for a @result and end the active @focus-session with it (@end-result), or without one when the answer is empty (@end).
+    In the @pane, while a @focus-session is active, `u` MUST end the running @focus-unit (@unit-stop) when the @pane shows one running, and otherwise start the next one (@unit-start), and `e` MUST ask for a @result and end the active @focus-session with it (@end-result), or without one when the answer is empty (@end).
 
 [:req [#pane-pause]]
-    In the @pane, while a @focus-session is active, `p` MUST end the @pause that lasts (@pause-resume) when the @pane shows one lasting, and otherwise pause the running @focus-unit or the @break (@pause-start).
+    In the @pane, while a @focus-session is active, `Space` MUST end the @pause that lasts (@pause-resume) when the @pane shows one lasting, and otherwise pause the running @focus-unit or the @break (@pause-start).
 
-`Space` does what the @pane shows it is for: when another @frontend has ended or started a @focus-unit since, its command fails (@pane-fail) rather than undo that; so does `p` when another @frontend has paused or resumed since.
+`u` does what the @pane shows it is for: when another @frontend has ended or started a @focus-unit since, its command fails (@pane-fail) rather than undo that; so does `Space` when another @frontend has paused or resumed since.
+Outside a @splash, `Space`, the key most easily pressed, only pauses: a pause loses nothing and is undone by the same key, whereas ending a @focus-unit cannot be undone.
+On a @splash, ending the @focus-unit or starting the next is what the @person is asked to do, and `Space` does it.
 
 [:req [#pane-extend]]
     In the @pane, while the @domains-menu is closed, `+` and `-` MUST extend the running @focus-unit, or while none runs the @break, by 5 minutes and by -5 (@extend).
@@ -113,10 +115,10 @@ With a @target of 6, three @focus-unit|pl in one @focus-session, one in the next
 [#splash-screen]
 
 [:req [#splash-due]]
-    While the running @focus-unit is @due, the @pane MUST show a @splash, but as @splash-hold says, with the @goal of the active @focus-session, the @focus-unit's length and `due_minutes` (@status-focus), offering `Space` and `+` (@pane-keys, @pane-extend).
+    While the running @focus-unit is @due, the @pane MUST show a @splash, but as @splash-hold says, with the @goal of the active @focus-session, the @focus-unit's length and `due_minutes` (@status-focus), offering `Space` to end the @focus-unit (@unit-stop) and `+` (@pane-extend).
 
 [:req [#splash-over]]
-    While the @break is @over, the @pane MUST show a @splash, but as @splash-hold says, with the @goal of the active @focus-session, the @break's length and `over_minutes` (@status-focus), offering `Space`, `e` and `+` (@pane-keys, @pane-extend).
+    While the @break is @over, the @pane MUST show a @splash, but as @splash-hold says, with the @goal of the active @focus-session, the @break's length and `over_minutes` (@status-focus), offering `Space` to start the next @focus-unit (@unit-start), `e` (@pane-keys) and `+` (@pane-extend).
 
 [:req [#splash-hold]]
     The @pane MUST NOT show a @splash while it asks the @person something, nor, while the @pane stays open, one the @person closed in it, for the same @focus-unit or @break, whose @extension has not changed since.
