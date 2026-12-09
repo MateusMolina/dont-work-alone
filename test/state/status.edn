@@ -10,11 +10,11 @@
          ["spec/session.medl" :over] "sha256:951bf79eb6a77329fe90d2630306286fd6d719cf960c11e38f99a7d96bcd7efe"
          ["spec/session.medl" :pause] "sha256:ac07530bd979ba2b840dc8a96e5f404661a44a5638abc495c85a03b58d420388"
          ["spec/session.medl" :unit-session] "sha256:a387d45654ea030ec1d68e28d856a1394c820102f87350f401f80d4bba50cf78"
-         ["spec/status.medl" :status-json] "sha256:b49eca1d13bf3d218c526cf047868842b1102b9417a96f657d373ffbf917fbf7"
+         ["spec/status.medl" :status-json] "sha256:ac34541d95fc1b915344d6ea9351da0c85f984c077b7f3304105fc470610521d"
          ["spec/status.medl" :status-session] "sha256:29acff41b8f721d465d87a346904a53fc75b759bb68e5a5b84cfe356f05f6fc3"}}
 
  ["spec/status.medl" :status-json]
- {:digest "sha256:b49eca1d13bf3d218c526cf047868842b1102b9417a96f657d373ffbf917fbf7"
+ {:digest "sha256:ac34541d95fc1b915344d6ea9351da0c85f984c077b7f3304105fc470610521d"
   :deps {["spec/alert.medl" :quiet] "sha256:359f0e188da29d8947a326b2e9f126690c4184daa3ec92172f0bfd3c0374e88e"
          ["spec/domain.medl" :bu-count] "sha256:1ad8eed6cf8041085f0b57d47693fd7b984f02bc3bd9563bf074c703136fa14c"
          ["spec/domain.medl" :domain] "sha256:a5250440670e76338fa055418caa80110ed9b9e1f982bfd65bad7ea66c3dfac4"
@@ -22,11 +22,11 @@
          ["spec/domain.medl" :unit-count] "sha256:bce8cd6b9b13be090425cf83b5b1db704d20a1af55f917b4a7dbfe8180b724c7"
          ["spec/dwa.medl" :day] "sha256:311ab2db0ad5f9564e8efd331c12789c7316d1b5bab58242d72a4105c82bc1ac"
          ["spec/dwa.medl" :timestamp] "sha256:357390771b7e6b9cb3b1f0f8ab0bb56537297c1f0ca9f41ce8b5ddca28a83824"
+         ["spec/session.medl" :awaiting-result] "sha256:fa2fd8910cb6413b916dc3696688c901b20e1803ddf6c4f62d4ebdb3d4b0e061"
          ["spec/session.medl" :background-session] "sha256:1ab6730956e25831a45781a999cf7f1f634bcbc7d83edc4355c84a8ab468b4fd"
          ["spec/session.medl" :background-unit] "sha256:89e530e7344d042dbf315ee0d967aaca1b0917fc899b31564d60db10487594b2"
          ["spec/session.medl" :focus-session] "sha256:791fb9e4a3d1f747388f8be179741a379bc1f6a1a80bd46bc2a3a31500ab7002"
          ["spec/session.medl" :focus-unit] "sha256:d3e008efdc37e7b92b915d68b790fbc67a38a9165fbd5b8b06e3c9ffcff4d28e"
-         ["spec/session.medl" :result] "sha256:02195c3b42a6b4df8df8a088a316143d564e4b376bfc3ff160e55f4a44bedaef"
          ["spec/session.medl" :session] "sha256:cdfe79562f1eb4e8dec136c9186d0e8ecca91fbc13e2e084aadfacd7a5256601"
          ["spec/session.medl" :session-id] "sha256:b494878bb1289498fec17a048ef5dd856a5473aa1178603be346d4b47ab7c165"
          ["spec/status.medl" :status-focus] "sha256:02cf5f24d14f259b3f9ac8de877b94c86cdd63ae69d78c78a8bd7032254d92e8"
@@ -39,7 +39,7 @@
          ["spec/session.medl" :parent] "sha256:d77143c9c38d35c3d467b9eb2a61ae57891eee9bf5745c8d67a1faaf2c2ed946"
          ["spec/session.medl" :session] "sha256:cdfe79562f1eb4e8dec136c9186d0e8ecca91fbc13e2e084aadfacd7a5256601"
          ["spec/session.medl" :session-id] "sha256:b494878bb1289498fec17a048ef5dd856a5473aa1178603be346d4b47ab7c165"
-         ["spec/status.medl" :status-json] "sha256:b49eca1d13bf3d218c526cf047868842b1102b9417a96f657d373ffbf917fbf7"
+         ["spec/status.medl" :status-json] "sha256:ac34541d95fc1b915344d6ea9351da0c85f984c077b7f3304105fc470610521d"
          ["spec/workspace.medl" :agent-kind] "sha256:02bea4e121a75eeaf30dc08ef0cdab9b4bab770cb40178cd5428dc87197fcf3b"
          ["spec/workspace.medl" :agent-session] "sha256:11ebf47cb3803bff8b80e4d498bc8e548f4aed72568e8f7e4d99fe6f78d2367c"
          ["spec/workspace.medl" :agent-state] "sha256:5eccfd537524d874cf86c008f43e2adc65c1f8679dc55e15ad1f9cc29a0c74f1"}}
@@ -55,4 +55,4 @@
          ["spec/session.medl" :background-unit] "sha256:89e530e7344d042dbf315ee0d967aaca1b0917fc899b31564d60db10487594b2"
          ["spec/session.medl" :focus-session] "sha256:791fb9e4a3d1f747388f8be179741a379bc1f6a1a80bd46bc2a3a31500ab7002"
          ["spec/session.medl" :focus-unit] "sha256:d3e008efdc37e7b92b915d68b790fbc67a38a9165fbd5b8b06e3c9ffcff4d28e"
-         ["spec/status.medl" :status-json] "sha256:b49eca1d13bf3d218c526cf047868842b1102b9417a96f657d373ffbf917fbf7"}}}
+         ["spec/status.medl" :status-json] "sha256:ac34541d95fc1b915344d6ea9351da0c85f984c077b7f3304105fc470610521d"}}}

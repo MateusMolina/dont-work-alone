@@ -13,21 +13,21 @@
            {:at "2026-12-04T03:20:00Z" :run ["sessions" "--from" "2026-12-03" "--to" "2026-12-03" "--json"]
             :json [{"id" 2 "kind" "focus" "parent" nil "start" "2026-12-03T09:00:00+00:00" "end" "2026-12-03T10:30:00+00:00"
                     "domain" nil "project" nil "task" nil "folder" "{root}/_" "branch" nil "agent_session" nil
-                    "goal" "A" "result" "RA" "units" 2 "minutes" 75}
+                    "goal" "A" "result" "RA" "cancelled" false "units" 2 "minutes" 75}
                    {"id" 3 "kind" "focus" "parent" nil "start" "2026-12-04T03:00:00+00:00" "end" nil
                     "domain" "music" "project" "p" "task" "t" "folder" "{root}/_" "branch" nil "agent_session" nil
-                    "goal" "B" "result" nil "units" 0 "minutes" 0}]}
+                    "goal" "B" "result" nil "cancelled" false "units" 0 "minutes" 0}]}
            {:run ["sessions" "--from" "2026-12-02" "--to" "2026-12-02" "--json"]
             :json [{"id" 1 "kind" "focus" "parent" nil "start" "2026-12-03T03:00:00+00:00" "end" "2026-12-03T03:20:00+00:00"
                     "domain" nil "project" nil "task" nil "folder" "{root}/_" "branch" nil "agent_session" nil
-                    "goal" "Late" "result" nil "units" 1 "minutes" 20}]}
+                    "goal" "Late" "result" nil "cancelled" false "units" 1 "minutes" 20}]}
            ;; B is still active on 2026-12-04 (started at 03:00, present is 03:20 -> not yet on 12-04)
            {:run ["sessions" "--from" "2026-12-04" "--to" "2026-12-05" "--json"] :json []}
            ;; once 2026-12-04 starts (at 04:00), B is active on 2026-12-04 too
            {:at "2026-12-04T05:00:00Z" :run ["sessions" "--from" "2026-12-04" "--to" "2026-12-04" "--json"]
             :json [{"id" 3 "kind" "focus" "parent" nil "start" "2026-12-04T03:00:00+00:00" "end" nil
                     "domain" "music" "project" "p" "task" "t" "folder" "{root}/_" "branch" nil "agent_session" nil
-                    "goal" "B" "result" nil "units" 0 "minutes" 0}]}]}
+                    "goal" "B" "result" nil "cancelled" false "units" 0 "minutes" 0}]}]}
 
   {:name "sessions-in-local-time"
    :satisfy [report/sessions-list dwa/test-local]
@@ -36,4 +36,4 @@
            {:run ["sessions" "--from" "2026-12-03" "--to" "2026-12-03" "--json"]
             :json [{"id" 1 "kind" "focus" "parent" nil "start" "2026-12-03T09:00:00+01:00" "end" "2026-12-03T09:30:00+01:00"
                     "domain" nil "project" nil "task" nil "folder" "{root}/_" "branch" nil "agent_session" nil
-                    "goal" "G" "result" nil "units" 1 "minutes" 30}]}]}]}
+                    "goal" "G" "result" nil "cancelled" false "units" 1 "minutes" 30}]}]}]}

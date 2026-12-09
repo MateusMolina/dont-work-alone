@@ -477,13 +477,21 @@ impl<S: Store> Service<S> {
 
     /// `dwa end [--session <id>]`: @session/end, @session/end-session, @session/end-result
     pub fn end(&self, id: Option<Id>, result: Option<String>) -> Result<Session> {
-        let result = nonempty(result);
+        self.end_as(id, nonempty(result), false)
+    }
+
+    /// `dwa end --cancel [--session <id>]`: @session/end-cancel
+    pub fn cancel(&self, id: Option<Id>) -> Result<Session> {
+        self.end_as(id, None, true)
+    }
+
+    fn end_as(&self, id: Option<Id>, result: Option<String>, cancelled: bool) -> Result<Session> {
         if let Some(id) = id {
             if !self.session(id)?.is_active() {
                 return Err(Error::invalid(format!("session {id} has ended")));
             }
         }
-        self.store.end_session(id, self.now(), result.as_deref())?.ok_or_else(|| match id {
+        self.store.end_session(id, self.now(), result.as_deref(), cancelled)?.ok_or_else(|| match id {
             Some(id) => Error::invalid(format!("session {id} has ended")),
             None => Error::invalid("no focus session is active"),
         })
@@ -501,6 +509,9 @@ impl<S: Store> Service<S> {
             }
             if s.result.is_some() {
                 return Err(Error::invalid(format!("session {id} has a result already")));
+            }
+            if s.cancelled {
+                return Err(Error::invalid(format!("session {id} was cancelled")));
             }
         }
         self.store.add_result(id, result, self.now())?.ok_or_else(|| match id {
@@ -898,6 +909,7 @@ impl<S: Store> Service<S> {
                 "agent_session": s.agent_session,
                 "goal": s.goal,
                 "result": s.result,
+                "cancelled": s.cancelled,
                 "units": units,
                 "minutes": minutes(secs),
             }));
@@ -961,6 +973,7 @@ mod tests {
             goal: String::new(),
             result: None,
             result_at: None,
+            cancelled: false,
             started_at: start,
             ended_at: end,
         }

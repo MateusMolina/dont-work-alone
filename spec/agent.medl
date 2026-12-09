@@ -52,7 +52,7 @@ What it is told at its start is not kept up to date: an @agent reads the present
     An @agent asked to start a @session, to move on or to delegate MUST NOT do so until the @person has stated its @goal, and MUST ask for it, as what they expect to have when it ends.
 
 [:req [#agent-ask-result]]
-    An @agent asked to end a @session, to move on from it or to take it up (@start-from, @move-from) MUST ask for the @result of the @session that the command gives `--result` to, showing its @goal, and MUST go on without one when the @person would rather give it later (@result-session).
+    An @agent asked to end a @session without cancelling it (@end-cancel), to move on from it or to take it up (@start-from, @move-from) MUST ask for the @result of the @session that the command gives `--result` to, showing its @goal, and MUST go on without one when the @person would rather give it later (@result-session).
 
 Having to state what they expect is the moment the @person notices they started without a plan (@uc-expect), so an @agent never supplies a @goal.
 
@@ -93,7 +93,7 @@ Having to state what they expect is the moment the @person notices they started 
 [#own]
 
 [:req [#agent-own-session]]
-    An @agent asked to end a @session, or to record a @result, without being told of which @session, MUST take it to be the one that refers to its @agent-session and that this can be done to, an active one to end, one without a @result to record one, and MUST ask which when there are several.
+    An @agent asked to end or cancel a @session, or to record a @result, without being told of which @session, MUST take it to be the one that refers to its @agent-session and that this can be done to, an active one to end or cancel it, one @awaiting-result to record one, and MUST ask which when there are several.
 
 [:req [#agent-name-session]]
     An @agent whose @agent-session a @background-session refers to MUST NOT run `dwa end` or `dwa result` without `--session`.
@@ -123,10 +123,10 @@ The @goal stays the @person's (@agent-own-words), so the @background-unit it ear
 [#reviews]
 
 [:req [#agent-review]]
-    Asked to review the @session|pl of a range of @day|pl, or of the current @day when the @person names none, an @agent MUST set each one's @goal beside its @result and name the gap between them.
+    Asked to review the @session|pl of a range of @day|pl, or of the current @day when the @person names none, an @agent MUST set each one's @goal beside its @result and name the gap between them, except for a @cancelled-session, which has none.
 
 [:req [#agent-review-missing]]
-    A review MUST list the @session|pl of its range that have no @result, and ask the @person for each, the most recent first (@result-session).
+    A review MUST list the @session|pl of its range @awaiting-result, and ask the @person for each, the most recent first (@result-session).
 
 [:req [#agent-review-time]]
     A review MUST show the time spent and the @background-unit|pl per @project and @task-ref in its range (@time-report).

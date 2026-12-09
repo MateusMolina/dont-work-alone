@@ -961,6 +961,7 @@ mod tests {
             goal: "g".into(),
             result: None,
             result_at: None,
+            cancelled: false,
             started_at: 0,
             ended_at: None,
         };

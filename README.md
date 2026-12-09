@@ -34,6 +34,7 @@ dwa delegate --goal "Draft regression test for #14" --brief "Write a test coveri
 dwa go 2               # show session 2's window in tmux/psmux, resuming its agent if closed
 dwa end --result "Confirmed on trace; filed follow-up"
 dwa end --session 2 --result "Test passes"
+dwa end --session 2 --cancel   # ended with no result, and none is asked for
 dwa result "..." --session 1
 dwa status             # the state in one line; --json for scripts and agents
 dwa                    # the terminal interface
@@ -101,7 +102,7 @@ guitar 12 days ago
 ## Status lines
 
 dwa ships none. `dwa status --json` gives everything one is built from: `focus`, `background`,
-`today` (including `background` units), `awaiting_result` (array of `{id, goal}`), and
+`today` (including `background` units), `awaiting_result` (ended sessions that still wait for a result, as `{id, goal}`; a cancelled one does not), and
 `quiet_until`. Its keys are fixed by `@status/status-json`, `@status/status-session`,
 `@status/status-focus` and `@status/status-today`.
 

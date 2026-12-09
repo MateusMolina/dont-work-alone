@@ -50,6 +50,8 @@ pub struct Session {
     pub agent_session: Option<String>,
     pub goal: String,
     pub result: Option<String>,
+    /// Ended without a result that none is wanted of (@session/cancelled-session).
+    pub cancelled: bool,
     /// When its result was recorded (@domain/bu-count).
     pub result_at: Option<Ts>,
     pub started_at: Ts,

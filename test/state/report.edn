@@ -1,8 +1,9 @@
 {["spec/report.medl" :sessions-list]
- {:digest "sha256:fbd54a5b5da10e94b857a11065d1414bde04a019f549a729519062e1ff4918c7"
+ {:digest "sha256:9edbc00c7c65731b957da481102ffabd22092ea76e53dfc2830e0212b40b4a3d"
   :deps {["spec/dwa.medl" :day] "sha256:311ab2db0ad5f9564e8efd331c12789c7316d1b5bab58242d72a4105c82bc1ac"
          ["spec/dwa.medl" :timestamp] "sha256:357390771b7e6b9cb3b1f0f8ab0bb56537297c1f0ca9f41ce8b5ddca28a83824"
          ["spec/session.medl" :background-session] "sha256:1ab6730956e25831a45781a999cf7f1f634bcbc7d83edc4355c84a8ab468b4fd"
+         ["spec/session.medl" :cancelled-session] "sha256:b12c780ae3f7475b4ad27c945d658101b072ccf40444d14c470e77cc5dacd8ab"
          ["spec/session.medl" :focus-unit] "sha256:d3e008efdc37e7b92b915d68b790fbc67a38a9165fbd5b8b06e3c9ffcff4d28e"
          ["spec/session.medl" :parent] "sha256:d77143c9c38d35c3d467b9eb2a61ae57891eee9bf5745c8d67a1faaf2c2ed946"
          ["spec/session.medl" :session] "sha256:cdfe79562f1eb4e8dec136c9186d0e8ecca91fbc13e2e084aadfacd7a5256601"

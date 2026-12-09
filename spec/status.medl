@@ -7,7 +7,7 @@ This document specifies `dwa status --json`: the present @state in one JSON obje
     - `focus`: `null` when no @focus-session is active, otherwise an object as @status-focus gives it;
     - `background`: an array with one object per active @background-session, in the order they started, each as @status-session gives it;
     - `today`: an array with one object per @known-domain, ordered by name, and after them one for no @domain when a @focus-unit or a @background-unit counts for the current @day in none (@unit-count, @bu-count) or an active @session is in none, each as @status-today gives it;
-    - `awaiting_result`: an array with one object per @session that has ended without a @result, the most recently ended first, each with the keys `id` (its @session-id) and `goal`;
+    - `awaiting_result`: an array with one object per @session @awaiting-result, the most recently ended first, each with the keys `id` (its @session-id) and `goal`;
     - `quiet_until`: the end of the current @quiet span as a @timestamp, or `null` when dwa is not @quiet.
 
 [:req [#status-session]]

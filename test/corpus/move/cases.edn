@@ -42,13 +42,13 @@
            {:run ["sessions" "--from" "2026-12-03" "--to" "2026-12-03" "--json"]
             :json [{"id" 1 "kind" "focus" "parent" nil "start" "2026-12-03T09:00:00+00:00" "end" "2026-12-03T09:20:00+00:00"
                     "domain" nil "project" "alice/notes" "task" nil "folder" "{root}/notes" "branch" "main" "agent_session" nil
-                    "goal" "Main" "result" nil "units" 0 "minutes" 0}
+                    "goal" "Main" "result" nil "cancelled" false "units" 0 "minutes" 0}
                    {"id" 2 "kind" "background" "parent" 1 "start" "2026-12-03T09:05:00+00:00" "end" "2026-12-03T09:20:00+00:00"
                     "domain" nil "project" "bob/other" "task" nil "folder" "{root}/other" "branch" "dev" "agent_session" "ag-side"
-                    "goal" "Side" "result" "Reviewed" "units" 0 "minutes" 0}
+                    "goal" "Side" "result" "Reviewed" "cancelled" false "units" 0 "minutes" 0}
                    {"id" 3 "kind" "focus" "parent" 2 "start" "2026-12-03T09:20:00+00:00" "end" nil
                     "domain" nil "project" "bob/other" "task" nil "folder" "{root}/other" "branch" "dev" "agent_session" "ag-side"
-                    "goal" "Take up side" "result" nil "units" 0 "minutes" 0}]}]}
+                    "goal" "Take up side" "result" nil "cancelled" false "units" 0 "minutes" 0}]}]}
 
   {:name "move-fails-without-a-focus-session"
    :satisfy [session/move-none dwa/cmd-exit dwa/cmd-atomic]

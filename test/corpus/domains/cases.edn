@@ -46,13 +46,13 @@
            {:run ["sessions" "--from" "2026-12-03" "--to" "2026-12-03" "--json"]
             :json [{"id" 1 "kind" "focus" "parent" nil "start" "2026-12-03T09:00:00+00:00" "end" "2026-12-03T09:30:00+00:00"
                     "domain" "work" "project" "p" "task" nil "folder" "{root}/_" "branch" nil "agent_session" nil
-                    "goal" "A" "result" nil "units" 1 "minutes" 30}
+                    "goal" "A" "result" nil "cancelled" false "units" 1 "minutes" 30}
                    {"id" 2 "kind" "focus" "parent" nil "start" "2026-12-03T10:00:00+00:00" "end" "2026-12-03T10:30:00+00:00"
                     "domain" "music" "project" "p" "task" nil "folder" "{root}/_" "branch" nil "agent_session" nil
-                    "goal" "B" "result" nil "units" 1 "minutes" 30}
+                    "goal" "B" "result" nil "cancelled" false "units" 1 "minutes" 30}
                    {"id" 3 "kind" "background" "parent" 2 "start" "2026-12-03T10:00:00+00:00" "end" "2026-12-03T10:30:00+00:00"
                     "domain" "music" "project" "p" "task" nil "folder" "{root}/_" "branch" nil "agent_session" nil
-                    "goal" "BG" "result" nil "units" 0 "minutes" 0}]}
+                    "goal" "BG" "result" nil "cancelled" false "units" 0 "minutes" 0}]}
            {:at "2026-12-03T11:00:00Z" :run ["start" "--goal" "C" "--project" "p"]}
            {:run ["project" "p" "--domain" ""]}
            {:run ["status" "--json"] :json-has {"focus" {"goal" "C" "domain" nil}}}]}

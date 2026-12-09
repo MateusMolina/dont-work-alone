@@ -25,6 +25,7 @@ CREATE TABLE session (
     goal        TEXT NOT NULL,
     result      TEXT,
     result_at   INTEGER,
+    cancelled   INTEGER NOT NULL DEFAULT 0,
     started_at  INTEGER NOT NULL,
     ended_at    INTEGER
 );
@@ -79,7 +80,7 @@ CREATE TABLE day_target (
 /// `PRAGMA application_id` of a dwa database ("dwa1"); older databases have none and are wiped.
 const APP_ID: i64 = 0x6477_6131;
 /// `PRAGMA user_version` of the current schema.
-const VERSION: i64 = 5;
+const VERSION: i64 = 6;
 
 /// The tables version 2 added: projects in domains, strategies, a day's own target.
 const ADDED_V2: &str = r#"
@@ -192,6 +193,9 @@ UPDATE OR IGNORE setting SET key = 'break-length' WHERE key = 'pause-length';
 DELETE FROM setting WHERE key = 'pause-length';
 "#;
 
+/// Version 5 to 6: a session may be cancelled (@session/cancelled-session).
+const MIGRATE_V5: &str = "ALTER TABLE session ADD COLUMN cancelled INTEGER NOT NULL DEFAULT 0;";
+
 pub struct SqliteStore {
     conn: Connection,
 }
@@ -206,7 +210,7 @@ impl<T> Q<T> for rusqlite::Result<T> {
 }
 
 const SESSION_COLS: &str =
-    "id, kind, parent, domain, project, task, folder, branch, agent_session, goal, result, result_at, started_at, ended_at";
+    "id, kind, parent, domain, project, task, folder, branch, agent_session, goal, result, result_at, started_at, ended_at, cancelled";
 const UNIT_COLS: &str = "id, started_at, ended_at, extension, break_extension, extended";
 const PAUSE_COLS: &str = "id, started_at, ended_at";
 
@@ -227,6 +231,7 @@ fn session_row(r: &Row) -> rusqlite::Result<Session> {
         result_at: r.get(11)?,
         started_at: r.get(12)?,
         ended_at: r.get(13)?,
+        cancelled: r.get(14)?,
     })
 }
 
@@ -303,13 +308,14 @@ fn session_by_id(conn: &Connection, id: Id) -> Result<Option<Session>> {
     Ok(sessions(conn, "WHERE id = ?1", [id])?.pop())
 }
 
-/// Ends session `id` at `at` with `result` (keeping one it has), when it is active.
-fn end(conn: &Connection, id: Id, at: Ts, result: Option<&str>) -> Result<bool> {
+/// Ends session `id` at `at` with `result` (keeping one it has), when it is active, as a
+/// cancelled session when `cancelled`.
+fn end(conn: &Connection, id: Id, at: Ts, result: Option<&str>, cancelled: bool) -> Result<bool> {
     let n = conn
         .execute(
-            "UPDATE session SET ended_at = ?1, result = COALESCE(?2, result), \
+            "UPDATE session SET ended_at = ?1, result = COALESCE(?2, result), cancelled = ?4, \
              result_at = CASE WHEN ?2 IS NULL THEN result_at ELSE ?1 END WHERE id = ?3 AND ended_at IS NULL",
-            params![at, result, id],
+            params![at, result, id, cancelled],
         )
         .q()?;
     Ok(n == 1)
@@ -376,6 +382,9 @@ impl SqliteStore {
             if version < 5 {
                 tx.execute_batch(MIGRATE_V4).q()?;
             }
+            if version < 6 {
+                tx.execute_batch(MIGRATE_V5).q()?;
+            }
             tx.pragma_update(None, "user_version", VERSION).q()?;
             tx.commit().q()?;
             conn.execute_batch("PRAGMA foreign_keys = ON;").q()?;
@@ -418,7 +427,7 @@ impl Store for SqliteStore {
                 }
             }
             if let (Some(f), Some(result)) = (&focus, &ending.focus) {
-                end(c, f.id, at, result.as_deref())?;
+                end(c, f.id, at, result.as_deref(), false)?;
             }
             if let Some(a) = &s.agent {
                 c.execute(
@@ -511,7 +520,7 @@ impl Store for SqliteStore {
         })
     }
 
-    fn end_session(&self, id: Option<Id>, at: Ts, result: Option<&str>) -> Result<Option<Session>> {
+    fn end_session(&self, id: Option<Id>, at: Ts, result: Option<&str>, cancelled: bool) -> Result<Option<Session>> {
         self.write(|c| {
             let s = match id {
                 Some(id) => session_by_id(c, id)?.filter(Session::is_active),
@@ -522,20 +531,20 @@ impl Store for SqliteStore {
                 end_pause(c, at)?;
                 c.execute("UPDATE unit SET ended_at = ?1 WHERE ended_at IS NULL", [at]).q()?;
             }
-            end(c, s.id, at, result)?;
+            end(c, s.id, at, result, cancelled)?;
             session_by_id(c, s.id)
         })
     }
 
     fn awaiting_results(&self) -> Result<Vec<Session>> {
-        sessions(&self.conn, "WHERE ended_at IS NOT NULL AND result IS NULL ORDER BY ended_at DESC, id DESC", [])
+        sessions(&self.conn, "WHERE ended_at IS NOT NULL AND result IS NULL AND NOT cancelled ORDER BY ended_at DESC, id DESC", [])
     }
 
     fn add_result(&self, id: Option<Id>, result: &str, at: Ts) -> Result<Option<Session>> {
         self.write(|c| {
             let s = match id {
-                Some(id) => sessions(c, "WHERE id = ?1 AND ended_at IS NOT NULL AND result IS NULL", [id])?.pop(),
-                None => sessions(c, "WHERE ended_at IS NOT NULL AND result IS NULL ORDER BY ended_at DESC, id DESC LIMIT 1", [])?.pop(),
+                Some(id) => sessions(c, "WHERE id = ?1 AND ended_at IS NOT NULL AND result IS NULL AND NOT cancelled", [id])?.pop(),
+                None => sessions(c, "WHERE ended_at IS NOT NULL AND result IS NULL AND NOT cancelled ORDER BY ended_at DESC, id DESC LIMIT 1", [])?.pop(),
             };
             let Some(s) = s else { return Ok(None) };
             c.execute("UPDATE session SET result = ?1, result_at = ?2 WHERE id = ?3", params![result, at, s.id]).q()?;
@@ -958,7 +967,7 @@ CREATE INDEX pause_started ON pause(started_at);
         let path = scratch("v4");
         {
             let c = Connection::open(&path).unwrap();
-            let v4 = SCHEMA.replace("break_extension", "pause_extension").replace(PAUSE_TABLE, "");
+            let v4 = SCHEMA.replace("break_extension", "pause_extension").replace(PAUSE_TABLE, "").replace("    cancelled   INTEGER NOT NULL DEFAULT 0,\n", "");
             assert!(!v4.contains("break") && !v4.contains("TABLE pause"), "{v4}");
             c.execute_batch(&v4).unwrap();
             c.pragma_update(None, "application_id", APP_ID).unwrap();

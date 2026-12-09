@@ -74,12 +74,12 @@ pub trait Store {
     fn end_unit(&self, at: Ts) -> Result<Option<Unit>>;
     /// Ends the active session `id`, or without one the active focus session, recording
     /// `result`, and the running unit or the break, with a lasting pause, when it is the focus
-    /// session; `Ok(None)` when it is not active.
-    fn end_session(&self, id: Option<Id>, at: Ts, result: Option<&str>) -> Result<Option<Session>>;
-    /// The sessions that ended without a result, the most recently ended first.
+    /// session; `Ok(None)` when it is not active. It is a cancelled session when `cancelled`.
+    fn end_session(&self, id: Option<Id>, at: Ts, result: Option<&str>, cancelled: bool) -> Result<Option<Session>>;
+    /// The sessions awaiting a result, the most recently ended first (@session/awaiting-result).
     fn awaiting_results(&self) -> Result<Vec<Session>>;
-    /// Records `result` at `at` for session `id` when it has ended without one, or without
-    /// `id` for the session that ended most recently without one; `Ok(None)` when it can't.
+    /// Records `result` at `at` for session `id` when it is awaiting one, or without
+    /// `id` for the session awaiting one that ended most recently; `Ok(None)` when it can't.
     fn add_result(&self, id: Option<Id>, result: &str, at: Ts) -> Result<Option<Session>>;
     /// Background sessions whose result was recorded in `[from, to)`.
     fn results_between(&self, from: Ts, to: Ts) -> Result<Vec<Session>>;

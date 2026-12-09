@@ -28,7 +28,7 @@
  ["spec/tui.medl" :menu-lines]
  {:digest "sha256:23c37eb0b4f6484dbccf3393f638d73651ea1a846f2a6d35db1d142e9b5565cc"
   :deps {["spec/domain.medl" :domain] "sha256:a5250440670e76338fa055418caa80110ed9b9e1f982bfd65bad7ea66c3dfac4"
-         ["spec/status.medl" :status-json] "sha256:b49eca1d13bf3d218c526cf047868842b1102b9417a96f657d373ffbf917fbf7"
+         ["spec/status.medl" :status-json] "sha256:ac34541d95fc1b915344d6ea9351da0c85f984c077b7f3304105fc470610521d"
          ["spec/tui.medl" :domains-menu] "sha256:ae9c2eef4f30f4a8799a713703663b1f5a426d5e2196a42837ccd350bd757128"}}
 
  ["spec/tui.medl" :menu-project]
@@ -168,7 +168,7 @@
          ["spec/session.medl" :focus-unit] "sha256:d3e008efdc37e7b92b915d68b790fbc67a38a9165fbd5b8b06e3c9ffcff4d28e"
          ["spec/session.medl" :pause] "sha256:ac07530bd979ba2b840dc8a96e5f404661a44a5638abc495c85a03b58d420388"
          ["spec/session.medl" :session] "sha256:cdfe79562f1eb4e8dec136c9186d0e8ecca91fbc13e2e084aadfacd7a5256601"
-         ["spec/status.medl" :status-json] "sha256:b49eca1d13bf3d218c526cf047868842b1102b9417a96f657d373ffbf917fbf7"
+         ["spec/status.medl" :status-json] "sha256:ac34541d95fc1b915344d6ea9351da0c85f984c077b7f3304105fc470610521d"
          ["spec/tui.medl" :pane] "sha256:8c6bb5108665a7d0444a95ca3ddb536b6b5d5f8b4b8c5e09019b0d95337ac543"
          ["spec/workspace.medl" :agent-state] "sha256:5eccfd537524d874cf86c008f43e2adc65c1f8679dc55e15ad1f9cc29a0c74f1"}}
 

@@ -201,9 +201,11 @@ pub fn run(svc: &Svc, cmd: Cmd) -> Result<()> {
             Extended::Break(e) => println!("break extended: {} min in all", svc.setting(keys::BREAK_LENGTH)?.parse::<i64>().unwrap_or(10) + e),
             Extended::TooShort | Extended::Idle => unreachable!("the service fails these"),
         },
-        Cmd::End { session, result } => {
-            let s = svc.end(session, result)?;
-            if s.result.is_some() {
+        Cmd::End { session, result, cancel } => {
+            let s = if cancel { svc.cancel(session)? } else { svc.end(session, result)? };
+            if cancel {
+                println!("cancelled session {}: {}", s.id, s.goal);
+            } else if s.result.is_some() {
                 println!("ended session {}: {}", s.id, s.goal);
             } else {
                 println!("ended session {}: {} (add the result with `dwa result <text> --session {}`)", s.id, s.goal, s.id);

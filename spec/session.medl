@@ -17,6 +17,12 @@ A @goal names an outcome, not a topic: "a spec of the inline forms, unfolded" ra
 [:def [#result]] Result
     What a @session produced or found, and how that differs from its @goal.
 
+[:def [#cancelled-session]] Cancelled Session
+    A @session that was ended with `--cancel` (@end-cancel).
+
+[:def [#awaiting-result]] Awaiting Result
+    A @session that has ended, has no @result and is not a @cancelled-session.
+
 [:def [#session-id]] Session Id
     The number by which commands name a @session.
 
@@ -201,8 +207,17 @@ A @background-session that is never looked at counts nothing, however long its @
 [:req [#end-result]]
     `dwa end --result <result>` MUST record that @result for the @session it ends.
 
+[:req [#end-cancel]]
+    `--cancel` given to `dwa end` MUST make the @session it ends a @cancelled-session.
+
+[:req [#end-cancel-result]]
+    `dwa end --cancel` MUST fail when `--result` is given.
+
+A @focus-session is cancelled like any other @session: its running @focus-unit ends with it (@end), and its @focus-unit|pl stay as recorded and counted (@unit-session, @unit-count), since the time was given whatever came of it.
+A @cancelled-session is for work whose @result the @person does not want: it is not @awaiting-result, so nothing asks for its @result, and as it has none it counts no @background-unit (@bu-count).
+
 [:req [#result-later]]
-    `dwa result <result>` MUST record that @result for the @session that ended most recently without one, and MUST fail when there is none.
+    `dwa result <result>` MUST record that @result for the @session @awaiting-result that ended most recently, and MUST fail when there is none.
 
 [:req [#result-session]]
-    `dwa result <result> --session <id>` MUST record that @result for the @session of that @session-id, and MUST fail when it is active or already has a @result.
+    `dwa result <result> --session <id>` MUST record that @result for the @session of that @session-id, and MUST fail unless that @session is @awaiting-result.

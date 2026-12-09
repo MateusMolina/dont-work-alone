@@ -145,8 +145,11 @@ pub enum Cmd {
         /// What it produced or found, and how that differs from its goal
         #[arg(long, short)]
         result: Option<String>,
+        /// End it with no result, which nobody is asked for
+        #[arg(long, conflicts_with = "result")]
+        cancel: bool,
     },
-    /// Record the result of the session that ended most recently without one, or `--session <id>`
+    /// Record the result of the session awaiting one that ended most recently, or `--session <id>`
     Result {
         text: Vec<String>,
         /// The ended session to record the result for

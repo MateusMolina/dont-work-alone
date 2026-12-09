@@ -1,6 +1,6 @@
 ---
 name: session
-description: Drive the person's sessions in dwa, their shared record of time across all repositories - start a focus session with their own goal, move on to another focus session, delegate a background session (with a brief they accept), stop or start a focus unit, pause or resume a unit or a break, give a unit or a break more or less time, end a session with their result, add a result later, go to a session's agent window, go quiet, put a project in a domain, set a domain's target or strategy, show the state, or list past sessions and time per project for a review. Use when the user says /dwa:session, "start a session", "I'm starting on X", "move on to Y", "delegate Z", "take a break", "pause", "resume", "stop the unit", "end the session", "record the result", when you finish the work of a background session that refers to you, "put this project in work", "set today's target", "how much time did I spend on X", or asks to review their sessions.
+description: Drive the person's sessions in dwa, their shared record of time across all repositories - start a focus session with their own goal, move on to another focus session, delegate a background session (with a brief they accept), stop or start a focus unit, pause or resume a unit or a break, give a unit or a break more or less time, end a session with their result, cancel a session, add a result later, go to a session's agent window, go quiet, put a project in a domain, set a domain's target or strategy, show the state, or list past sessions and time per project for a review. Use when the user says /dwa:session, "start a session", "I'm starting on X", "move on to Y", "delegate Z", "take a break", "pause", "resume", "stop the unit", "end the session", "cancel the session", "record the result", when you finish the work of a background session that refers to you, "put this project in work", "set today's target", "how much time did I spend on X", or asks to review their sessions.
 ---
 
 # /dwa:session: the person's sessions, through dwa
@@ -18,6 +18,7 @@ This skill implements `spec/agent.medl` of dont-work-alone; each rule names its 
 /dwa:session pause | resume          stop the clock of the running unit or the break | go on with it
 /dwa:session extend <min>            the running unit, or the break, that many minutes more (fewer: negative)
 /dwa:session end [id]                end session <id>, or the one meant (asks for the result)
+/dwa:session cancel [id]             end session <id>, or the one meant, with no result (none is asked for)
 /dwa:session result <text> [id]      record the result of session <id>, or of the one meant
 /dwa:session go [id]                 show the window of a session's agent (resuming it if closed)
 /dwa:session quiet <min|off>         no bell or pop-up for a while
@@ -30,8 +31,9 @@ This skill implements `spec/agent.medl` of dont-work-alone; each rule names its 
 ## Rules
 
 - **Their words, not yours** (`agent-own-words`, `agent-ask-goal`). The goal and the result are the person's own text: never write one for them, and pass on what they stated as they stated it. Asked to start a session, move on, or delegate, do not run the command until they have stated its goal; ask: *"What do you expect to have when this session ends?"* and wait.
-- **Ask for the result** (`agent-ask-result`). Asked to end a session, move on from it, or take up a background session (`start --parent` / `move --parent`), show the goal of the session that `--result` belongs to and ask for its result. If they would rather add it later, run the command without `--result`; `dwa result <text> --session <id>` adds it later.
-- **Which session they mean** (`agent-own-session`). Asked to end a session or record a result without being told which, take it to be the one that refers to your agent session and can take it: an active one to end, one without a result to record one. Ask which when several can. Ended sessions are not in `dwa status --json`; find yours in `dwa sessions --json` by `agent_session`. When none of yours can, say so; with no background session of yours, you may then offer the active focus session (to end) or the most recently ended one without a result.
+- **Cancel, not end** (`end-cancel`, `agent-ask-result`). Asked to cancel a session, run `dwa end --cancel` (with `--session <id>` when it is not the active focus session) and ask for no result: a cancelled session has none, takes none later, and is not asked for in reviews. Only the person cancels: offer it when they say a session is dropped or was started by mistake, never on your own. Its focus units stay recorded and counted.
+- **Ask for the result** (`agent-ask-result`). Asked to end a session without cancelling it, move on from it, or take up a background session (`start --parent` / `move --parent`), show the goal of the session that `--result` belongs to and ask for its result. If they would rather add it later, run the command without `--result`; `dwa result <text> --session <id>` adds it later.
+- **Which session they mean** (`agent-own-session`). Asked to end or cancel a session or record a result without being told which, take it to be the one that refers to your agent session and can take it: an active one to end or cancel, one awaiting a result to record one. Ask which when several can. Ended sessions are not in `dwa status --json`; find yours in `dwa sessions --json` by `agent_session`; one awaits a result when it has ended, `result` is `null` and `cancelled` is `false`. When none of yours can, say so; with no background session of yours, you may then offer the active focus session (to end) or the most recently ended one awaiting a result.
 - **Name it** (`agent-name-session`). If a background session, active or ended, refers to your agent session, never run `dwa end` or `dwa result` without `--session <id>`: the default is another session, such as their focus session.
 - **A result ends a background session** (`agent-result-active`). Asked to record the result of an active background session, run `dwa end --session <id> --result "<their words>"`.
 - **When delegated work is done** (`agent-done`). The first time you finish the work toward the goal of an active background session that refers to you, show that goal, ask the person for the result and offer to end the session.
@@ -66,7 +68,7 @@ dwa unit                                 # start the next focus unit (ends the b
 dwa pause                                # stop the clock of the running unit, or of the break
 dwa resume                               # go on with the paused unit or break
 dwa extend <minutes>                     # the running unit or break, more (or negative: fewer) minutes
-dwa end [--session <id>] [--result "<result>"]
+dwa end [--session <id>] [--result "<result>" | --cancel]
 dwa result "<result>" [--session <id>]
 dwa go [<id>]                            # show the window of a session's agent (default: active focus)
 dwa quiet <minutes> | dwa quiet off
@@ -85,7 +87,7 @@ Quote arguments (`--goal "..."`, `--result "..."`, `--brief "..."`): goals and b
 
 `/dwa:session review`, for the range of days they name, or today when they name none (`agent-review`): read `dwa sessions --json` and `dwa time --json` for the range.
 
-1. Per session, set its goal beside its result and name the gap between them in a few words (`agent-review`).
-2. List the sessions in the range that have no result and ask the person for each, most recent first, recording each with `dwa result "<text>" --session <id>` (`agent-review-missing`).
+1. Per session, set its goal beside its result and name the gap between them in a few words, except a cancelled one (`agent-review`).
+2. List the sessions in the range awaiting a result (ended, `result` `null`, `cancelled` `false`) and ask the person for each, most recent first, recording each with `dwa result "<text>" --session <id>` (`agent-review-missing`).
 3. Show the time spent and the background units per project, and per task within it (`agent-review-time`).
 4. Name at most three patterns across the sessions, each with the sessions that show it; never grade the sessions or the person (`agent-review-patterns`).
