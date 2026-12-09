@@ -59,6 +59,9 @@ How the @pane shows the active @focus-session, and its other keys, such as for a
 [:req [#pane-end-session]]
     `x` MUST ask for a @result and end the @background-session of the selected line with it (@end-session, @end-result), or without one when the answer is empty.
 
+[:req [#pane-cancel]]
+    `c` MUST at once cancel the @session of the selected line (@end-session, @end-cancel), asking for no @result, whether it is the @focus-session or a @background-session.
+
 [:req [#pane-delegate]]
     `b` MUST ask for a @goal, a @task-ref, a @folder and a @brief, and start a @background-session with them as `dwa delegate` does, an empty @folder giving the folder the @pane runs in.
 
@@ -66,7 +69,7 @@ How the @pane shows the active @focus-session, and its other keys, such as for a
     `m` MUST ask for a @goal, a @result for the @session of the selected line, a @task-ref and a @project, and start a @focus-session with them from that @session: as `dwa move --parent` does while a @focus-session is active, and as `dwa start --parent` does otherwise.
 
 [:req [#pane-no-line]]
-    `Enter`, `x` and `m` MUST change nothing when no line is selected, and `x` when the selected line is the @focus-session's (@pane-keys).
+    `Enter`, `c`, `x` and `m` MUST change nothing when no line is selected, and `x` when the selected line is the @focus-session's (@pane-keys).
 
 The lines are the overview of everything open: what holds the @person's attention, and what goes on beside it.
 A line waiting for the @person is shown and nothing more: the @pane gives no @alert for it (@alert-background), and the @person comes to it when they choose, looking with `Enter` or taking it up with `m`.

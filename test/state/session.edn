@@ -13,12 +13,12 @@
          ["spec/session.medl" :focus-unit] "sha256:d3e008efdc37e7b92b915d68b790fbc67a38a9165fbd5b8b06e3c9ffcff4d28e"}}
 
  ["spec/session.medl" :end-cancel]
- {:digest "sha256:cd9bcbe64c9cc7948a7ccb8085efa7a736bb31be695f4428b6bc25fc66550be6"
+ {:digest "sha256:7c81468a1aea046372ecf065e4150c118acc92a4367794306c4b0f6b0105863d"
   :deps {["spec/session.medl" :cancelled-session] "sha256:b12c780ae3f7475b4ad27c945d658101b072ccf40444d14c470e77cc5dacd8ab"
          ["spec/session.medl" :session] "sha256:cdfe79562f1eb4e8dec136c9186d0e8ecca91fbc13e2e084aadfacd7a5256601"}}
 
  ["spec/session.medl" :end-cancel-result]
- {:digest "sha256:517295b3d943b4fc888d0d122357c72d102b20536257e0f57d49836298aee2cd"}
+ {:digest "sha256:3bb1b49875c6de8e62a6a3cc5c9e5ebdffb8b37f3c7dc7c38b4616895468efe7"}
 
  ["spec/session.medl" :end-result]
  {:digest "sha256:24803e2e92201cf31e3d18a0c709a0bd30db9683b960518c6a0281866a043335"
@@ -161,7 +161,7 @@
          ["spec/session.medl" :goal] "sha256:14ca186234ecf0927fcfb8239972381faf355603138ba7e2041dacf85c0ab20e"}}
 
  ["spec/session.medl" :start-result-from]
- {:digest "sha256:35795c9cbe79c792293b8cebe826b4c6b5d40d85e289611487b81a5e235d7b25"
+ {:digest "sha256:e8bf0375212c08fcdbf1a27a325fc1fdc58dc1b9eb4f5df6c2b3b713d27a1efd"
   :deps {["spec/session.medl" :session] "sha256:cdfe79562f1eb4e8dec136c9186d0e8ecca91fbc13e2e084aadfacd7a5256601"}}
 
  ["spec/session.medl" :unit-one]

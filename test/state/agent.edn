@@ -9,7 +9,7 @@
  {:digest "sha256:862ad5ab64443cb5b511b9b6f1cc6b2ab9170ffc89ce5e46004b9b1308159de1"
   :deps {["spec/agent.medl" :agent] "sha256:715dc10ed2a6929258c6e5dc5d095296371049b9a8ab31a34711c78a6905c897"
          ["spec/dwa.medl" :person] "sha256:7a419209a4dcb2f46b2174d4cf26a0986f2a46bef23814733caa0c1a1d124b8a"
-         ["spec/session.medl" :end-cancel] "sha256:cd9bcbe64c9cc7948a7ccb8085efa7a736bb31be695f4428b6bc25fc66550be6"
+         ["spec/session.medl" :end-cancel] "sha256:7c81468a1aea046372ecf065e4150c118acc92a4367794306c4b0f6b0105863d"
          ["spec/session.medl" :goal] "sha256:14ca186234ecf0927fcfb8239972381faf355603138ba7e2041dacf85c0ab20e"
          ["spec/session.medl" :move-from] "sha256:7c3a8c170a661e306ddd2e812a75d13df5bfb4ca2a94ec18aa1be801b535ee34"
          ["spec/session.medl" :result] "sha256:02195c3b42a6b4df8df8a088a316143d564e4b376bfc3ff160e55f4a44bedaef"

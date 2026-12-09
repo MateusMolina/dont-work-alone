@@ -69,6 +69,8 @@ pub struct Start {
     pub parent: Option<Id>,
     /// `--result`: for the session the command ends.
     pub result: Option<String>,
+    /// `--cancel`: cancels the session `--result` would be for (@session/end-cancel).
+    pub cancel: bool,
     pub project: Option<String>,
     pub task: Option<String>,
     pub folder: Option<String>,
@@ -383,6 +385,15 @@ impl<S: Store> Service<S> {
         }
     }
 
+    /// The result a command is given, which `--cancel` leaves out (@session/end-cancel-result).
+    fn result_of(a: &Start) -> Result<Option<String>> {
+        let result = nonempty(a.result.clone());
+        if a.cancel && result.is_some() {
+            return Err(Error::invalid("--cancel takes no --result"));
+        }
+        Ok(result)
+    }
+
     /// `dwa start`: @session/start, @session/start-goal, @session/start-one,
     /// @session/start-from, @session/start-result-from; in its project's domain
     /// (@domain/session-domain, in the store).
@@ -392,11 +403,13 @@ impl<S: Store> Service<S> {
         if let Some(f) = self.store.active_focus()? {
             return Err(Error::invalid(format!("a focus session is active: {} (session {})", f.goal, f.id)));
         }
-        let mut ending = Ending::default();
-        let result = nonempty(a.result.clone());
+        let mut ending = Ending { cancel: a.cancel, ..Default::default() };
+        let result = Self::result_of(&a)?;
         match &parent {
             Some(p) if p.kind == Kind::Background && p.is_active() => ending.background = Some((p.id, result)),
-            _ if result.is_some() => return Err(Error::invalid("--result is for the session a command ends, and this one ends none")),
+            _ if result.is_some() || a.cancel => {
+                return Err(Error::invalid("--result and --cancel are for the session a command ends, and this one ends none"))
+            }
             _ => {}
         }
         Self::started(self.store.start_session(&new, &ending, self.now())?, "")
@@ -406,8 +419,8 @@ impl<S: Store> Service<S> {
     pub fn move_on(&self, a: Start) -> Result<Session> {
         let named = self.parent(&a)?;
         let focus = self.store.active_focus()?.ok_or_else(|| Error::invalid("no focus session is active (dwa start)"))?;
-        let result = nonempty(a.result.clone());
-        let mut ending = Ending::default();
+        let result = Self::result_of(&a)?;
+        let mut ending = Ending { cancel: a.cancel, ..Default::default() };
         let parent = match named {
             Some(p) if p.kind == Kind::Background && p.is_active() => {
                 ending.background = Some((p.id, result));

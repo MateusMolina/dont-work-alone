@@ -96,6 +96,7 @@ pub fn delegate(
         goal,
         parent: None,
         result: None,
+        cancel: false,
         project: resolved.project,
         task,
         folder: resolved.folder,
@@ -145,12 +146,13 @@ pub fn go(svc: &Svc, id: Option<Id>) -> Result<Session> {
 pub fn run(svc: &Svc, cmd: Cmd) -> Result<()> {
     match cmd {
         Cmd::Tui | Cmd::Sync { .. } | Cmd::RunAgent { .. } => unreachable!("handled in main"),
-        Cmd::Start { goal, parent, result, project, task, folder, agent_session, agent } => {
+        Cmd::Start { goal, parent, result, cancel, project, task, folder, agent_session, agent } => {
             let resolved = place::resolve(svc, parent, folder, project)?;
             let s = svc.start(Start {
                 goal,
                 parent,
                 result,
+                cancel,
                 project: resolved.project,
                 task,
                 folder: resolved.folder,
@@ -160,12 +162,13 @@ pub fn run(svc: &Svc, cmd: Cmd) -> Result<()> {
             })?;
             println!("session {}: {}{}; first focus unit running", s.id, s.goal, ctx_suffix(&s));
         }
-        Cmd::Move { goal, parent, result, project, task, folder, agent_session, agent } => {
+        Cmd::Move { goal, parent, result, cancel, project, task, folder, agent_session, agent } => {
             let resolved = place::resolve(svc, parent, folder, project)?;
             let s = svc.move_on(Start {
                 goal,
                 parent,
                 result,
+                cancel,
                 project: resolved.project,
                 task,
                 folder: resolved.folder,

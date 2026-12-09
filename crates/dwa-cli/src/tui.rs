@@ -457,6 +457,8 @@ impl App {
             KeyCode::Char('m') => self.ask_move(),
             // @tui/pane-end-session, @tui/pane-no-line
             KeyCode::Char('x') => self.ask_end_background(),
+            // @tui/pane-cancel, @tui/pane-no-line
+            KeyCode::Char('c') => self.cancel_selected(),
             // @tui/pane-keys: by what the pane shows; if that changed meanwhile, the command fails.
             KeyCode::Char('u') if self.focus().is_some_and(|f| f.running.is_some()) => self.stop_unit(),
             KeyCode::Char('u') if has_focus => self.start_unit(),
@@ -506,6 +508,15 @@ impl App {
         };
         if self.can_write() {
             self.ask = Some((Ask::EndSession { id }, String::new()));
+        }
+    }
+
+    /// @tui/pane-cancel, @tui/pane-no-line: the session of the selected line, of either kind.
+    fn cancel_selected(&mut self) {
+        let Some(id) = self.selected_session().map(|s| s.id) else { return };
+        if self.can_write() {
+            let r = self.svc.cancel(Some(id));
+            self.done(r, |s| format!("cancelled session {}: {}", s.id, s.goal));
         }
     }
 
@@ -770,6 +781,7 @@ fn help(app: &App) -> String {
             keys.push("Enter go");
         }
         keys.push("m move");
+        keys.push("c cancel");
         if app.selected_session().is_some_and(|s| s.kind == Kind::Background) {
             keys.push("x end bg");
         }
@@ -1149,6 +1161,28 @@ mod tests {
         assert!(app.flash.starts_with('✗'), "{}", app.flash);
         assert_eq!(app.focus().unwrap().units, 2);
         assert!(app.focus().unwrap().running.is_none());
+    }
+
+    #[test]
+    fn c_cancels_the_selected_session_of_either_kind() {
+        let (mut app, _clock) = pane();
+        key(&mut app, 'd'); // close menu
+        key(&mut app, 'c'); // no line selected: nothing (@tui/pane-no-line)
+        assert!(app.flash.is_empty());
+        start(&mut app);
+        app.svc.delegate(Start { goal: Some("bg".into()), project: Some("p".into()), ..Default::default() }).unwrap();
+        app.read();
+        app.on_key(KeyCode::Down, KeyModifiers::NONE);
+        assert_eq!(app.sel_session, Some(2));
+        key(&mut app, 'c');
+        assert!(app.ask.is_none(), "cancelling asks for no result");
+        assert!(app.svc.session(2).unwrap().cancelled);
+        assert!(app.status.as_ref().unwrap().awaiting_result.is_empty());
+        assert_eq!(app.sel_session, Some(1));
+        key(&mut app, 'c');
+        let s = app.svc.session(1).unwrap();
+        assert!(s.cancelled && !s.is_active(), "the focus session too");
+        assert!(app.status.as_ref().unwrap().awaiting_result.is_empty());
     }
 
     #[test]

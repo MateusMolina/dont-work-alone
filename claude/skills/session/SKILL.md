@@ -31,7 +31,7 @@ This skill implements `spec/agent.medl` of dont-work-alone; each rule names its 
 ## Rules
 
 - **Their words, not yours** (`agent-own-words`, `agent-ask-goal`). The goal and the result are the person's own text: never write one for them, and pass on what they stated as they stated it. Asked to start a session, move on, or delegate, do not run the command until they have stated its goal; ask: *"What do you expect to have when this session ends?"* and wait.
-- **Cancel, not end** (`end-cancel`, `agent-ask-result`). Asked to cancel a session, run `dwa end --cancel` (with `--session <id>` when it is not the active focus session) and ask for no result: a cancelled session has none, takes none later, and is not asked for in reviews. Only the person cancels: offer it when they say a session is dropped or was started by mistake, never on your own. Its focus units stay recorded and counted.
+- **Cancel, not end** (`end-cancel`, `agent-ask-result`). Asked to cancel a session, run `dwa end --cancel`, or when moving on or taking up another one, `--cancel` in place of `--result` on `dwa move` / `dwa start --parent` (with `--session <id>` when it is not the active focus session) and ask for no result: a cancelled session has none, takes none later, and is not asked for in reviews. Only the person cancels: offer it when they say a session is dropped or was started by mistake, never on your own. Its focus units stay recorded and counted.
 - **Ask for the result** (`agent-ask-result`). Asked to end a session without cancelling it, move on from it, or take up a background session (`start --parent` / `move --parent`), show the goal of the session that `--result` belongs to and ask for its result. If they would rather add it later, run the command without `--result`; `dwa result <text> --session <id>` adds it later.
 - **Which session they mean** (`agent-own-session`). Asked to end or cancel a session or record a result without being told which, take it to be the one that refers to your agent session and can take it: an active one to end or cancel, one awaiting a result to record one. Ask which when several can. Ended sessions are not in `dwa status --json`; find yours in `dwa sessions --json` by `agent_session`; one awaits a result when it has ended, `result` is `null` and `cancelled` is `false`. When none of yours can, say so; with no background session of yours, you may then offer the active focus session (to end) or the most recently ended one awaiting a result.
 - **Name it** (`agent-name-session`). If a background session, active or ended, refers to your agent session, never run `dwa end` or `dwa result` without `--session <id>`: the default is another session, such as their focus session.
@@ -69,6 +69,7 @@ dwa pause                                # stop the clock of the running unit, o
 dwa resume                               # go on with the paused unit or break
 dwa extend <minutes>                     # the running unit or break, more (or negative: fewer) minutes
 dwa end [--session <id>] [--result "<result>" | --cancel]
+                                         # --cancel also on start/move: it cancels the session --result would be for
 dwa result "<result>" [--session <id>]
 dwa go [<id>]                            # show the window of a session's agent (default: active focus)
 dwa quiet <minutes> | dwa quiet off

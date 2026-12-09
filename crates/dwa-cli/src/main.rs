@@ -51,6 +51,9 @@ pub enum Cmd {
         /// Result for the active background session `--parent` ends
         #[arg(long, short)]
         result: Option<String>,
+        /// Cancel the active background session `--parent` ends instead: no result, none asked for
+        #[arg(long, conflicts_with = "result")]
+        cancel: bool,
         /// The project (default: the folder project of `--folder` or the working directory)
         #[arg(long, short)]
         project: Option<String>,
@@ -78,6 +81,9 @@ pub enum Cmd {
         /// Result for the session this ends (the active focus session, or `--parent` when it is an active background session)
         #[arg(long, short)]
         result: Option<String>,
+        /// Cancel the session this ends instead: no result, none asked for
+        #[arg(long, conflicts_with = "result")]
+        cancel: bool,
         /// The project (default: the folder project, or `--parent`'s)
         #[arg(long, short)]
         project: Option<String>,

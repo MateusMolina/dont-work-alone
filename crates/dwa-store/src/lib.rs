@@ -416,10 +416,10 @@ impl Store for SqliteStore {
             if let Some((id, result)) = &ending.background {
                 let n = c
                     .execute(
-                        "UPDATE session SET ended_at = ?1, result = COALESCE(?2, result), \
+                        "UPDATE session SET ended_at = ?1, result = COALESCE(?2, result), cancelled = ?4, \
                          result_at = CASE WHEN ?2 IS NULL THEN result_at ELSE ?1 END \
                          WHERE id = ?3 AND kind = 'background' AND ended_at IS NULL",
-                        params![at, result, id],
+                        params![at, result, id, ending.cancel],
                     )
                     .q()?;
                 if n != 1 {
@@ -427,7 +427,7 @@ impl Store for SqliteStore {
                 }
             }
             if let (Some(f), Some(result)) = (&focus, &ending.focus) {
-                end(c, f.id, at, result.as_deref(), false)?;
+                end(c, f.id, at, result.as_deref(), ending.cancel && ending.background.is_none())?;
             }
             if let Some(a) = &s.agent {
                 c.execute(

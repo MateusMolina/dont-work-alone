@@ -101,7 +101,7 @@ The @person attends to one by looking at it, which leaves the timer where it is,
     `dwa start --parent <id>` MUST record the @session of that @session-id as the @parent of the @focus-session it starts, and end that @session when it is an active @background-session, with the @result given with `--result`, or without one.
 
 [:req [#start-result-from]]
-    A command that takes `--result` MUST fail when it is given and the command ends no @session.
+    A command that takes `--result` or `--cancel` MUST fail when either is given and the command ends no @session.
 
 With `--parent`, the @person comes back to a @session that ended (its @goal stated again, in their words), or takes up a @background-session whose work needs their attention: its @result, when they give it, earns its @background-unit (@bu-count).
 
@@ -208,10 +208,10 @@ A @background-session that is never looked at counts nothing, however long its @
     `dwa end --result <result>` MUST record that @result for the @session it ends.
 
 [:req [#end-cancel]]
-    `--cancel` given to `dwa end` MUST make the @session it ends a @cancelled-session.
+    `--cancel`, given to a command that takes `--result`, MUST make the @session that `--result` would be recorded for a @cancelled-session.
 
 [:req [#end-cancel-result]]
-    `dwa end --cancel` MUST fail when `--result` is given.
+    A command that takes `--cancel` MUST fail when `--result` is given too.
 
 A @focus-session is cancelled like any other @session: its running @focus-unit ends with it (@end), and its @focus-unit|pl stay as recorded and counted (@unit-session, @unit-count), since the time was given whatever came of it.
 A @cancelled-session is for work whose @result the @person does not want: it is not @awaiting-result, so nothing asks for its @result, and as it has none it counts no @background-unit (@bu-count).

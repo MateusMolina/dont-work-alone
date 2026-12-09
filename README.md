@@ -34,7 +34,7 @@ dwa delegate --goal "Draft regression test for #14" --brief "Write a test coveri
 dwa go 2               # show session 2's window in tmux/psmux, resuming its agent if closed
 dwa end --result "Confirmed on trace; filed follow-up"
 dwa end --session 2 --result "Test passes"
-dwa end --session 2 --cancel   # ended with no result, and none is asked for
+dwa end --session 2 --cancel   # ended with no result, and none is asked for (also `--cancel` for `--result` on move, and on start --parent)
 dwa result "..." --session 1
 dwa status             # the state in one line; --json for scripts and agents
 dwa                    # the terminal interface
@@ -78,7 +78,7 @@ dwa                    # the terminal interface
 
 ## The terminal interface
 
-`s` start · `b` delegate · `m` move on / take up selected · `x` end selected background session ·
+`s` start · `b` delegate · `m` move on / take up selected · `x` end selected background session · `c` cancel selected session ·
 `Enter` go to selected session's window · `↑` `↓` select session · `u` take a break or start next
 unit · `space` pause or resume · `e` end focus · `+` `-` extend unit or break by 5 minutes ·
 `r` add a result · `z` quiet for an hour · `d` today's domains · `q` quit.

@@ -98,6 +98,9 @@ pub struct Ending {
     pub focus: Option<Option<String>>,
     /// Ends this active background session (`--parent`), with this result, or without one.
     pub background: Option<(Id, Option<String>)>,
+    /// Cancels the session the result would be recorded for: the background session when one
+    /// ends, else the focus session (@session/end-cancel).
+    pub cancel: bool,
 }
 
 /// A span of the person's focused work. Each of its moments belongs to the focus session
