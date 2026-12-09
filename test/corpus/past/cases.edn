@@ -1,7 +1,8 @@
 {:cases
  [{:name "sessions-of-a-range-of-days"
    :satisfy [report/sessions-list]
-   :steps [{:at "2026-12-03T03:00:00Z" :run ["start" "--goal" "Late"]}
+   :steps [{:run ["config" "set" "min-unit-length" "0"]}
+           {:at "2026-12-03T03:00:00Z" :run ["start" "--goal" "Late"]}
            {:at "2026-12-03T03:20:00Z" :run ["end"]}
            {:at "2026-12-03T09:00:00Z" :run ["start" "--goal" "A"]}
            {:at "2026-12-03T09:45:00Z" :run ["stop"]}

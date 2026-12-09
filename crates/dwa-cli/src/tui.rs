@@ -458,12 +458,12 @@ impl App {
             // @tui/pane-end-session, @tui/pane-no-line
             KeyCode::Char('x') => self.ask_end_background(),
             // @tui/pane-keys: by what the pane shows; if that changed meanwhile, the command fails.
-            KeyCode::Char(' ') if self.focus().is_some_and(|f| f.running.is_some()) => self.stop_unit(),
-            KeyCode::Char(' ') if has_focus => self.start_unit(),
+            KeyCode::Char('u') if self.focus().is_some_and(|f| f.running.is_some()) => self.stop_unit(),
+            KeyCode::Char('u') if has_focus => self.start_unit(),
             KeyCode::Char('e') if has_focus => self.ask_end_focus(),
             // @tui/pane-pause: by what the pane shows; if that changed meanwhile, the command fails.
-            KeyCode::Char('p') if self.focus().is_some_and(shows_paused) => self.resume(),
-            KeyCode::Char('p') if has_focus => self.pause(),
+            KeyCode::Char(' ') if self.focus().is_some_and(shows_paused) => self.resume(),
+            KeyCode::Char(' ') if has_focus => self.pause(),
             // @tui/pane-extend
             KeyCode::Char('+' | '=') => self.extend(STEP),
             KeyCode::Char('-') => self.extend(-STEP),
@@ -755,8 +755,8 @@ fn help(app: &App) -> String {
     }
     match app.focus() {
         Some(f) => {
-            keys.push(if f.running.is_some() { "space break" } else { "space next unit" });
-            keys.push(if shows_paused(f) { "p resume" } else { "p pause" });
+            keys.push(if f.running.is_some() { "u break" } else { "u next unit" });
+            keys.push(if shows_paused(f) { "space resume" } else { "space pause" });
             if !app.menu {
                 keys.push("+- 5 min");
             }
@@ -1130,19 +1130,21 @@ mod tests {
     }
 
     #[test]
-    fn space_takes_the_break_and_starts_the_next_unit_by_what_the_pane_shows() {
+    fn u_takes_the_break_and_starts_the_next_unit_by_what_the_pane_shows() {
         let (mut app, clock) = pane();
-        key(&mut app, ' ');
-        assert!(app.focus().is_none() && app.ask.is_none(), "no session: space does nothing");
+        key(&mut app, 'u');
+        assert!(app.focus().is_none() && app.ask.is_none(), "no session: u does nothing");
         start(&mut app);
-        later(&mut app, &clock, 10);
-        key(&mut app, ' ');
+        later(&mut app, &clock, 30);
+        key(&mut app, 'u');
         assert!(app.focus().unwrap().running.is_none(), "a break");
-        key(&mut app, ' ');
-        assert_eq!(app.focus().unwrap().units, 2, "the next unit");
-        // Another frontend ends the unit before this pane reads it: space fails, starts nothing.
+        key(&mut app, 'u');
+        assert!(app.focus().unwrap().running.is_some(), "the next unit");
+        later(&mut app, &clock, 30);
+        assert_eq!(app.focus().unwrap().units, 2, "two units of 30 minutes");
+        // Another frontend ends the unit before this pane reads it: u fails, starts nothing.
         app.svc.stop_unit().unwrap();
-        key(&mut app, ' ');
+        key(&mut app, 'u');
         assert!(app.flash.starts_with('✗'), "{}", app.flash);
         assert_eq!(app.focus().unwrap().units, 2);
         assert!(app.focus().unwrap().running.is_none());
@@ -1184,10 +1186,10 @@ mod tests {
         assert!(session_line(rows[1].session, rows[1].agent, rows[1].timer.as_deref(), app.svc.now()).contains("waiting 7m"));
 
         // A break hides background lines and resets selection to focus (@tui/pane-sessions, @tui/pane-select).
-        key(&mut app, ' ');
+        key(&mut app, 'u');
         assert_eq!(visible_sessions(app.status.as_ref().unwrap()).len(), 1);
         assert_eq!(app.sel_session, Some(1));
-        key(&mut app, ' '); // the next unit
+        key(&mut app, 'u'); // the next unit
         app.on_key(KeyCode::Down, KeyModifiers::NONE);
         assert_eq!(app.sel_session, Some(2));
 
@@ -1215,13 +1217,13 @@ mod tests {
     }
 
     #[test]
-    fn p_pauses_and_resumes_by_what_the_pane_shows() {
+    fn space_pauses_and_resumes_by_what_the_pane_shows() {
         let (mut app, clock) = pane();
-        key(&mut app, 'p');
-        assert!(app.flash.is_empty(), "no session: p does nothing");
+        key(&mut app, ' ');
+        assert!(app.flash.is_empty(), "no session: space does nothing");
         start(&mut app);
         later(&mut app, &clock, 20);
-        key(&mut app, 'p');
+        key(&mut app, ' ');
         let r = app.focus().unwrap().running.unwrap();
         assert!(r.paused.is_some(), "{}", app.flash);
         let line = |app: &App| {
@@ -1231,25 +1233,25 @@ mod tests {
         later(&mut app, &clock, 30);
         assert!(line(&app).contains("⏸ 20:00 paused"), "{}", line(&app));
         assert_eq!(app.splash(), None, "paused at 20 minutes for 30: not due");
-        key(&mut app, 'p');
+        key(&mut app, ' ');
         assert!(app.focus().unwrap().running.unwrap().paused.is_none(), "{}", app.flash);
         later(&mut app, &clock, 25);
         assert_eq!(app.splash().map(|s| s.kind), Some(SplashKind::Due), "45 minutes of focus");
         app.closed = app.splash();
-        // In the break, p pauses the break.
+        // In the break, space pauses the break.
         app.svc.stop_unit().unwrap();
         app.read();
-        key(&mut app, 'p');
+        key(&mut app, ' ');
         assert!(app.focus().unwrap().brk.unwrap().paused.is_some());
         assert!(line(&app).contains("⏸ break 00:00 paused"), "{}", line(&app));
-        // Another frontend resumes before this pane reads it: p fails, pauses nothing.
+        // Another frontend resumes before this pane reads it: space fails, pauses nothing.
         app.svc.resume().unwrap();
-        key(&mut app, 'p');
+        key(&mut app, ' ');
         assert!(app.flash.starts_with('✗'), "{}", app.flash);
         assert!(app.svc.store().lasting_pause().unwrap().is_none());
-        // And one that pauses before this pane reads it: p fails, resumes nothing.
+        // And one that pauses before this pane reads it: space fails, resumes nothing.
         app.svc.pause().unwrap();
-        key(&mut app, 'p');
+        key(&mut app, ' ');
         assert!(app.flash.starts_with('✗'), "{}", app.flash);
         assert!(app.svc.store().lasting_pause().unwrap().is_some());
     }

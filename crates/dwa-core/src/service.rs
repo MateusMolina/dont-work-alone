@@ -14,6 +14,8 @@ pub mod keys {
     pub const DUE_LENGTH: &str = "due-length";
     /// Minutes a break is meant to last (@session/break-length).
     pub const BREAK_LENGTH: &str = "break-length";
+    /// Minutes a focus unit must last to be counted (@session/min-unit-length).
+    pub const MIN_UNIT_LENGTH: &str = "min-unit-length";
     /// Hour (0-23) at which a day starts.
     pub const DAY_START: &str = "day-start";
     /// End of the quiet span (internal, set by `dwa quiet`).
@@ -21,7 +23,7 @@ pub mod keys {
     /// The default agent kind (@workspace/agent-kind-set).
     pub const AGENT: &str = "agent";
     /// The settings that hold a whole number.
-    pub const USER: &[&str] = &[DUE_LENGTH, BREAK_LENGTH, DAY_START];
+    pub const USER: &[&str] = &[DUE_LENGTH, BREAK_LENGTH, MIN_UNIT_LENGTH, DAY_START];
     /// The agent kind dwa knows until the person sets others (@workspace/agent-kind-default).
     pub const CLAUDE: &str = "claude";
 
@@ -30,6 +32,7 @@ pub mod keys {
         match key {
             DUE_LENGTH => Some("45"),
             BREAK_LENGTH => Some("10"),
+            MIN_UNIT_LENGTH => Some("25"),
             DAY_START => Some("4"),
             AGENT => Some(CLAUDE),
             "agent.claude.open" => Some("claude --session-id {id} --model={model} {brief}"),
@@ -195,6 +198,15 @@ pub fn owner<'a>(u: &Unit, focus: &'a [Session], pauses: &[Pause], now: Ts) -> O
         .max_by_key(|s| (u.within(s, pauses, now), s.started_at, s.id))
 }
 
+/// The focus session a unit is counted as one of: its `owner` when it lasts at least `min_len`
+/// seconds (@session/unit-session), none when it is shorter (@session/unit-short).
+pub fn counted_owner<'a>(u: &Unit, focus: &'a [Session], pauses: &[Pause], now: Ts, min_len: i64) -> Option<&'a Session> {
+    if u.length(pauses, now) < min_len {
+        return None;
+    }
+    owner(u, focus, pauses, now)
+}
+
 impl<S: Store> Service<S> {
     pub fn new(store: S, clock: Box<dyn Clock>) -> Self {
         Service { store, clock }
@@ -279,6 +291,11 @@ impl<S: Store> Service<S> {
 
     fn break_minutes(&self) -> Result<i64> {
         Ok(i64::from(self.setting(keys::BREAK_LENGTH)?.parse::<u32>().unwrap_or(10)))
+    }
+
+    /// The minimum unit length in seconds (@session/min-unit-length).
+    fn min_unit_secs(&self) -> Result<i64> {
+        Ok(i64::from(self.setting(keys::MIN_UNIT_LENGTH)?.parse::<u32>().unwrap_or(25)) * 60)
     }
 
     fn day_start(&self) -> Result<u32> {
@@ -680,7 +697,8 @@ impl<S: Store> Service<S> {
             _ => None,
         };
         let (units, focus, pauses) = self.units_and_owners(session.started_at, now)?;
-        let own = units.iter().filter(|u| owner(u, &focus, &pauses, now).is_some_and(|o| o.id == session.id)).count();
+        let min = self.min_unit_secs()?;
+        let own = units.iter().filter(|u| counted_owner(u, &focus, &pauses, now, min).is_some_and(|o| o.id == session.id)).count();
         let agent = self.agent_of(&session)?;
         Ok(Some(FocusView { session, agent, units: own, running, brk }))
     }
@@ -717,8 +735,9 @@ impl<S: Store> Service<S> {
         // Per domain: (focus session's start, id) -> its units that count today.
         let mut groups: BTreeMap<Option<String>, BTreeMap<(Ts, Id), u32>> = BTreeMap::new();
         let (units, focus, pauses) = self.units_and_owners(day.start, now.min(end))?;
+        let min = self.min_unit_secs()?;
         for u in units.iter().filter(|u| !u.is_running() && u.started_at >= day.start && u.started_at < end) {
-            if let Some(o) = owner(u, &focus, &pauses, now) {
+            if let Some(o) = counted_owner(u, &focus, &pauses, now, min) {
                 *groups.entry(o.domain.clone()).or_default().entry((o.started_at, o.id)).or_default() += 1;
             }
         }
@@ -732,7 +751,7 @@ impl<S: Store> Service<S> {
         for s in self.store.results_between(day.start, end)? {
             *background.entry(s.domain).or_default() += 1;
         }
-        let last: BTreeMap<Option<String>, Ts> = self.store.last_counts()?.into_iter().collect();
+        let last: BTreeMap<Option<String>, Ts> = self.store.last_counts(min)?.into_iter().collect();
         let row = |domain: Option<String>| -> DomainDay {
             let sessions: Vec<u32> = groups.get(&domain).map(|g| g.values().copied().collect()).unwrap_or_default();
             let strategy = domain.as_ref().map(|d| strategies.get(d).copied().unwrap_or_default());
@@ -859,9 +878,10 @@ impl<S: Store> Service<S> {
             let (mut units, mut secs) = (0, 0);
             if s.kind == Kind::Focus {
                 let (us, focus, pauses) = self.units_and_owners(s.started_at, until)?;
+                let min = self.min_unit_secs()?;
                 for u in us.iter().filter(|u| !u.is_running()) {
                     secs += u.within(&s, &pauses, now);
-                    units += usize::from(owner(u, &focus, &pauses, now).is_some_and(|o| o.id == s.id));
+                    units += usize::from(counted_owner(u, &focus, &pauses, now, min).is_some_and(|o| o.id == s.id));
                 }
             }
             out.push(json!({

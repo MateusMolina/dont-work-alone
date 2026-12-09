@@ -9,7 +9,7 @@
          ["spec/session.medl" :focus-unit] "sha256:d3e008efdc37e7b92b915d68b790fbc67a38a9165fbd5b8b06e3c9ffcff4d28e"
          ["spec/session.medl" :over] "sha256:951bf79eb6a77329fe90d2630306286fd6d719cf960c11e38f99a7d96bcd7efe"
          ["spec/session.medl" :pause] "sha256:ac07530bd979ba2b840dc8a96e5f404661a44a5638abc495c85a03b58d420388"
-         ["spec/session.medl" :unit-session] "sha256:08d20697491dad81254fc8f46fa560494a240e0c97fc8a2c01da0864e3b3ccd3"
+         ["spec/session.medl" :unit-session] "sha256:a387d45654ea030ec1d68e28d856a1394c820102f87350f401f80d4bba50cf78"
          ["spec/status.medl" :status-json] "sha256:b49eca1d13bf3d218c526cf047868842b1102b9417a96f657d373ffbf917fbf7"
          ["spec/status.medl" :status-session] "sha256:29acff41b8f721d465d87a346904a53fc75b759bb68e5a5b84cfe356f05f6fc3"}}
 
@@ -19,7 +19,7 @@
          ["spec/domain.medl" :bu-count] "sha256:1ad8eed6cf8041085f0b57d47693fd7b984f02bc3bd9563bf074c703136fa14c"
          ["spec/domain.medl" :domain] "sha256:a5250440670e76338fa055418caa80110ed9b9e1f982bfd65bad7ea66c3dfac4"
          ["spec/domain.medl" :known-domain] "sha256:bdf1883a6fce07faa0e99043410df6c98c99f530e934fe41f2dcbcd2c9da0a16"
-         ["spec/domain.medl" :unit-count] "sha256:4bdf0e1d69fd5e0db65381b0c9b0939bf35cbbc17660675b33e396dcdbc8ae35"
+         ["spec/domain.medl" :unit-count] "sha256:bce8cd6b9b13be090425cf83b5b1db704d20a1af55f917b4a7dbfe8180b724c7"
          ["spec/dwa.medl" :day] "sha256:311ab2db0ad5f9564e8efd331c12789c7316d1b5bab58242d72a4105c82bc1ac"
          ["spec/dwa.medl" :timestamp] "sha256:357390771b7e6b9cb3b1f0f8ab0bb56537297c1f0ca9f41ce8b5ddca28a83824"
          ["spec/session.medl" :background-session] "sha256:1ab6730956e25831a45781a999cf7f1f634bcbc7d83edc4355c84a8ab468b4fd"
@@ -50,7 +50,7 @@
          ["spec/domain.medl" :domain] "sha256:a5250440670e76338fa055418caa80110ed9b9e1f982bfd65bad7ea66c3dfac4"
          ["spec/domain.medl" :strategy] "sha256:3f75d2d1252a3ff0682b8f945b9699dc56551b36da9a5456a00d131bc58b289e"
          ["spec/domain.medl" :target] "sha256:f1e9297b268d89b88bb8f26e11fbc07e3486a84015217cc1b86fff1d20348489"
-         ["spec/domain.medl" :unit-count] "sha256:4bdf0e1d69fd5e0db65381b0c9b0939bf35cbbc17660675b33e396dcdbc8ae35"
+         ["spec/domain.medl" :unit-count] "sha256:bce8cd6b9b13be090425cf83b5b1db704d20a1af55f917b4a7dbfe8180b724c7"
          ["spec/dwa.medl" :day] "sha256:311ab2db0ad5f9564e8efd331c12789c7316d1b5bab58242d72a4105c82bc1ac"
          ["spec/session.medl" :background-unit] "sha256:89e530e7344d042dbf315ee0d967aaca1b0917fc899b31564d60db10487594b2"
          ["spec/session.medl" :focus-session] "sha256:791fb9e4a3d1f747388f8be179741a379bc1f6a1a80bd46bc2a3a31500ab7002"

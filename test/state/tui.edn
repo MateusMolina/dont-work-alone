@@ -120,7 +120,7 @@
          ["spec/tui.medl" :splash-close] "sha256:77136bfd746ddc55d2a7d2d6ab2834a14ed493f3e3dc73f60c5674373bebb13b"}}
 
  ["spec/tui.medl" :pane-keys]
- {:digest "sha256:66b3ff81c0b61bb3a271a6d30fbec79ae036f8525e62c5b175edaf0efae21e11"
+ {:digest "sha256:68da6e0fab3ee3f7a116e21184681a11ef6b76b3bfab938f14b88aa43f1b3dfa"
   :deps {["spec/session.medl" :end] "sha256:7c8e4b9699b4118f77e3ade1bf676fb84bee75abbb74029a173ea3f0172f29fd"
          ["spec/session.medl" :end-result] "sha256:24803e2e92201cf31e3d18a0c709a0bd30db9683b960518c6a0281866a043335"
          ["spec/session.medl" :focus-session] "sha256:791fb9e4a3d1f747388f8be179741a379bc1f6a1a80bd46bc2a3a31500ab7002"
@@ -142,10 +142,10 @@
  ["spec/tui.medl" :pane-no-line]
  {:digest "sha256:7ab835e0fa9c667fd420f5795caaf651c8842a91d410b0194512991e15a5382b"
   :deps {["spec/session.medl" :focus-session] "sha256:791fb9e4a3d1f747388f8be179741a379bc1f6a1a80bd46bc2a3a31500ab7002"
-         ["spec/tui.medl" :pane-keys] "sha256:66b3ff81c0b61bb3a271a6d30fbec79ae036f8525e62c5b175edaf0efae21e11"}}
+         ["spec/tui.medl" :pane-keys] "sha256:68da6e0fab3ee3f7a116e21184681a11ef6b76b3bfab938f14b88aa43f1b3dfa"}}
 
  ["spec/tui.medl" :pane-pause]
- {:digest "sha256:8ee854bfa5123fe107c7acfafe555b040a437d70d7fe13d1800f684a56278810"
+ {:digest "sha256:80743a75f0adf84b7068c07305f4eb96f60b53e603508b1f792e4ced6507eed5"
   :deps {["spec/session.medl" :break] "sha256:0602610f239809f57816d2c646c0a54cb113aa7e5d9ad7765cd8cee83d6aed92"
          ["spec/session.medl" :focus-session] "sha256:791fb9e4a3d1f747388f8be179741a379bc1f6a1a80bd46bc2a3a31500ab7002"
          ["spec/session.medl" :focus-unit] "sha256:d3e008efdc37e7b92b915d68b790fbc67a38a9165fbd5b8b06e3c9ffcff4d28e"
@@ -188,15 +188,15 @@
          ["spec/tui.medl" :splash] "sha256:db7ea8f8e1a43f822522aaf51109da29150ad34ec471ad7cd259790a935879dd"}}
 
  ["spec/tui.medl" :splash-due]
- {:digest "sha256:cd269ed164a7e2c0912e9e7f10e10af24abbaf63439730cd4a9c7d22432e39bc"
+ {:digest "sha256:891a45b30c0b2a0998d25642fe1e9bc50b016c06b63ba8fa3f08cfb8101b0817"
   :deps {["spec/session.medl" :due] "sha256:c81ace10cfd69e9464922ee74c7b582ee85bb568fa8cc01bef6071754d1218f2"
          ["spec/session.medl" :focus-session] "sha256:791fb9e4a3d1f747388f8be179741a379bc1f6a1a80bd46bc2a3a31500ab7002"
          ["spec/session.medl" :focus-unit] "sha256:d3e008efdc37e7b92b915d68b790fbc67a38a9165fbd5b8b06e3c9ffcff4d28e"
          ["spec/session.medl" :goal] "sha256:14ca186234ecf0927fcfb8239972381faf355603138ba7e2041dacf85c0ab20e"
+         ["spec/session.medl" :unit-stop] "sha256:11de374663a2a8b27575f14d6c22c65f73dbb0e60310c5ec6b831b212b85be4a"
          ["spec/status.medl" :status-focus] "sha256:02cf5f24d14f259b3f9ac8de877b94c86cdd63ae69d78c78a8bd7032254d92e8"
          ["spec/tui.medl" :pane] "sha256:8c6bb5108665a7d0444a95ca3ddb536b6b5d5f8b4b8c5e09019b0d95337ac543"
          ["spec/tui.medl" :pane-extend] "sha256:e17fe0f458a397c2f5944a680bc22cf1cb6b4118f523d64d06d6acfa20f9cebb"
-         ["spec/tui.medl" :pane-keys] "sha256:66b3ff81c0b61bb3a271a6d30fbec79ae036f8525e62c5b175edaf0efae21e11"
          ["spec/tui.medl" :splash] "sha256:db7ea8f8e1a43f822522aaf51109da29150ad34ec471ad7cd259790a935879dd"
          ["spec/tui.medl" :splash-hold] "sha256:b23c12239cd7002756ef86561ef1fc8707f96ffb23da634f6b0ae0089187b9a9"}}
 
@@ -210,14 +210,16 @@
          ["spec/tui.medl" :splash] "sha256:db7ea8f8e1a43f822522aaf51109da29150ad34ec471ad7cd259790a935879dd"}}
 
  ["spec/tui.medl" :splash-over]
- {:digest "sha256:7d439a9ad31bb24330ab1eac558e9c7b881ee2650256cf4cc19276b250bd8020"
+ {:digest "sha256:d5dec211cc5ca3e78de2cd33ffd6dd77223c0738fa04a3de8673226de5f4bf75"
   :deps {["spec/session.medl" :break] "sha256:0602610f239809f57816d2c646c0a54cb113aa7e5d9ad7765cd8cee83d6aed92"
          ["spec/session.medl" :focus-session] "sha256:791fb9e4a3d1f747388f8be179741a379bc1f6a1a80bd46bc2a3a31500ab7002"
+         ["spec/session.medl" :focus-unit] "sha256:d3e008efdc37e7b92b915d68b790fbc67a38a9165fbd5b8b06e3c9ffcff4d28e"
          ["spec/session.medl" :goal] "sha256:14ca186234ecf0927fcfb8239972381faf355603138ba7e2041dacf85c0ab20e"
          ["spec/session.medl" :over] "sha256:951bf79eb6a77329fe90d2630306286fd6d719cf960c11e38f99a7d96bcd7efe"
+         ["spec/session.medl" :unit-start] "sha256:2772fe309475e06ef7bd2e5485316b56a0914a693f6a96e143fb75af2b283bdb"
          ["spec/status.medl" :status-focus] "sha256:02cf5f24d14f259b3f9ac8de877b94c86cdd63ae69d78c78a8bd7032254d92e8"
          ["spec/tui.medl" :pane] "sha256:8c6bb5108665a7d0444a95ca3ddb536b6b5d5f8b4b8c5e09019b0d95337ac543"
          ["spec/tui.medl" :pane-extend] "sha256:e17fe0f458a397c2f5944a680bc22cf1cb6b4118f523d64d06d6acfa20f9cebb"
-         ["spec/tui.medl" :pane-keys] "sha256:66b3ff81c0b61bb3a271a6d30fbec79ae036f8525e62c5b175edaf0efae21e11"
+         ["spec/tui.medl" :pane-keys] "sha256:68da6e0fab3ee3f7a116e21184681a11ef6b76b3bfab938f14b88aa43f1b3dfa"
          ["spec/tui.medl" :splash] "sha256:db7ea8f8e1a43f822522aaf51109da29150ad34ec471ad7cd259790a935879dd"
          ["spec/tui.medl" :splash-hold] "sha256:b23c12239cd7002756ef86561ef1fc8707f96ffb23da634f6b0ae0089187b9a9"}}}

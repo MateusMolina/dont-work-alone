@@ -255,14 +255,29 @@ fn decode_command(hex: &str) -> Result<Vec<String>> {
 }
 
 /// Runs the agent command `window_command` encoded in `hex`, without a shell, and exits with
-/// its exit status.
+/// its exit status. When it fails, or cannot start, the window stays open until Enter, so the
+/// person who goes to it reads why instead of seeing it vanish (as `claude --resume` does for a
+/// conversation that never began).
 pub fn run_agent(hex: &str) -> Result<()> {
     let cmd = decode_command(hex)?;
-    let status = Command::new(&cmd[0])
-        .args(&cmd[1..])
-        .status()
-        .with_context(|| format!("running `{}`", cmd[0]))?;
-    std::process::exit(status.code().unwrap_or(1));
+    let code = match Command::new(&cmd[0]).args(&cmd[1..]).status() {
+        Ok(status) if status.success() => 0,
+        Ok(status) => {
+            let code = status.code().unwrap_or(1);
+            hold(&format!("`{}` exited with status {code}", cmd[0]));
+            code
+        }
+        Err(e) => {
+            hold(&format!("could not run `{}`: {e}", cmd[0]));
+            1
+        }
+    };
+    std::process::exit(code);
+}
+
+fn hold(what: &str) {
+    eprintln!("\ndwa: {what}. Press Enter to close this window.");
+    let _ = std::io::stdin().read_line(&mut String::new());
 }
 
 /// Shows `win` in the terminal multiplexer: selects it in its session, and when running inside

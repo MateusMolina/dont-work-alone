@@ -96,5 +96,10 @@
          ["spec/workspace.medl" :window] "sha256:3693e3f01973868b577229d7e25945a6bdfbb32eed5c087f2e16b67ad277c64e"
          ["spec/workspace.medl" :window-session] "sha256:e81c15a692b9bedd9278a84302615af40a9a5e58e7bdacf5f472e91273063387"}}
 
+ ["spec/workspace.medl" :window-hold]
+ {:digest "sha256:2eefde57d952b8e011931211c7ab7df5485d34ed7119218bcb496aefb13a8c04"
+  :deps {["spec/dwa.medl" :person] "sha256:7a419209a4dcb2f46b2174d4cf26a0986f2a46bef23814733caa0c1a1d124b8a"
+         ["spec/workspace.medl" :agent-session] "sha256:11ebf47cb3803bff8b80e4d498bc8e548f4aed72568e8f7e4d99fe6f78d2367c"}}
+
  ["spec/workspace.medl" :window-session]
  {:digest "sha256:e81c15a692b9bedd9278a84302615af40a9a5e58e7bdacf5f472e91273063387"}}

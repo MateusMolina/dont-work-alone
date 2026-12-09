@@ -14,7 +14,8 @@
 
   {:name "local-time-from-the-offset-of-dwa-now"
    :satisfy [dwa/test-local domain/unit-count]
-   :steps [;; 04:30 local is after the day starts; 03:30 UTC would not be
+   :steps [{:run ["config" "set" "min-unit-length" "0"]}
+           ;; 04:30 local is after the day starts; 03:30 UTC would not be
            {:at "2026-12-03T04:30:00+01:00" :run ["start" "--goal" "G"]}
            {:at "2026-12-03T04:40:00+01:00" :run ["end"]}
            {:at "2026-12-03T05:00:00+01:00" :run ["status" "--json"] :json-has {"today" [{"domain" nil "strategy" nil "done" 1 "sessions" [1] "background" 0 "target" nil "last_day" "2026-12-03"}]}}

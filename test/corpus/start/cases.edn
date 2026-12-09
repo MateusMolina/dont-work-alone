@@ -8,7 +8,8 @@
  :cases
  [{:name "starts-a-session-and-its-first-unit"
    :satisfy [session/start session/session-id-next session/session-print-id domain/session-domain project/start-folder project/start-project project/start-task project/start-branch status/status-json status/status-focus status/status-session status/status-today]
-   :steps [{:at "2026-12-03T09:00:00Z" :run ["start" "--goal" "G"] :out-has "session 1"}
+   :steps [{:run ["config" "set" "min-unit-length" "0"]}
+           {:at "2026-12-03T09:00:00Z" :run ["start" "--goal" "G"] :out-has "session 1"}
            {:at "2026-12-03T09:10:00Z" :run ["status" "--json"]
             :json {"focus" {"id" 1 "parent" nil "goal" "G" "domain" nil "project" nil "task" nil
                             "folder" "{root}/_" "branch" nil "agent" nil
@@ -27,7 +28,8 @@
 
   {:name "one-active-focus-session"
    :satisfy [session/start-one dwa/cmd-exit dwa/cmd-atomic]
-   :steps [{:at "2026-12-03T09:00:00Z" :run ["start" "--goal" "First"]}
+   :steps [{:run ["config" "set" "min-unit-length" "0"]}
+           {:at "2026-12-03T09:00:00Z" :run ["start" "--goal" "First"]}
            {:at "2026-12-03T09:05:00Z" :run ["start" "--goal" "Second"] :exit :fail :err-has "First"}
            {:run ["status" "--json"] :json-has {"focus" {"id" 1 "goal" "First" "units" 1 "unit" {"minutes" 5}}}}]}
 

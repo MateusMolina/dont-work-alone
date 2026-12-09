@@ -164,9 +164,16 @@
   :deps {["spec/session.medl" :focus-unit] "sha256:d3e008efdc37e7b92b915d68b790fbc67a38a9165fbd5b8b06e3c9ffcff4d28e"}}
 
  ["spec/session.medl" :unit-session]
- {:digest "sha256:08d20697491dad81254fc8f46fa560494a240e0c97fc8a2c01da0864e3b3ccd3"
+ {:digest "sha256:a387d45654ea030ec1d68e28d856a1394c820102f87350f401f80d4bba50cf78"
   :deps {["spec/session.medl" :focus-session] "sha256:791fb9e4a3d1f747388f8be179741a379bc1f6a1a80bd46bc2a3a31500ab7002"
-         ["spec/session.medl" :focus-unit] "sha256:d3e008efdc37e7b92b915d68b790fbc67a38a9165fbd5b8b06e3c9ffcff4d28e"}}
+         ["spec/session.medl" :focus-unit] "sha256:d3e008efdc37e7b92b915d68b790fbc67a38a9165fbd5b8b06e3c9ffcff4d28e"
+         ["spec/session.medl" :min-unit-length] "sha256:1b3a6e65065d1483c4e22e60238151939eba7eaf51bb16929030ffcd0dfbecaf"}}
+
+ ["spec/session.medl" :unit-short]
+ {:digest "sha256:fa4b488579b9c28a7f73b357c4bede16e24fa8f08d7f8a115b448b3ced1de3f0"
+  :deps {["spec/session.medl" :focus-session] "sha256:791fb9e4a3d1f747388f8be179741a379bc1f6a1a80bd46bc2a3a31500ab7002"
+         ["spec/session.medl" :focus-unit] "sha256:d3e008efdc37e7b92b915d68b790fbc67a38a9165fbd5b8b06e3c9ffcff4d28e"
+         ["spec/session.medl" :min-unit-length] "sha256:1b3a6e65065d1483c4e22e60238151939eba7eaf51bb16929030ffcd0dfbecaf"}}
 
  ["spec/session.medl" :unit-start]
  {:digest "sha256:2772fe309475e06ef7bd2e5485316b56a0914a693f6a96e143fb75af2b283bdb"

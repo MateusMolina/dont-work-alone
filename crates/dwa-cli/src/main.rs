@@ -217,7 +217,7 @@ pub enum Cmd {
         #[arg(long)]
         json: bool,
     },
-    /// Read or change settings (`due-length`, `break-length`, `day-start`, `agent`, `agent.<kind>.open|resume`; `data_dir` for this machine)
+    /// Read or change settings (`due-length`, `break-length`, `min-unit-length`, `day-start`, `agent`, `agent.<kind>.open|resume`; `data_dir` for this machine)
     #[command(subcommand)]
     Config(cmd::ConfigCmd),
     /// Print where the state is stored

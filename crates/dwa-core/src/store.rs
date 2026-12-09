@@ -84,8 +84,9 @@ pub trait Store {
     /// Background sessions whose result was recorded in `[from, to)`.
     fn results_between(&self, from: Ts, to: Ts) -> Result<Vec<Session>>;
     /// Per domain (`None`: none), the latest moment a focus unit that ended started at, in
-    /// the domain of the focus session it counts for, or a background session's result was recorded.
-    fn last_counts(&self) -> Result<Vec<(Option<String>, Ts)>>;
+    /// the domain of the focus session it counts for, or a background session's result was recorded;
+    /// a unit shorter than `min_len` seconds counts for none (@session/unit-short).
+    fn last_counts(&self, min_len: Ts) -> Result<Vec<(Option<String>, Ts)>>;
     /// Marks the unit as alerted; `false` when it already was (another pane alerted).
     fn mark_alerted(&self, unit_id: Id) -> Result<bool>;
     /// Adds `minutes` to the extension of the running unit, or while none runs to that of the

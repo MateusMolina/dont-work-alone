@@ -551,32 +551,36 @@ impl Store for SqliteStore {
         )
     }
 
-    fn last_counts(&self) -> Result<Vec<(Option<String>, Ts)>> {
-        // Each ended unit with the focus session it ran longest in, the later one on a tie
-        // (@session/unit-session), its pauses no moments of it, as dwa_core::service does it.
+    fn last_counts(&self, min_len: Ts) -> Result<Vec<(Option<String>, Ts)>> {
+        // Each ended unit at least `min_len` long with the focus session it ran longest in, the
+        // later one on a tie (@session/unit-session, @session/unit-short), its pauses no moments
+        // of it, as dwa_core::service does it.
         let mut st = self
             .conn
             .prepare(
                 "WITH b AS ( \
                    SELECT u.id AS uid, u.started_at AS ustart, s.id AS sid, s.started_at AS sstart, s.domain AS domain, \
-                          MAX(u.started_at, s.started_at) AS lo, MIN(u.ended_at, COALESCE(s.ended_at, u.ended_at)) AS hi \
+                          MAX(u.started_at, s.started_at) AS lo, MIN(u.ended_at, COALESCE(s.ended_at, u.ended_at)) AS hi, \
+                          u.ended_at - u.started_at - COALESCE(( \
+                              SELECT SUM(MAX(0, MIN(COALESCE(p.ended_at, u.ended_at), u.ended_at) - MAX(p.started_at, u.started_at))) \
+                              FROM pause p WHERE p.started_at < u.ended_at AND (p.ended_at IS NULL OR p.ended_at > u.started_at)), 0) AS ulen \
                    FROM unit u JOIN session s ON s.kind = 'focus' AND s.started_at <= u.ended_at \
                         AND (s.ended_at IS NULL OR s.ended_at >= u.started_at) \
                    WHERE u.ended_at IS NOT NULL), \
                  o AS ( \
-                   SELECT uid, ustart, sid, sstart, domain, hi - lo - COALESCE(( \
+                   SELECT uid, ustart, sid, sstart, domain, ulen, hi - lo - COALESCE(( \
                        SELECT SUM(MAX(0, MIN(COALESCE(p.ended_at, b.hi), b.hi) - MAX(p.started_at, b.lo))) \
                        FROM pause p WHERE p.started_at < b.hi AND (p.ended_at IS NULL OR p.ended_at > b.lo)), 0) AS len \
                    FROM b), \
-                 r AS (SELECT domain, ustart, ROW_NUMBER() OVER (PARTITION BY uid ORDER BY len DESC, sstart DESC, sid DESC) AS rn FROM o) \
+                 r AS (SELECT domain, ustart, ulen, ROW_NUMBER() OVER (PARTITION BY uid ORDER BY len DESC, sstart DESC, sid DESC) AS rn FROM o) \
                  SELECT domain, MAX(t) FROM ( \
-                   SELECT domain, ustart AS t FROM r WHERE rn = 1 \
+                   SELECT domain, ustart AS t FROM r WHERE rn = 1 AND ulen >= ?1 \
                    UNION ALL \
                    SELECT domain, result_at AS t FROM session WHERE kind = 'background' AND result_at IS NOT NULL) \
                  GROUP BY domain",
             )
             .q()?;
-        let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).q()?;
+        let rows = st.query_map([min_len], |r| Ok((r.get(0)?, r.get(1)?))).q()?;
         rows.collect::<rusqlite::Result<_>>().q()
     }
 
@@ -872,7 +876,7 @@ CREATE TABLE setting (
         assert_eq!(units.len(), 3);
         assert_eq!((units[0].started_at, units[0].ended_at, units[0].extension), (10, Some(40), 5));
         assert!(units[2].is_running());
-        assert_eq!(s.last_counts().unwrap().into_iter().collect::<std::collections::BTreeMap<_, _>>().len(), 2);
+        assert_eq!(s.last_counts(0).unwrap().into_iter().collect::<std::collections::BTreeMap<_, _>>().len(), 2);
         // The next session is the fourth.
         let new = NewSession {
             kind: Kind::Background,
@@ -1015,7 +1019,7 @@ CREATE INDEX pause_started ON pause(started_at);
         svc.end(None, None).unwrap();
         assert_eq!(svc.store().lasting_pause().unwrap(), None, "ended with the session");
         // The unit: 20 minutes, none of them in B, which started when it was paused.
-        let last: std::collections::BTreeMap<_, _> = svc.store().last_counts().unwrap().into_iter().collect();
+        let last: std::collections::BTreeMap<_, _> = svc.store().last_counts(0).unwrap().into_iter().collect();
         assert_eq!(last.get(&None), Some(&0));
     }
 
@@ -1034,7 +1038,7 @@ CREATE INDEX pause_started ON pause(started_at);
         clock.set(50 * 60);
         svc.stop_unit().unwrap();
         // 5 minutes in A, 10 in B, though A was active for 40: B's (@session/unit-session).
-        let last: std::collections::BTreeMap<_, _> = svc.store().last_counts().unwrap().into_iter().collect();
+        let last: std::collections::BTreeMap<_, _> = svc.store().last_counts(0).unwrap().into_iter().collect();
         assert_eq!(last.get(&Some("y".to_string())), Some(&0));
         assert_eq!(last.get(&Some("x".to_string())), None);
     }
@@ -1097,7 +1101,7 @@ CREATE INDEX pause_started ON pause(started_at);
         svc.move_on(Start { project: Some("b".into()), ..start("B") }).unwrap();
         clock.set(30 * 60);
         svc.stop_unit().unwrap();
-        let last: std::collections::BTreeMap<_, _> = svc.store().last_counts().unwrap().into_iter().collect();
+        let last: std::collections::BTreeMap<_, _> = svc.store().last_counts(0).unwrap().into_iter().collect();
         assert_eq!(last.get(&Some("y".to_string())), Some(&0), "10 minutes in A, 20 in B: B's");
         assert_eq!(last.get(&Some("x".to_string())), None);
     }

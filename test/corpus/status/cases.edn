@@ -1,7 +1,8 @@
 {:cases
  [{:name "everything-at-once"
    :satisfy [status/status-json status/status-focus status/status-session status/status-today]
-   :steps [{:at "2026-12-03T08:00:00Z" :run ["target" "work" "4"]}
+   :steps [{:run ["config" "set" "min-unit-length" "0"]}
+           {:at "2026-12-03T08:00:00Z" :run ["target" "work" "4"]}
            {:run ["project" "p" "--domain" "work"]}
            {:run ["start" "--goal" "A" "--project" "p"]}
            {:at "2026-12-03T08:30:00Z" :run ["end"]}
@@ -22,7 +23,8 @@
 
   {:name "today-lists-every-known-domain-then-none"
    :satisfy [status/status-json status/status-today domain/unit-count domain/strategy-default]
-   :steps [{:at "2026-12-03T08:00:00Z" :run ["target" "work" "2"]}
+   :steps [{:run ["config" "set" "min-unit-length" "0"]}
+           {:at "2026-12-03T08:00:00Z" :run ["target" "work" "2"]}
            {:run ["project" "g" "--domain" "guitar"]}
            {:run ["strategy" "music" "free"]}
            {:run ["status" "--json"]
@@ -46,7 +48,8 @@
 
   {:name "sessions-group-the-units-of-the-day"
    :satisfy [status/status-today domain/unit-count]
-   :steps [{:at "2026-12-03T02:00:00Z" :run ["project" "p" "--domain" "work"]}
+   :steps [{:run ["config" "set" "min-unit-length" "0"]}
+           {:at "2026-12-03T02:00:00Z" :run ["project" "p" "--domain" "work"]}
            ;; the first unit starts before the day starts at 4: it counts for the day before
            {:at "2026-12-03T03:00:00Z" :run ["start" "--goal" "A" "--project" "p"]}
            {:at "2026-12-03T03:40:00Z" :run ["stop"]}

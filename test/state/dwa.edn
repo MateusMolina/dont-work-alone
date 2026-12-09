@@ -6,16 +6,18 @@
  {:digest "sha256:64f0c372c80344a92a86197f35797b677fc917f1aa66055d2a551eba22a1c91a"}
 
  ["spec/dwa.medl" :setting-defaults]
- {:digest "sha256:01183a6290daa2aa004100698bdced6f19d99e8364e7827a7b2f33bfe2c56aa8"
+ {:digest "sha256:c8ed299c3316d72c71850459ddb7ba310ad9c0fb3a749200ca276ef00a1a4ab0"
   :deps {["spec/dwa.medl" :day] "sha256:311ab2db0ad5f9564e8efd331c12789c7316d1b5bab58242d72a4105c82bc1ac"
          ["spec/dwa.medl" :person] "sha256:7a419209a4dcb2f46b2174d4cf26a0986f2a46bef23814733caa0c1a1d124b8a"
          ["spec/session.medl" :break-length] "sha256:42d1c0355001538fd81ddf5bb31360bf14903646be088b4bae60a1c2787c0293"
-         ["spec/session.medl" :due-length] "sha256:913fb24fe77d9bf1f57b70360861d6b2a83bceb9d1d83c85f16e052f07599711"}}
+         ["spec/session.medl" :due-length] "sha256:913fb24fe77d9bf1f57b70360861d6b2a83bceb9d1d83c85f16e052f07599711"
+         ["spec/session.medl" :min-unit-length] "sha256:1b3a6e65065d1483c4e22e60238151939eba7eaf51bb16929030ffcd0dfbecaf"}}
 
  ["spec/dwa.medl" :setting-set]
- {:digest "sha256:5e5f62698c1551f1bf1f72a83767d057ee43140cbbbe247b9f60d01860781725"
+ {:digest "sha256:5a5a2814fd76f1c99f42dccb806839cb1459fb9e26376524592ad5843499bdb6"
   :deps {["spec/session.medl" :break-length] "sha256:42d1c0355001538fd81ddf5bb31360bf14903646be088b4bae60a1c2787c0293"
-         ["spec/session.medl" :due-length] "sha256:913fb24fe77d9bf1f57b70360861d6b2a83bceb9d1d83c85f16e052f07599711"}}
+         ["spec/session.medl" :due-length] "sha256:913fb24fe77d9bf1f57b70360861d6b2a83bceb9d1d83c85f16e052f07599711"
+         ["spec/session.medl" :min-unit-length] "sha256:1b3a6e65065d1483c4e22e60238151939eba7eaf51bb16929030ffcd0dfbecaf"}}
 
  ["spec/dwa.medl" :state-everywhere]
  {:digest "sha256:06ab5a4a118c523d58a8157be489c5c75e4484211813ee03fac3372faab99a4c"
