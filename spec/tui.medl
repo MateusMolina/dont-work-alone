@@ -14,11 +14,14 @@ This document specifies the @pane: the terminal interface the @person keeps open
 [:def [#splash]] Splash
     A screen of the @pane, and so no @alert, that takes the place of all the @pane shows but why a key failed (@pane-fail), to say that the running @focus-unit is @due or a @break is @over.
 
+[:def [#past-list]] Past List
+    A panel of the @pane that, while it is open, takes the place of the lines of @pane-sessions and of the @domains-menu, and holds the lines of @past-lines, one of them selected.
+
 ## Keys
 [#keys]
 
 [:req [#pane-key-order]]
-    A key in the @pane MUST act as the first of these that applies says: `Ctrl+C` closes the @pane (@pane-quit); while the @pane asks the @person something, it goes into the answer; a key held with `Ctrl` or `Alt` does nothing; on a @splash, it does what the @splash offers it for, and any other key only closes the @splash (@splash-close); while the @domains-menu is open, `↑`, `↓`, `+`, `-` and `Enter` do what the requirements of the @domains-menu say; and otherwise a key does what the other requirements of this section and of @pane-sessions-section say.
+    A key in the @pane MUST act as the first of these that applies says: `Ctrl+C` closes the @pane (@pane-quit); while the @pane asks the @person something, it goes into the answer; a key held with `Ctrl` or `Alt` does nothing; on a @splash, it does what the @splash offers it for, and any other key only closes the @splash (@splash-close); while the @past-list is open, `q`, `U`, `h`, `Esc`, `↑`, `↓` and the keys of @past-keys do what their requirements say, and any other key does nothing; while the @domains-menu is open, `↑`, `↓`, `+`, `-` and `Enter` do what the requirements of the @domains-menu say; and otherwise a key does what the other requirements of this section and of @pane-sessions-section say.
 
 [:req [#pane-keys]]
     In the @pane, while a @focus-session is active, `u` MUST end the running @focus-unit (@unit-stop) when the @pane shows one running, and otherwise start the next one (@unit-start), and `e` MUST ask for a @result and end the active @focus-session with it (@end-result), or without one when the answer is empty (@end).
@@ -27,7 +30,7 @@ This document specifies the @pane: the terminal interface the @person keeps open
     In the @pane, while a @focus-session is active, `Space` MUST end the @pause that lasts (@pause-resume) when the @pane shows one lasting, and otherwise pause the running @focus-unit or the @break (@pause-start).
 
 `u` does what the @pane shows it is for: when another @frontend has ended or started a @focus-unit since, its command fails (@pane-fail) rather than undo that; so does `Space` when another @frontend has paused or resumed since.
-Outside a @splash, `Space`, the key most easily pressed, only pauses: a pause loses nothing and is undone by the same key, whereas ending a @focus-unit cannot be undone.
+Outside a @splash, `Space`, the key most easily pressed, only pauses: a pause loses nothing and is undone by the same key, whereas ending a @focus-unit is a @revertible-action, undone only with `U` and only until anything else changes (@revert-fail).
 On a @splash, ending the @focus-unit or starting the next is what the @person is asked to do, and `Space` does it.
 
 [:req [#pane-extend]]
@@ -45,6 +48,15 @@ On a @splash, ending the @focus-unit or starting the next is what the @person is
 [:req [#pane-quit]]
     `q` and `Ctrl+C` MUST close the @pane, leaving the @state unchanged.
 
+[:req [#pane-revert]]
+    `U` MUST revert the latest @revertible-action as `dwa revert` does (@revert), and show what it reverted, and MUST fail (@pane-fail) when that action was not made by a key of the same @pane.
+
+[:req [#pane-revert-hint]]
+    When a key of the @pane makes a @revertible-action, the @pane MUST show beside what the key did, for 10 seconds or until the next key, that `U` reverts it, and MUST NOT ask the @person anything about it.
+
+A @revertible-action in the @pane is done at once, as every other key's: a question before each would be in the way of the @person many times to spare them a slip now and then, and would soon be answered without being read.
+The hint is the only sign that it can be reverted, small and gone in a few seconds, and `U` reverts it for as long as `dwa revert` would.
+
 How the @pane shows the active @focus-session, and its other keys, such as for a @result given later or for @quiet, are left to the implementation.
 
 ## Open sessions
@@ -54,7 +66,7 @@ How the @pane shows the active @focus-session, and its other keys, such as for a
     The @pane MUST show one line for each active @session: the active @focus-session's first, with the length of its running @focus-unit or of the @break and whether it is paused (@pause), then, but during a @break, one for each object of `background` in @status-json, in its order; each with its `id`, `goal` and `project`, and its @agent-state, with the minutes of a `waiting` one, and the @machine-name of its @agent-session when it was recorded on another @machine (@agent-record-kind), or that it has no @agent.
 
 [:req [#pane-select]]
-    While the @domains-menu is closed, `↑` and `↓` MUST select one of the lines of @pane-sessions, and one of them MUST be selected whenever there is any: the first when the @pane opens or the selected line is no longer shown.
+    While the @domains-menu is closed, or the @past-list is open, `↑` and `↓` MUST select one of the lines the @pane shows of @pane-sessions or, while it is open, of @past-lines, and one of them MUST be selected whenever there is any: the first when the @pane or the @past-list opens or the selected line is no longer shown.
 
 [:req [#pane-go]]
     `Enter` MUST go to the @session of the selected line (@go).
@@ -72,10 +84,25 @@ How the @pane shows the active @focus-session, and its other keys, such as for a
     `m` MUST ask for a @goal, a @result for the @session of the selected line, a @task-ref and a @project, and start a @focus-session with them from that @session: as `dwa move --parent` does while a @focus-session is active, and as `dwa start --parent` does otherwise.
 
 [:req [#pane-no-line]]
-    `Enter`, `c`, `x` and `m` MUST change nothing when no line is selected, and `x` when the selected line is the @focus-session's (@pane-keys).
+    `Enter`, `c`, `x`, `m` and the keys of @past-keys MUST change nothing when no line is selected, and `x` when the selected line is the @focus-session's (@pane-keys).
 
 The lines are the overview of everything open: what holds the @person's attention, and what goes on beside it.
 A line waiting for the @person is shown and nothing more: the @pane gives no @alert for it (@alert-background), and the @person comes to it when they choose, looking with `Enter` or taking it up with `m`.
+
+## Past sessions
+[#pane-past-section]
+
+[:req [#past-toggle]]
+    `h` MUST open the @past-list when it is closed and close it when it is open, and `Esc` MUST close it.
+
+[:req [#past-lines]]
+    The @past-list MUST show one line for each @session that ended on the current @day or on one of the 6 @day|pl before it, the most recently ended first, each with its @session-id, the @local-time of its start and of its end, its @goal, and its @result, or that it is a @cancelled-session or @awaiting-result.
+
+[:req [#past-keys]]
+    While the @past-list is open, `g` MUST ask for a @goal and `r` for a @result, each offering the selected @session's own as the answer, `t` MUST ask for a start and then an end, each offering the selected @session's own as `HH:MM` (@edit-time), and each MUST change the selected @session with the answers as `dwa edit` does (@edit-session); `o` MUST reopen it (@reopen), and `Delete` MUST remove it (@delete), at once, asking nothing.
+
+The @past-list is where a @session is put right after the fact: a @goal written in haste, a @result added or made more honest, an end that came too early, or one that should not have been recorded at all.
+Reverting covers the last few minutes (@revert-fail); the @past-list covers the week, which is as far back as a review usually looks (@agent-review).
 
 ## Domains menu
 [#menu]

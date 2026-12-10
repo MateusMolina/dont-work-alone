@@ -93,7 +93,7 @@ Having to state what they expect is the moment the @person notices they started 
 [#own]
 
 [:req [#agent-own-session]]
-    An @agent asked to end or cancel a @session, or to record a @result, without being told of which @session, MUST take it to be the one that refers to its @agent-session and that this can be done to, an active one to end or cancel it, one @awaiting-result to record one, and MUST ask which when there are several.
+    An @agent asked to end or cancel a @session, to record a @result, or to change, reopen or remove a @session (@edit-session, @reopen, @delete), without being told of which @session, MUST take it to be the one that refers to its @agent-session and that this can be done to, an active one to end or cancel it, one @awaiting-result to record one, an ended one to reopen or remove it, any one to change it, and MUST ask which when there are several.
 
 [:req [#agent-name-session]]
     An @agent whose @agent-session a @background-session refers to MUST NOT run `dwa end` or `dwa result` without `--session`.

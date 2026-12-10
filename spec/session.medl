@@ -1,6 +1,6 @@
 # dwa — sessions
 
-This document specifies the @session|pl in which the @person's work is done, each under a @goal and, once it ends, with a @result: the one @focus-session that holds the @person's attention, in @focus-unit|pl with @break|pl between them, and the @background-session|pl that do not take it.
+This document specifies the @session|pl in which the @person's work is done, each under a @goal and, once it ends, with a @result: the one @focus-session that holds the @person's attention, in @focus-unit|pl with @break|pl between them, and the @background-session|pl that do not take it; and how a @session is changed or removed afterwards, and the latest change that loses something reverted.
 
 ## Concepts
 [#concepts]
@@ -101,7 +101,7 @@ The @person attends to one by looking at it, which leaves the timer where it is,
     `dwa start --parent <id>` MUST record the @session of that @session-id as the @parent of the @focus-session it starts, and end that @session when it is an active @background-session, with the @result given with `--result`, or without one.
 
 [:req [#start-result-from]]
-    A command that takes `--result` or `--cancel` MUST fail when either is given and the command ends no @session.
+    A command that starts a @session and takes `--result` or `--cancel` MUST fail when either is given and the command ends no @session.
 
 With `--parent`, the @person comes back to a @session that ended (its @goal stated again, in their words), or takes up a @background-session whose work needs their attention: its @result, when they give it, earns its @background-unit (@bu-count).
 
@@ -208,7 +208,7 @@ A @background-session that is never looked at counts nothing, however long its @
     `dwa end --result <result>` MUST record that @result for the @session it ends.
 
 [:req [#end-cancel]]
-    `--cancel`, given to a command that takes `--result`, MUST make the @session that `--result` would be recorded for a @cancelled-session.
+    `--cancel`, given to a command that ends a @session and takes `--result`, MUST make the @session that `--result` would be recorded for a @cancelled-session.
 
 [:req [#end-cancel-result]]
     A command that takes `--cancel` MUST fail when `--result` is given too.
@@ -221,3 +221,62 @@ A @cancelled-session is for work whose @result the @person does not want: it is 
 
 [:req [#result-session]]
     `dwa result <result> --session <id>` MUST record that @result for the @session of that @session-id, and MUST fail unless that @session is @awaiting-result.
+
+## Changing a past session
+[#changing]
+
+[:req [#edit-session]]
+    `dwa edit <id>` MUST change, of the @session of that @session-id, its @goal to the one given with `--goal`, its @task-ref to the one given with `--task`, or to none when that is empty (@start-task), its @result to the one given with `--result`, its start to the time given with `--start` and its end to the time given with `--end`, and leave all else it records as it was.
+
+[:req [#edit-time]]
+    A time given to `dwa edit` MUST be read as a @timestamp, or, written `HH:MM`, as that time of @local-time on the date, in @local-time, of the start or the end it changes.
+
+[:req [#edit-fail]]
+    `dwa edit` MUST fail when it is given nothing to change, an empty `--goal` or `--result`, `--result` or `--end` for an active @session, or times by which the @session would start after it ends or after the present, end after the present, or, for a @focus-session, share a span longer than zero with another @focus-session.
+
+[:req [#edit-result]]
+    A @result that `dwa edit` gives a @session that had none MUST be recorded at the present, as with `dwa result` (@result-session), and one it changes MUST keep the moment at which the @result it replaces was recorded (@bu-count); a @cancelled-session given a @result MUST no longer be one.
+
+[:req [#reopen]]
+    `dwa edit <id> --reopen` MUST make the ended @session of that @session-id active again, without its end, its @result and its being a @cancelled-session, and start no @focus-unit.
+
+[:req [#reopen-fail]]
+    `dwa edit --reopen` MUST fail when it is given another change, when the @session is active, and, for a @focus-session, while a @focus-session is active or when another @focus-session started at or after the moment it ended.
+
+A @focus-session ended too early is taken up again where it stopped: the time since it ended is a @break, and `dwa unit` starts its next @focus-unit.
+One that cannot be reopened, because the @person has since moved on, is taken up with `dwa start --parent` (@start-from), which keeps the path between the two.
+A @background-session reopened loses its @result, and with it the @background-unit it counted (@bu-count): it is work not yet come back, and counts again once it ends with one.
+
+[:req [#delete]]
+    `dwa delete <id>` MUST remove the ended @session of that @session-id from the @state, with the @agent-session it refers to when no other @session refers to it, and record its @parent, or none, as the @parent of each @session whose @parent it was.
+
+[:req [#delete-fail]]
+    `dwa delete` MUST fail for an active @session.
+
+[:req [#trim]]
+    After `dwa edit` or `dwa delete` succeeds, each @focus-unit and each @pause MUST start at the first of its moments at which a @focus-session is active and, when it has ended, end at the last of them, or be removed when it has none.
+
+[:req [#trim-gap]]
+    `dwa edit` and `dwa delete` MUST fail when they would leave a @focus-unit or a @pause with a moment at which no @focus-session is active between two at which one is.
+
+A @focus-unit records no @session: its moments belong to the @focus-session active at each of them (@focus-unit), so a @focus-session given other times, or removed, takes its @focus-unit|pl along without any of them being changed, but at the edges, where @trim cuts what no @focus-session holds any more.
+Nothing dwa reports is stored: the count of each @day (@unit-count, @bu-count), the time per @project (@time-report) and the record a review reads (@sessions-list) are all worked out from the @session|pl, @focus-unit|pl and @pause|pl as they are, so a change or a removal shows in every one of them at once, and none can disagree with another.
+An active @session is not removed but ended or cancelled (@end-cancel), so that a @focus-unit never runs, and an @agent never reports its @agent-state, for a @session that is gone.
+A removal is undone with `dwa revert` (@revert) like any other @revertible-action, so neither the command line nor the @pane asks before it.
+
+## Reverting
+[#reverting]
+
+[:def [#revertible-action]] Revertible Action
+    The change to the @state made by `dwa stop`, `dwa end`, `dwa move`, `dwa start` when it ends a @session (@start-from), `dwa edit` or `dwa delete`, or by a key of the @pane that does as one of them does.
+
+[:req [#revert]]
+    `dwa revert` MUST put the @state back as it was before the latest @revertible-action made on this @machine, but for the @agent-state|pl recorded since, and print the command that made it, or that the key of the @pane did as, and the @session-id of each @session it started, ended, changed or removed.
+
+[:req [#revert-fail]]
+    `dwa revert` MUST fail, changing nothing, when no @revertible-action has been made on this @machine, when that action was reverted already, when more than 10 minutes have passed since it, or when the @state has changed since it, other than by `dwa agent` (@agent-state-set).
+
+A @revertible-action is one that loses something the @person cannot simply redo: a @focus-unit ended cannot be started again at the moment it started, a @session ended or removed is not started again with its own @session-id, and a @goal or @result overwritten is gone.
+Only the latest can be reverted, and only while it is still the latest change: reverting it once something else has changed, such as a @focus-unit started from another @frontend or a @session brought in from another @machine (@merge), would undo that too, or leave a @state no command made.
+After 10 minutes the @person has moved on; what they still want to put right, they put right with `dwa edit`.
+Each @machine keeps its latest @revertible-action, and what it changed, beside the @state and not in it: a @sync carries none of it, so a @machine reverts only what was done on it.

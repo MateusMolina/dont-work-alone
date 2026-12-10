@@ -14,7 +14,7 @@ Only requirements are normative; everything else is rationale.
 Each component has a document of its own, which states its concepts and its interface: the commands it answers and what they print.
 
 - `dwa.medl`: what every component shares.
-- `session.medl`: @session|pl: @focus-session|pl and their @focus-unit|pl, and @background-session|pl.
+- `session.medl`: @session|pl: @focus-session|pl and their @focus-unit|pl, and @background-session|pl; changing them afterwards, and reverting a @revertible-action.
 - `project.medl`: @project|pl, @task-ref|pl, the @folder and @branch of a @session, and the @domain each @project is in.
 - `workspace.medl`: the @agent-session of a @session, its @agent-state, and the @window it runs in.
 - `domain.medl`: @domain|pl, their @strategy|pl and their @target|pl.
