@@ -34,13 +34,15 @@
          ["spec/status.medl" :status-today] "sha256:f53b4a27fa93a4b02367922150dc1b54d0e32968f32cf9edb74e0e9201d822e5"}}
 
  ["spec/status.medl" :status-session]
- {:digest "sha256:29acff41b8f721d465d87a346904a53fc75b759bb68e5a5b84cfe356f05f6fc3"
-  :deps {["spec/session.medl" :background-session] "sha256:1ab6730956e25831a45781a999cf7f1f634bcbc7d83edc4355c84a8ab468b4fd"
+ {:digest "sha256:580e78a37d69b216c3f09fac30b3094765b3820a30226729ee1b1a5e587429b2"
+  :deps {["spec/session.medl" :background-session] "sha256:f6f92fc904dc6752f912518d932fa1f5d60bc231ff8b82a0f599ebf65cf7221d"
          ["spec/session.medl" :parent] "sha256:d77143c9c38d35c3d467b9eb2a61ae57891eee9bf5745c8d67a1faaf2c2ed946"
          ["spec/session.medl" :session] "sha256:cdfe79562f1eb4e8dec136c9186d0e8ecca91fbc13e2e084aadfacd7a5256601"
          ["spec/session.medl" :session-id] "sha256:b494878bb1289498fec17a048ef5dd856a5473aa1178603be346d4b47ab7c165"
          ["spec/status.medl" :status-json] "sha256:ac34541d95fc1b915344d6ea9351da0c85f984c077b7f3304105fc470610521d"
+         ["spec/sync.medl" :machine-name] "sha256:b831d5bb1bb4f55947b5b4343c7988e7232fe671f2be07b88109be7da0ba501a"
          ["spec/workspace.medl" :agent-kind] "sha256:02bea4e121a75eeaf30dc08ef0cdab9b4bab770cb40178cd5428dc87197fcf3b"
+         ["spec/workspace.medl" :agent-record-kind] "sha256:dc681ec442f6446c424bf40b4dc8497e1aa3b48a01862971d2bb511e771f7c98"
          ["spec/workspace.medl" :agent-session] "sha256:11ebf47cb3803bff8b80e4d498bc8e548f4aed72568e8f7e4d99fe6f78d2367c"
          ["spec/workspace.medl" :agent-state] "sha256:5eccfd537524d874cf86c008f43e2adc65c1f8679dc55e15ad1f9cc29a0c74f1"}}
 

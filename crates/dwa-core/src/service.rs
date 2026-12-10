@@ -170,6 +170,8 @@ pub struct StatusView {
 pub struct Service<S: Store> {
     store: S,
     clock: Box<dyn Clock>,
+    /// This machine's name, recorded with each new agent session (@workspace/agent-record-kind).
+    machine: Option<String>,
 }
 
 /// Sorts `None` last: (is none, value).
@@ -211,7 +213,17 @@ pub fn counted_owner<'a>(u: &Unit, focus: &'a [Session], pauses: &[Pause], now: 
 
 impl<S: Store> Service<S> {
     pub fn new(store: S, clock: Box<dyn Clock>) -> Self {
-        Service { store, clock }
+        Service { store, clock, machine: None }
+    }
+
+    /// The machine new agent sessions are recorded on.
+    pub fn on_machine(mut self, machine: String) -> Self {
+        self.machine = Some(machine);
+        self
+    }
+
+    pub fn machine(&self) -> Option<&str> {
+        self.machine.as_deref()
     }
 
     pub fn now(&self) -> Ts {
@@ -346,10 +358,10 @@ impl<S: Store> Service<S> {
     fn new_session(&self, kind: Kind, a: &Start, parent: Option<&Session>, inherit_agent: bool) -> Result<NewSession> {
         let goal = nonempty(a.goal.clone()).ok_or_else(|| Error::invalid("a session needs a goal (--goal)"))?;
         let agent = match nonempty(a.agent_session.clone()) {
-            Some(id) => Some(NewAgent { session: id.trim().to_string(), kind: self.agent_kind(a)? }),
+            Some(id) => Some(NewAgent { session: id.trim().to_string(), kind: self.agent_kind(a)?, machine: self.machine.clone() }),
             // Recorded already: the store keeps its own kind and folder.
             None if inherit_agent => match parent.and_then(|p| p.agent_session.clone()) {
-                Some(id) => Some(NewAgent { session: id, kind: self.default_agent_kind()? }),
+                Some(id) => Some(NewAgent { session: id, kind: self.default_agent_kind()?, machine: self.machine.clone() }),
                 None => None,
             },
             None => None,
@@ -814,7 +826,7 @@ impl<S: Store> Service<S> {
     /// @status/status-session
     fn session_json(&self, s: &Session, agent: &Option<AgentSession>) -> serde_json::Map<String, Value> {
         let agent = agent.as_ref().map(|a| {
-            json!({"kind": a.kind, "session": a.id, "state": a.state.name(), "minutes": minutes(self.now() - a.since)})
+            json!({"kind": a.kind, "session": a.id, "state": a.state.name(), "minutes": minutes(self.now() - a.since), "machine": a.machine})
         });
         let v = json!({
             "id": s.id,

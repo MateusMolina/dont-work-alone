@@ -1,47 +1,43 @@
 //! Sync through a git repo you bring (`dwa sync init <url>`, with your credentials already set
-//! up for it); `engine` has how. Here: where the mirror lives, which machine this is, the TUI's
-//! background worker, pushes after CLI commands, and the `dwa sync` commands.
+//! up for it): spec/sync.medl. `engine` syncs, `merge` merges. Here: where the mirror lives,
+//! which machine this is, the pane's background worker, the syncs around a command that writes,
+//! and the `dwa sync` commands.
 //!
-//! One machine at a time: the TUI claims a lease in the repo when it opens and gives it up on
-//! quit. Opening dwa while another machine holds it (most likely a pane left open there) asks
-//! to take over; the machine that lost it notices within minutes, or as soon as it wakes up,
-//! and stops writing.
+//! No machine holds the data: each works on its own copy and merges the others' edits in, so
+//! nothing waits on dwa being closed, or reachable, on another machine.
 
 mod db;
 mod engine;
 mod git;
 mod lock;
+mod merge;
 
 use crate::paths::{self, Location, Source};
 use crate::style::*;
 use anyhow::{bail, Result};
 use clap::Subcommand;
 pub use engine::Keep;
-use engine::{Conflict, LeaseMode, Outcome, Syncer};
-use std::path::{Path, PathBuf};
+use engine::{Outcome, Syncer};
+use merge::Report;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
-/// This machine's name in the lease, kept in the config file (`dwa.conf`).
-const MACHINE_KEY: &str = "machine";
+/// This machine's name (@sync/machine-name), kept in the config file (`dwa.conf`).
+pub const MACHINE_KEY: &str = "machine";
 
 #[derive(Subcommand)]
 pub enum SyncCmd {
     /// Start syncing through a git repo you can already push to (make it private: your reports go there)
     Init {
         url: String,
-        /// When both this machine and the repo have data: `local` or `remote`
+        /// When both this machine and the repo have sessions: `local` or `remote`
         #[arg(long, value_parser = parse_keep)]
         keep: Option<Keep>,
     },
-    /// Where sync stands: who has dwa open, unsynced changes, the remote
+    /// Where sync stands: the remote, this machine, the last sync, changes not sent yet
     Status,
-    /// After a conflict: keep this machine's data (`local`) or the remote's (`remote`)
-    Resolve {
-        #[arg(long, value_parser = parse_keep)]
-        keep: Keep,
-    },
     /// Stop syncing on this machine (the data stays here, and in the repo)
     Off,
 }
@@ -54,37 +50,33 @@ fn parse_keep(s: &str) -> std::result::Result<Keep, String> {
     }
 }
 
-/// The git mirror: next to the data, so it goes wherever `data_dir` points.
+/// The git mirror: next to the data, so it goes wherever `data_dir` (or `DWA_HOME`) points.
 fn mirror(loc: &Location) -> PathBuf {
     loc.dir().join(".sync")
 }
 
-/// An isolated state (DWA_HOME) stays in its folder.
 pub fn enabled(loc: &Location) -> bool {
-    !crate::isolated() && mirror(loc).join(".git").is_dir()
+    mirror(loc).join(".git").is_dir()
 }
 
 fn files(loc: &Location) -> Vec<(&'static str, PathBuf)> {
     vec![("dwa.db", loc.db.clone())]
 }
 
-fn syncer(loc: &Location) -> Result<Syncer> {
-    Ok(Syncer::new(mirror(loc), files(loc), machine()?))
+fn syncer(loc: &Location) -> Syncer {
+    Syncer::new(mirror(loc), files(loc), machine())
 }
 
-/// `machine` in the config file; set from the host name the first time, and kept: a host name
-/// that changes with the network must not make this machine a stranger to its own lease.
-pub fn machine() -> Result<String> {
-    let file = paths::config_file()?;
-    if let Some(m) = paths::read_value(&file, MACHINE_KEY)? {
-        return Ok(m);
-    }
-    let m = detect_machine();
-    paths::write_value(&file, MACHINE_KEY, Some(&m))?;
-    Ok(m)
+/// `machine` in the config file, else the host name up to its first dot (@sync/machine-name-default).
+pub fn machine() -> String {
+    paths::config_file()
+        .and_then(|f| paths::read_value(&f, MACHINE_KEY))
+        .ok()
+        .flatten()
+        .unwrap_or_else(host_name)
 }
 
-fn detect_machine() -> String {
+pub fn host_name() -> String {
     let run = |cmd: &str, args: &[&str]| {
         std::process::Command::new(cmd)
             .args(args)
@@ -100,10 +92,6 @@ fn detect_machine() -> String {
         .unwrap_or_else(|| "this-machine".into());
     let name = name.split('.').next().unwrap_or(&name).trim();
     name.replace([':', '\n', '\r'], "-")
-}
-
-fn now() -> i64 {
-    chrono::Utc::now().timestamp()
 }
 
 /// `today 14:02`, `yesterday 09:10`, `2026-11-02 18:00`.
@@ -122,79 +110,49 @@ fn stamp() -> String {
     chrono::Local::now().format("%Y%m%d-%H%M%S").to_string()
 }
 
-fn conflict_text(c: &Conflict) -> String {
-    let who = if c.remote.machine.is_empty() { "another machine" } else { c.remote.machine.as_str() };
-    let mut s = format!("Sync conflict: this machine and {who} both changed the data (theirs from {}).", when(c.remote.at));
-    if !c.saved.is_empty() {
-        let saved: Vec<String> = c.saved.iter().map(|p| p.display().to_string()).collect();
-        s.push_str(&format!(" Their version is saved as {}.", saved.join(", ")));
+/// What a merge did that the person should know: sessions that got another id, values of the
+/// other machine's that lost, sessions or units ended because two were open.
+fn notes(r: &Report) -> Vec<String> {
+    let mut out: Vec<String> =
+        r.moved.iter().map(|(old, new)| format!("session {old} is session {new} now: another machine gave {old} to a session first")).collect();
+    if r.clashes > 0 {
+        out.push(format!(
+            "{} value{} changed here and on another machine: kept this machine's (the other's is in the repo's history)",
+            r.clashes,
+            if r.clashes == 1 { "" } else { "s" }
+        ));
     }
-    s.push_str(
-        " Keep one: `dwa sync resolve --keep local` makes yours the latest, \
-         `dwa sync resolve --keep remote` takes theirs (yours is backed up first).",
-    );
-    s
-}
-
-// ------------------------------------------------------------------ the data lock
-
-/// This process's hold on the data (see `lock`).
-static DATA: Mutex<Option<lock::Lock>> = Mutex::new(None);
-
-/// Every dwa process with the databases open holds the data lock shared, so they're never
-/// replaced under it. Waits while another process is replacing them.
-pub fn hold(loc: &Location) -> Result<()> {
-    if enabled(loc) {
-        let l = lock::shared(&mirror(loc).join(".git").join("dwa-data.lock"))?;
-        *DATA.lock().unwrap_or_else(|e| e.into_inner()) = Some(l);
+    if r.ended > 0 {
+        out.push("a focus session, unit or pause was open on two machines: the earlier one ended when the later one started".into());
     }
-    Ok(())
+    out
 }
 
-fn let_go() {
-    DATA.lock().unwrap_or_else(|e| e.into_inner()).take();
+/// A failure that retrying won't fix.
+fn fatal(e: &anyhow::Error) -> bool {
+    e.downcast_ref::<merge::Newer>().is_some() || e.to_string().contains("is gone from the remote")
 }
 
-// ------------------------------------------------------------------ the TUI
+// ------------------------------------------------------------------ the pane
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum State {
     Ok,
-    /// Opening, or the computer just woke up: writes wait until the remote has been checked.
-    Checking,
-    /// Another machine has dwa open: the TUI asks whether to take over (`Live::answer`).
-    Ask { machine: String, since: i64, last: Option<i64> },
     /// Couldn't sync (offline, or git said no): retried; changes go out once it works.
     Trouble(String),
-    /// Another machine has dwa open, or wrote since: this one must stop writing.
-    TakenOver { machine: String, at: i64 },
-    Conflict(String),
-    /// The person left dwa open on the other machine: the TUI closes.
-    Declined(String),
-    /// The first sync failed in a way retrying won't fix.
+    /// Syncing stopped in a way retrying won't fix (such as a newer dwa's state in the repo).
     Failed(String),
 }
 
-impl State {
-    /// The worker has stopped: nothing more is synced from this TUI.
-    pub fn last(&self) -> bool {
-        matches!(self, State::TakenOver { .. } | State::Conflict(_) | State::Declined(_) | State::Failed(_))
-    }
-
-    /// Writes must wait.
-    pub fn blocks_writes(&self) -> bool {
-        matches!(self, State::Checking | State::Ask { .. }) || self.last()
-    }
-}
-
-/// Sync while the TUI is open: a worker thread that brings the remote's data in when the TUI
-/// opens (asking, through the TUI, to take over from another machine), then pushes changes and
-/// watches the lease. Nothing here waits on the network: the TUI shows the local state at once.
+/// Sync while the pane is open (@sync/sync-pane): a worker thread that syncs when the pane
+/// opens, then when the state changed, once a minute, and on wake-up. Nothing waits on it: the
+/// pane writes whenever it likes (@sync/sync-pane-keys), and a merge goes into the database it
+/// has open through SQLite.
 pub struct Live {
     state: Arc<Mutex<State>>,
+    notes: Arc<Mutex<Vec<String>>>,
     stop: Arc<AtomicBool>,
     wake: Arc<AtomicBool>,
-    take_over: Arc<Mutex<Option<bool>>>,
     worker: Option<std::thread::JoinHandle<()>>,
 }
 
@@ -203,164 +161,75 @@ impl Live {
         self.state.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
-    /// The TUI saw the clock jump (the computer slept): check the remote before writing.
+    /// What the last merges did that the person should know, once.
+    pub fn take_notes(&self) -> Vec<String> {
+        std::mem::take(&mut *self.notes.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+
+    /// The pane saw the clock jump (the machine slept): sync now.
     pub fn woke(&self) {
-        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        if matches!(*st, State::Ok | State::Trouble(_)) {
-            *st = State::Checking;
-        }
         self.wake.store(true, Ordering::SeqCst);
     }
 
-    /// The person's answer to `State::Ask`.
-    pub fn answer(&self, take_over: bool) {
-        *self.take_over.lock().unwrap_or_else(|e| e.into_inner()) = Some(take_over);
-    }
-
     fn spawn(s: Syncer) -> Live {
-        let state = Arc::new(Mutex::new(State::Checking));
+        let state = Arc::new(Mutex::new(State::Ok));
+        let notes = Arc::new(Mutex::new(Vec::new()));
         let stop = Arc::new(AtomicBool::new(false));
-        let wake = Arc::new(AtomicBool::new(false));
-        let take_over = Arc::new(Mutex::new(None));
-        let (st, sp, wk, to) = (state.clone(), stop.clone(), wake.clone(), take_over.clone());
-        let worker = std::thread::spawn(move || {
-            if open(&s, &st, &sp, &to) {
-                work(&s, &st, &sp, &wk);
-            }
-        });
-        Live { state, stop, wake, take_over, worker: Some(worker) }
+        let wake = Arc::new(AtomicBool::new(true));
+        let (st, nt, sp, wk) = (state.clone(), notes.clone(), stop.clone(), wake.clone());
+        let worker = std::thread::spawn(move || work(&s, &st, &nt, &sp, &wk));
+        Live { state, notes, stop, wake, worker: Some(worker) }
     }
 }
 
-/// Local changes are looked for this often (no network: a content hash of each database)...
+/// Local changes are looked for this often (no network: a content hash of the database)...
 const LOCAL_EVERY: Duration = Duration::from_secs(15);
 /// ...and the remote this often, or right after a wake-up.
-const REMOTE_EVERY: Duration = Duration::from_secs(300);
-fn remote_every() -> Duration {
-    // Debug builds only: `DWA_SYNC_REMOTE_SECS` shortens it, to watch a takeover happen.
-    #[cfg(debug_assertions)]
-    if let Some(s) = std::env::var("DWA_SYNC_REMOTE_SECS").ok().and_then(|v| v.parse().ok()) {
-        return Duration::from_secs(s);
-    }
-    REMOTE_EVERY
-}
-
-/// A wall-clock jump this big between two looks means the computer slept.
+const REMOTE_EVERY: Duration = Duration::from_secs(60);
+/// A wall-clock jump this big between two looks means the machine slept.
 pub const WAKE_JUMP: Duration = Duration::from_secs(30);
 
 fn set(state: &Mutex<State>, v: State) {
     *state.lock().unwrap_or_else(|e| e.into_inner()) = v;
 }
 
-/// The first sync of a TUI: take over from another machine if the person says so, bring in
-/// newer data, claim the lease, then hold the data like every dwa process. False when the
-/// worker should stop.
-fn open(s: &Syncer, state: &Mutex<State>, stop: &AtomicBool, take_over: &Mutex<Option<bool>>) -> bool {
-    let mut mode = LeaseMode::Hold;
-    match s.peek() {
-        Err(e) => {
-            set(state, State::Trouble(format!("{e:#}")));
-            return true;
-        }
-        Ok(Err(e)) => {
-            // Offline: work on the local data; the worker pushes once the remote answers.
-            set(state, State::Trouble(format!("offline ({e}): couldn't check whether another machine has dwa open")));
-            hold_data(s);
-            return true;
-        }
-        Ok(Ok((Some(l), last))) if l.machine != s.machine => {
-            set(state, State::Ask { machine: l.machine.clone(), since: l.since, last: last.map(|c| c.at) });
-            let yes = loop {
-                if stop.load(Ordering::SeqCst) {
-                    return false;
-                }
-                if let Some(a) = *take_over.lock().unwrap_or_else(|e| e.into_inner()) {
-                    break a;
-                }
-                std::thread::sleep(Duration::from_millis(50));
-            };
-            if !yes {
-                set(state, State::Declined(l.machine));
-                return false;
-            }
-            set(state, State::Checking);
-            mode = LeaseMode::Claim;
-        }
-        Ok(Ok(_)) => {}
-    }
-    // The TUI has the database open, and that's fine: a restore goes through SQLite.
-    let next = match s.reconcile(mode, true, now()) {
-        Ok(Outcome::Synced { .. }) => State::Ok,
-        Ok(Outcome::Offline(e)) => State::Trouble(e),
-        Ok(Outcome::Held { lease, .. }) => State::Failed(format!("{} opened dwa just now: run dwa again to take over", lease.machine)),
-        Ok(Outcome::RemoteAhead { .. }) => State::Failed("the repo changed while syncing: run dwa again".into()),
-        Ok(Outcome::Conflict(c)) => State::Conflict(conflict_text(&c)),
-        Err(e) => State::Failed(format!("sync: {e:#}")),
-    };
-    let go_on = !next.last();
-    set(state, next);
-    if go_on {
-        hold_data(s);
-    }
-    go_on
-}
-
-fn hold_data(s: &Syncer) {
-    if let Ok(l) = lock::shared(&s.data_lock()) {
-        *DATA.lock().unwrap_or_else(|e| e.into_inner()) = Some(l);
-    }
-}
-
-fn work(s: &Syncer, state: &Mutex<State>, stop: &AtomicBool, wake: &AtomicBool) {
+fn work(s: &Syncer, state: &Mutex<State>, notes: &Mutex<Vec<String>>, stop: &AtomicBool, wake: &AtomicBool) {
     let (mut last_local, mut last_remote, mut last_wall) = (Instant::now(), Instant::now(), SystemTime::now());
     while !stop.load(Ordering::SeqCst) {
-        std::thread::sleep(Duration::from_millis(250));
         let wall = SystemTime::now();
         // A monotonic clock may not count sleep: the wall clock does.
         let jumped = wall.duration_since(last_wall).is_ok_and(|d| d > WAKE_JUMP);
         last_wall = wall;
-        let remote_due = wake.swap(false, Ordering::SeqCst) || jumped || last_remote.elapsed() >= remote_every();
-        if !remote_due && last_local.elapsed() < LOCAL_EVERY {
-            continue;
-        }
-        last_local = Instant::now();
-        if !remote_due {
-            match s.local_changed() {
-                Ok(false) => continue,
-                Ok(true) => {}
-                Err(e) => {
-                    set(state, State::Trouble(format!("{e:#}")));
-                    continue;
+        let remote_due = wake.swap(false, Ordering::SeqCst) || jumped || last_remote.elapsed() >= REMOTE_EVERY;
+        let local_due = !remote_due && last_local.elapsed() >= LOCAL_EVERY && {
+            last_local = Instant::now();
+            s.local_changed().unwrap_or(true)
+        };
+        if remote_due || local_due {
+            last_remote = Instant::now();
+            match s.sync() {
+                Ok(Outcome::Synced { merged, .. }) => {
+                    set(state, State::Ok);
+                    if let Some(r) = merged {
+                        notes.lock().unwrap_or_else(|e| e.into_inner()).extend(self::notes(&r));
+                    }
                 }
+                Ok(Outcome::Offline(e)) => set(state, State::Trouble(format!("offline ({e}): changes stay here until it works"))),
+                Err(e) if fatal(&e) => return set(state, State::Failed(format!("{e:#}"))),
+                Err(e) => set(state, State::Trouble(format!("{e:#}"))),
             }
         }
-        last_remote = Instant::now();
-        let next = match s.reconcile(LeaseMode::Hold, false, now()) {
-            Ok(Outcome::Synced { .. }) => State::Ok,
-            Ok(Outcome::Offline(e)) => State::Trouble(e),
-            Ok(Outcome::Held { lease, .. }) => State::TakenOver { machine: lease.machine, at: lease.since },
-            Ok(Outcome::RemoteAhead { last }) => State::TakenOver { machine: last.machine, at: last.at },
-            Ok(Outcome::Conflict(c)) => State::Conflict(conflict_text(&c)),
-            Err(e) => State::Trouble(format!("{e:#}")),
-        };
-        let last = next.last();
-        set(state, next);
-        if last {
-            return;
-        }
+        std::thread::sleep(Duration::from_millis(250));
     }
 }
 
-/// Before the TUI opens: start syncing in the background. Returns at once.
-pub fn start_tui(loc: &Location) -> Result<Option<Live>> {
-    if !enabled(loc) {
-        return Ok(None);
-    }
-    Ok(Some(Live::spawn(syncer(loc)?)))
+/// Before the pane opens: start syncing in the background. Returns at once.
+pub fn start_tui(loc: &Location) -> Option<Live> {
+    enabled(loc).then(|| Live::spawn(syncer(loc)))
 }
 
-/// After the TUI: say why it stopped syncing, if it did; otherwise hand the last push and the
-/// lease to a detached `dwa sync --closing`, so quitting doesn't wait on the network.
+/// After the pane: the last sync goes to a detached `dwa sync --background`, so closing doesn't
+/// wait on the network (@sync/sync-pane).
 pub fn finish(live: Option<Live>) {
     let Some(mut live) = live else { return };
     live.stop.store(true, Ordering::SeqCst);
@@ -368,60 +237,44 @@ pub fn finish(live: Option<Live>) {
         let _ = w.join();
     }
     match live.state() {
-        State::TakenOver { machine, .. } => println!("{}", dim(&format!("dwa is open on {machine} now: nothing synced from here"))),
-        State::Conflict(text) => println!("{}", yellow(&text)),
-        State::Declined(machine) => println!("Left it open on {machine}."),
-        State::Failed(text) => eprintln!("{}", yellow(&text)),
-        State::Ask { .. } => {}
-        State::Ok | State::Checking | State::Trouble(_) => {
-            let_go();
-            let _ = spawn_detached(&["sync", "--closing"]);
+        State::Failed(text) => eprintln!("{}", yellow(&format!("sync: {text}"))),
+        State::Ok | State::Trouble(_) => {
+            let _ = spawn_detached(&["sync", "--background"]);
         }
     }
 }
 
-/// `dwa sync --closing`: what a TUI leaves behind. Pushes its last changes, and gives the
-/// lease up unless another dwa of this machine is still open. Problems show the next time
-/// dwa opens or syncs: a conflict is recorded, the rest is found again.
-fn closing(loc: &Location) -> Result<()> {
-    close(&syncer(loc)?)
-}
+// ------------------------------------------------------------------ around a command
 
-fn close(s: &Syncer) -> Result<()> {
-    let last = lock::try_exclusive(&s.data_lock(), Duration::from_millis(1500))?;
-    let mode = if last.is_some() { LeaseMode::Release } else { LeaseMode::Hold };
-    let _ = s.reconcile(mode, false, now());
-    Ok(())
-}
-
-// ------------------------------------------------------------------ outside the TUI
-
-/// Pushes the data now, quietly (a background keeper that just changed the world).
-pub fn push_quietly(loc: &Location) {
-    if enabled(loc) {
-        if let Ok(s) = syncer(loc) {
-            let _ = s.reconcile(LeaseMode::Ignore, false, now());
+/// Before a command that may write: bring in the remote's edits, when it answers quickly
+/// (@sync/sync-before-write); offline, the command goes on with this machine's data
+/// (@sync/sync-offline).
+pub fn before_write(loc: &Location) {
+    if !enabled(loc) {
+        return;
+    }
+    match syncer(loc).quick().sync() {
+        Ok(Outcome::Synced { merged: Some(r), .. }) => {
+            for n in notes(&r) {
+                eprintln!("{}", dim(&format!("sync: {n}")));
+            }
         }
+        Ok(_) => {}
+        Err(e) => eprintln!("{}", yellow(&format!("sync: {e:#}"))),
     }
 }
 
-/// After a CLI command that wrote: push in the background (a command shouldn't wait on the
-/// network), and say so when another machine has dwa open, as of the last sync.
+/// After a command that wrote: sync in the background, so the command doesn't wait on the
+/// network (@sync/sync-after-write). With `DWA_HOME` set (the conformance corpus), in line.
 pub fn after_write(loc: &Location) {
     if !enabled(loc) {
         return;
     }
-    if let Ok(s) = syncer(loc) {
-        if let Ok(Some(l)) = s.cached_lease() {
-            if l.machine != s.machine {
-                eprintln!(
-                    "{}",
-                    dim(&format!("note: dwa is open on {} (as of the last sync): this change stays here until you take over", l.machine))
-                );
-            }
-        }
+    if crate::isolated() {
+        let _ = syncer(loc).sync();
+    } else {
+        let _ = spawn_detached(&["sync", "--background"]);
     }
-    let _ = spawn_detached(&["sync", "--background"]);
 }
 
 fn spawn_detached(args: &[&str]) -> Result<()> {
@@ -443,37 +296,26 @@ fn spawn_detached(args: &[&str]) -> Result<()> {
 
 /// For `dwa where`.
 pub fn describe(loc: &Location) -> String {
-    if crate::isolated() {
-        return "off (DWA_HOME is set)".into();
-    }
     if !enabled(loc) {
         return "off (`dwa sync init <url>`)".into();
     }
     let url = git::Git::new(mirror(loc)).run(&["remote", "get-url", "origin"]).unwrap_or_else(|_| "?".into());
-    format!("{url} {}", dim(&format!("(this machine: {})", machine().unwrap_or_else(|_| "?".into()))))
+    format!("{url} {}", dim(&format!("(this machine: {})", machine())))
 }
 
 // ------------------------------------------------------------------ `dwa sync`
 
-pub fn command(action: Option<SyncCmd>, background: bool, closing_tui: bool) -> Result<()> {
-    if crate::isolated() {
-        bail!("sync is off while DWA_HOME is set: that state stays in its folder");
-    }
+pub fn command(action: Option<SyncCmd>, background: bool) -> Result<()> {
     let loc = paths::location()?;
-    if closing_tui {
-        return if enabled(&loc) { closing(&loc) } else { Ok(()) };
-    }
     if background {
         if enabled(&loc) {
-            hold(&loc)?;
-            push_quietly(&loc);
+            let _ = syncer(&loc).sync();
         }
         return Ok(());
     }
     match action {
         Some(SyncCmd::Init { url, keep }) => init(&loc, &url, keep),
         Some(SyncCmd::Status) => status(&loc),
-        Some(SyncCmd::Resolve { keep }) => resolve(&loc, keep),
         Some(SyncCmd::Off) => off(&loc),
         None => sync_now(&loc),
     }
@@ -484,12 +326,13 @@ fn need(loc: &Location) -> Result<Syncer> {
     if !enabled(loc) {
         bail!("sync isn't set up on this machine: `dwa sync init <url>`, with a git repo you can push to");
     }
-    syncer(loc)
+    Ok(syncer(loc))
 }
 
+/// @sync/sync-init, @sync/sync-init-both, @sync/sync-init-fail
 fn init(loc: &Location, url: &str, keep: Option<Keep>) -> Result<()> {
     loc.check()?;
-    if loc.source == Source::Default {
+    if matches!(loc.source, Source::Default | Source::Home) {
         std::fs::create_dir_all(loc.dir())?;
     }
     let m = mirror(loc);
@@ -500,33 +343,31 @@ fn init(loc: &Location, url: &str, keep: Option<Keep>) -> Result<()> {
     if m.exists() {
         bail!("{} is in the way: move it elsewhere first", m.display());
     }
-    let name = machine()?;
     git::clone(url, &m)?;
     let done = (|| -> Result<()> {
-        let s = syncer(loc)?;
-        let local = db::has_rows(&loc.db, "session")? || db::has_rows(&loc.db, "work_session")?;
-        let remote = s.remote_has_data()?;
-        match (local, remote, keep) {
-            (true, true, None) => bail!(
-                "both this machine and {url} have data. Pick one:\n  \
+        let s = syncer(loc);
+        let local = db::has_rows(&loc.db, "session")?;
+        let (remote_state, remote_sessions) = s.remote_data()?;
+        match (local, remote_state, remote_sessions, keep) {
+            (true, _, true, None) => bail!(
+                "both this machine and {url} have sessions. Pick one:\n  \
                  dwa sync init {url} --keep remote   replaces this machine's data (backed up first)\n  \
                  dwa sync init {url} --keep local    makes this machine's data the latest (the repo's stays in its history)"
             ),
-            (true, true, Some(Keep::Local)) => {
+            (true, _, true, Some(Keep::Local)) | (true, true, false, _) => {
                 s.take_local()?;
                 println!("this machine's data is the latest in {url} now");
             }
-            (false, true, _) | (true, true, Some(Keep::Remote)) => {
+            (false, true, _, _) | (true, _, true, Some(Keep::Remote)) => {
                 for b in s.take_remote(&stamp())? {
                     println!("{}", dim(&format!("this machine's data was backed up as {}", b.display())));
                 }
                 println!("brought in your data from {url}");
             }
-            (_, false, _) => match s.reconcile(LeaseMode::Ignore, false, now())? {
+            (_, false, _, _) => match s.sync()? {
                 Outcome::Synced { pushed: true, .. } => println!("pushed this machine's data to {url}"),
                 Outcome::Synced { .. } => println!("nothing to push yet: your data goes to {url} as you use dwa"),
                 Outcome::Offline(e) => bail!("push failed: {e}"),
-                o => bail!("unexpected first sync: {o:?}"),
             },
         }
         Ok(())
@@ -538,104 +379,68 @@ fn init(loc: &Location, url: &str, keep: Option<Keep>) -> Result<()> {
     println!(
         "{}",
         dim(&format!(
-            "syncing as {name} (`machine` in {}). dwa pushes as you go and pulls when it opens; \
-             keep the repo private: your reports and logs are in it",
-            paths::config_file()?.display()
+            "syncing as {} (`dwa config set machine <name>` to change it). dwa brings the repo's changes in \
+             before it writes and sends its own after; keep the repo private: your reports and logs are in it",
+            machine()
         ))
     );
     Ok(())
 }
 
+/// @sync/sync-now
 fn sync_now(loc: &Location) -> Result<()> {
     let s = need(loc)?;
-    match s.reconcile(LeaseMode::Ignore, true, now())? {
-        Outcome::Synced { pushed, restored } => println!(
-            "{}",
-            match (pushed, restored) {
-                (false, false) => "already in sync",
-                (true, false) => "pushed this machine's changes",
-                (false, true) => "brought in the latest data",
-                (true, true) => "brought in the latest data and pushed",
+    match s.sync()? {
+        Outcome::Synced { pushed, merged } => {
+            let brought = merged.as_ref().is_some_and(|r| r.applied > 0);
+            println!(
+                "{}",
+                match (pushed, brought) {
+                    (false, false) => "already in sync",
+                    (true, false) => "sent this machine's changes",
+                    (false, true) => "brought in the repo's changes",
+                    (true, true) => "brought in the repo's changes and sent this machine's",
+                }
+            );
+            for n in merged.as_ref().map(notes).unwrap_or_default() {
+                println!("{}", dim(&n));
             }
-        ),
-        Outcome::Held { lease, local_changed } => println!(
-            "dwa is open on {} (since {}). {}",
-            lease.machine,
-            when(lease.since),
-            if local_changed {
-                "This machine's changes stay here until you take over: open dwa here and answer y."
-            } else {
-                "Nothing to send from here."
-            }
-        ),
-        Outcome::RemoteAhead { last } => println!("{} has newer data: open dwa to bring it in", last.machine),
-        Outcome::Conflict(c) => bail!("{}", conflict_text(&c)),
+        }
         Outcome::Offline(e) => bail!("can't reach the remote: {e}"),
     }
     Ok(())
 }
 
+/// @sync/sync-status
 fn status(loc: &Location) -> Result<()> {
     let s = need(loc)?;
     let st = s.status()?;
     let short = |sha: &str| sha[..7.min(sha.len())].to_string();
     println!("remote      {}", st.url.as_deref().unwrap_or("?"));
     println!("machine     {}", s.machine);
-    let lease = match &st.lease {
-        None => "free: no dwa open".to_string(),
-        Some(l) if l.machine == s.machine => format!("open here since {}", when(l.since)),
-        Some(l) => format!("open on {} since {}", l.machine, when(l.since)),
-    };
-    println!("dwa         {lease}");
-    let last = st.base.as_ref().map(|b| format!("{} ({})", when(b.at), short(&b.sha))).unwrap_or_else(|| "never".into());
+    let last = st
+        .base
+        .as_ref()
+        .map(|b| format!("{}, with {}'s change ({})", when(b.at), if b.machine.is_empty() { "?" } else { &b.machine }, short(&b.sha)))
+        .unwrap_or_else(|| "never".into());
     println!("last sync   {last}");
-    println!("this side   {}", if st.local_changed { "changes not pushed yet" } else { "in step" });
+    println!("this side   {}", if st.local_changed { "changes not sent yet" } else { "all sent" });
     let remote = match (&st.offline, &st.remote) {
         (Some(e), _) => yellow(&format!("unreachable: {e}")),
-        (None, Some(r)) if st.remote_changed => format!("newer data from {} ({})", r.machine, when(r.at)),
+        (None, Some(r)) if st.remote_changed => format!("newer changes from {} ({}): `dwa sync` brings them in", r.machine, when(r.at)),
         _ => "in step".to_string(),
     };
     println!("the repo    {remote}");
-    if let Some(c) = &st.conflict {
-        println!("\n{}", yellow(&conflict_text(c)));
-    }
     Ok(())
 }
 
-fn resolve(loc: &Location, keep: Keep) -> Result<()> {
-    let s = need(loc)?;
-    let Some(c) = s.conflict()? else {
-        println!("no conflict to resolve");
-        return Ok(());
-    };
-    match keep {
-        Keep::Local => {
-            s.take_local()?;
-            println!("kept this machine's data: it's the latest in the repo now");
-        }
-        Keep::Remote => {
-            for b in s.take_remote(&stamp())? {
-                println!("{}", dim(&format!("this machine's data was backed up as {}", b.display())));
-            }
-            println!("took the data from {}", if c.remote.machine.is_empty() { "the repo" } else { &c.remote.machine });
-        }
-    }
-    let saved: Vec<&Path> = c.saved.iter().map(PathBuf::as_path).filter(|p| p.exists()).collect();
-    if !saved.is_empty() {
-        let list: Vec<String> = saved.iter().map(|p| p.display().to_string()).collect();
-        println!("{}", dim(&format!("the other side's copy is still there to look at, or delete: {}", list.join(", "))));
-    }
-    Ok(())
-}
-
+/// @sync/sync-off
 fn off(loc: &Location) -> Result<()> {
     let s = need(loc)?;
-    match s.reconcile(LeaseMode::Release, false, now()) {
-        Ok(Outcome::Synced { pushed: true, .. }) => println!("{}", dim("pushed what was left")),
+    match s.sync() {
+        Ok(Outcome::Synced { pushed: true, .. }) => println!("{}", dim("sent what was left")),
         Ok(Outcome::Synced { .. }) => {}
-        _ if s.local_changed().unwrap_or(false) => {
-            println!("{}", yellow("this machine has changes the repo doesn't: they stay here"))
-        }
+        _ if s.local_changed().unwrap_or(false) => println!("{}", yellow("this machine has changes the repo doesn't: they stay here")),
         _ => {}
     }
     drop(s);
@@ -647,13 +452,8 @@ fn off(loc: &Location) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use engine::Lease;
     use rusqlite::Connection;
     use std::process::Command;
-
-    fn git(args: &[&str], at: &Path) {
-        assert!(Command::new("git").args(args).arg(at).output().unwrap().status.success());
-    }
 
     /// A remote, and machines with a database and a mirror each.
     struct World(PathBuf);
@@ -663,7 +463,8 @@ mod tests {
             let root = std::env::temp_dir().join(format!("dwa-live-{name}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&root);
             std::fs::create_dir_all(&root).unwrap();
-            git(&["init", "-q", "--bare", "-b", "main"], &root.join("remote.git"));
+            let ok = Command::new("git").args(["init", "-q", "--bare", "-b", "main"]).arg(root.join("remote.git")).output().unwrap().status.success();
+            assert!(ok);
             World(root)
         }
 
@@ -678,81 +479,90 @@ mod tests {
 
         fn db(&self, machine: &str) -> Connection {
             let _ = self.syncer(machine);
-            let c = Connection::open(self.0.join(machine).join("dwa.db")).unwrap();
-            let _: String = c.query_row("PRAGMA journal_mode = WAL", [], |r| r.get(0)).unwrap();
-            c.execute_batch("CREATE TABLE IF NOT EXISTS domain (v TEXT)").unwrap();
-            c
+            let path = self.0.join(machine).join("dwa.db");
+            drop(dwa_store::SqliteStore::open(&path).unwrap());
+            Connection::open(path).unwrap()
         }
     }
 
-    fn rows(c: &Connection) -> Vec<String> {
-        let mut st = c.prepare("SELECT v FROM domain ORDER BY rowid").unwrap();
+    fn goals(c: &Connection) -> Vec<String> {
+        let mut st = c.prepare("SELECT goal FROM session ORDER BY id").unwrap();
         st.query_map([], |r| r.get(0)).unwrap().map(|r| r.unwrap()).collect()
     }
 
-    fn until(live: &Live, what: impl Fn(&State) -> bool) -> State {
+    fn until(what: impl Fn() -> bool) {
         let start = Instant::now();
-        loop {
-            let st = live.state();
-            if what(&st) {
-                return st;
-            }
-            assert!(start.elapsed() < Duration::from_secs(30), "stuck at {st:?}");
+        while !what() {
+            assert!(start.elapsed() < Duration::from_secs(30), "waited 30s");
             std::thread::sleep(Duration::from_millis(20));
         }
     }
 
-    #[test]
-    fn a_tui_opens_before_the_first_sync_and_brings_newer_data_in() {
-        let w = World::new("open");
-        let laptop = w.db("laptop");
-        laptop.execute("INSERT INTO domain (v) VALUES ('one')", []).unwrap();
-        assert!(matches!(w.syncer("laptop").reconcile(LeaseMode::Ignore, false, 100).unwrap(), Outcome::Synced { pushed: true, .. }));
-        w.syncer("desktop").take_remote("x").unwrap();
-        laptop.execute("INSERT INTO domain (v) VALUES ('two')", []).unwrap();
-        assert!(matches!(w.syncer("laptop").reconcile(LeaseMode::Ignore, false, 200).unwrap(), Outcome::Synced { pushed: true, .. }));
-
-        // The desktop's TUI has its database open from the start, with what it had before.
-        let open_db = w.db("desktop");
-        let live = Live::spawn(w.syncer("desktop"));
-        assert!(live.state().blocks_writes(), "no writes before the remote has been checked");
-        assert_eq!(until(&live, |s| !s.blocks_writes()), State::Ok);
-        assert_eq!(rows(&open_db), ["one", "two"], "the open database shows the remote's data");
-        assert_eq!(w.syncer("desktop").cached_lease().unwrap().map(|l| l.machine), Some("desktop".into()));
-
-        // Quitting: the last push and the lease go in the detached process (here: in line).
-        finish_worker(live);
-        let_go();
-        close(&w.syncer("desktop")).unwrap();
-        assert_eq!(w.syncer("desktop").cached_lease().unwrap(), None, "the lease is given up");
-    }
-
-    #[test]
-    fn a_tui_asks_before_taking_over_from_another_machine() {
-        let w = World::new("ask");
-        w.db("laptop");
-        assert!(matches!(w.syncer("laptop").reconcile(LeaseMode::Hold, false, 100).unwrap(), Outcome::Synced { .. }));
-        w.syncer("desktop").take_remote("x").unwrap();
-
-        let live = Live::spawn(w.syncer("desktop"));
-        let asked = until(&live, |s| matches!(s, State::Ask { .. }));
-        assert!(matches!(asked, State::Ask { ref machine, since: 100, .. } if machine == "laptop"));
-        live.answer(false);
-        assert_eq!(until(&live, State::last), State::Declined("laptop".into()));
-        finish_worker(live);
-
-        let live = Live::spawn(w.syncer("desktop"));
-        until(&live, |s| matches!(s, State::Ask { .. }));
-        live.answer(true);
-        assert_eq!(until(&live, |s| !s.blocks_writes()), State::Ok);
-        let lease = w.syncer("desktop").cached_lease().unwrap().unwrap();
-        assert_eq!(lease.machine, "desktop");
-        let _: Lease = lease;
-        finish_worker(live);
-    }
-
-    fn finish_worker(mut live: Live) {
+    fn stop(mut live: Live) -> State {
         live.stop.store(true, Ordering::SeqCst);
         live.worker.take().unwrap().join().unwrap();
+        live.state()
+    }
+
+    const S: &str = "INSERT INTO session (kind, goal, started_at) VALUES";
+
+    #[test]
+    fn panes_open_on_two_machines_bring_each_others_work_in_with_no_question() {
+        let w = World::new("open");
+        let laptop = w.db("laptop");
+        laptop.execute_batch(&format!("{S} ('focus', 'one', 100);")).unwrap();
+        assert!(matches!(w.syncer("laptop").sync().unwrap(), Outcome::Synced { pushed: true, .. }));
+        w.syncer("desktop").take_remote("x").unwrap();
+
+        // Panes open on both, the database open in each.
+        let desktop = w.db("desktop");
+        let (a, b) = (Live::spawn(w.syncer("laptop")), Live::spawn(w.syncer("desktop")));
+        laptop.execute_batch(&format!("UPDATE session SET ended_at = 150; {S} ('focus', 'laptop', 200);")).unwrap();
+        a.woke();
+        until(|| !w.syncer("laptop").local_changed().unwrap());
+        b.woke();
+        until(|| goals(&desktop) == ["one", "laptop"]);
+        // And back, while the laptop's pane is still open.
+        desktop.execute_batch("UPDATE session SET result = 'from the desktop' WHERE id = 2;").unwrap();
+        b.woke();
+        until(|| !w.syncer("desktop").local_changed().unwrap());
+        a.woke();
+        until(|| laptop.query_row("SELECT result FROM session WHERE id = 2", [], |r| r.get::<_, Option<String>>(0)).unwrap().is_some());
+        assert_eq!((stop(a), stop(b)), (State::Ok, State::Ok));
+    }
+
+    #[test]
+    fn a_pane_offline_keeps_going_and_a_newer_dwa_stops_its_syncing() {
+        let w = World::new("trouble");
+        w.db("laptop").execute_batch(&format!("{S} ('focus', 'one', 100);")).unwrap();
+        w.syncer("laptop").sync().unwrap();
+        let remote = w.0.join("remote.git");
+        let gone = w.0.join("gone.git");
+        std::fs::rename(&remote, &gone).unwrap();
+        let live = Live::spawn(w.syncer("laptop"));
+        until(|| matches!(live.state(), State::Trouble(_)));
+        std::fs::rename(&gone, &remote).unwrap();
+        live.woke();
+        until(|| live.state() == State::Ok);
+        stop(live);
+
+        // Another machine, on a newer dwa, pushes.
+        let path = w.0.join("desktop").join("dwa.db");
+        w.syncer("desktop").take_remote("x").unwrap();
+        Connection::open(&path).unwrap().pragma_update(None, "user_version", dwa_store::VERSION + 1).unwrap();
+        w.syncer("desktop").sync().unwrap();
+        let live = Live::spawn(w.syncer("laptop"));
+        until(|| matches!(live.state(), State::Failed(_)));
+        assert!(matches!(stop(live), State::Failed(t) if t.contains("update dwa")));
+    }
+
+    #[test]
+    fn notes_say_what_a_merge_did() {
+        let r = Report { applied: 3, clashes: 2, moved: vec![(4, 6)], ended: 1 };
+        let n = notes(&r);
+        assert_eq!(n.len(), 3);
+        assert!(n[0].contains("session 4 is session 6 now"));
+        assert!(n[1].starts_with("2 values"));
+        assert!(notes(&Report { applied: 5, ..Report::default() }).is_empty());
     }
 }

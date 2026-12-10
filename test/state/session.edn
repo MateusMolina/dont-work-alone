@@ -122,8 +122,9 @@
          ["spec/session.medl" :session-id] "sha256:b494878bb1289498fec17a048ef5dd856a5473aa1178603be346d4b47ab7c165"}}
 
  ["spec/session.medl" :session-id-next]
- {:digest "sha256:1415953de37a5596ca2ebc7ffddca626e5874a62b9fad604f61506b8c948c05f"
-  :deps {["spec/session.medl" :session] "sha256:cdfe79562f1eb4e8dec136c9186d0e8ecca91fbc13e2e084aadfacd7a5256601"
+ {:digest "sha256:c31802ff90961cd987dbcd6427205deb1a057bf1354d664403398afd3da836d3"
+  :deps {["spec/dwa.medl" :state] "sha256:40e458a37c3106ba91da69b51c27c327b0eb931a6d648d563e8df510a9317499"
+         ["spec/session.medl" :session] "sha256:cdfe79562f1eb4e8dec136c9186d0e8ecca91fbc13e2e084aadfacd7a5256601"
          ["spec/session.medl" :session-id] "sha256:b494878bb1289498fec17a048ef5dd856a5473aa1178603be346d4b47ab7c165"}}
 
  ["spec/session.medl" :session-name]

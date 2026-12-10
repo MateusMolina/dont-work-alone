@@ -2,6 +2,7 @@
  [{:name "everything-at-once"
    :satisfy [status/status-json status/status-focus status/status-session status/status-today]
    :steps [{:run ["config" "set" "min-unit-length" "0"]}
+           {:run ["config" "set" "machine" "laptop"]}
            {:at "2026-12-03T08:00:00Z" :run ["target" "work" "4"]}
            {:run ["project" "p" "--domain" "work"]}
            {:run ["start" "--goal" "A" "--project" "p"]}
@@ -16,7 +17,7 @@
                             "units" 1 "unit" {"minutes" 20 "extension" 0 "due" false "due_minutes" 0 "paused" false "paused_minutes" 0} "break" nil}
                    "background" [{"id" 3 "parent" 2 "goal" "BG" "domain" "work" "project" "p" "task" nil
                                   "folder" "{root}/_" "branch" nil
-                                  "agent" {"kind" "claude" "session" "ag-1" "state" "waiting" "minutes" 10}}]
+                                  "agent" {"kind" "claude" "session" "ag-1" "state" "waiting" "minutes" 10 "machine" "laptop"}}]
                    "today" [{"domain" "work" "strategy" "daily" "done" 1 "sessions" [1 0] "background" 0 "target" 4 "last_day" "2026-12-03"}]
                    "awaiting_result" [{"id" 1 "goal" "A"}]
                    "quiet_until" "2026-12-03T10:00:00+00:00"}}]}

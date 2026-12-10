@@ -235,12 +235,9 @@ pub enum Cmd {
     Sync {
         #[command(subcommand)]
         action: Option<sync::SyncCmd>,
-        /// Push quietly (started by dwa after a command that wrote)
+        /// Sync quietly (started by dwa after a command that wrote, or a pane that closed)
         #[arg(long, hide = true)]
         background: bool,
-        /// Push and give up the lease (started by a TUI that quit)
-        #[arg(long, hide = true)]
-        closing: bool,
     },
     /// Start an agent in its window (run by the window dwa opens; see mux::window_command)
     #[command(name = "run-agent", hide = true)]
@@ -279,7 +276,7 @@ pub fn open() -> Result<Svc> {
     let loc = paths::location()?;
     loc.check()?;
     let store = SqliteStore::open(&loc.db).with_context(|| format!("opening {}", loc.db.display()))?;
-    Ok(Service::new(store, clock))
+    Ok(Service::new(store, clock).on_machine(sync::machine()))
 }
 
 fn main() {
@@ -300,7 +297,7 @@ fn main_result(cli: Cli) -> Result<()> {
     match cli.command {
         // `data_dir` lives outside the data, so it can be changed even when the data folder is missing.
         Some(Cmd::Config(c)) if cmd::is_machine_config(&c) => cmd::machine_config(c),
-        Some(Cmd::Sync { action, background, closing }) => sync::command(action, background, closing),
+        Some(Cmd::Sync { action, background }) => sync::command(action, background),
         command => run(command),
     }
 }
@@ -310,7 +307,7 @@ fn run(command: Option<Cmd>) -> Result<()> {
     loc.check()?;
     match command {
         None | Some(Cmd::Tui) => {
-            let live = sync::start_tui(&loc)?;
+            let live = sync::start_tui(&loc);
             let svc = match open() {
                 Ok(svc) => svc,
                 Err(e) => {
@@ -323,10 +320,14 @@ fn run(command: Option<Cmd>) -> Result<()> {
             result
         }
         Some(c) => {
-            sync::hold(&loc)?;
-            let wrote = writes(&c);
+            // `dwa agent` runs on every prompt of an agent, and changes only its own agent
+            // session: its change goes out with the next sync (@sync/sync-before-write).
+            let syncs = writes(&c) && !matches!(c, Cmd::Agent { .. });
+            if syncs {
+                sync::before_write(&loc);
+            }
             let result = open().and_then(|svc| cmd::run(&svc, c));
-            if wrote && result.is_ok() {
+            if syncs && result.is_ok() {
                 sync::after_write(&loc);
             }
             result

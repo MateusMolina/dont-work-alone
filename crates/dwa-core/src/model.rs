@@ -89,6 +89,8 @@ pub struct NewSession {
 pub struct NewAgent {
     pub session: String,
     pub kind: String,
+    /// The machine it runs on (@workspace/agent-record-kind).
+    pub machine: Option<String>,
 }
 
 /// What a command that starts a session does to the sessions already there.
@@ -205,6 +207,8 @@ pub struct AgentSession {
     pub state: AgentState,
     /// When it came into its state.
     pub since: Ts,
+    /// The machine it was recorded on; none for one recorded before dwa knew machines.
+    pub machine: Option<String>,
 }
 
 /// How a domain counts its focus units on a day (@domain/strategy).

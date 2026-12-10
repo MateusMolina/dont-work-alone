@@ -8,7 +8,6 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 const LOCAL: Duration = Duration::from_secs(30);
-const NETWORK: Duration = Duration::from_secs(60);
 
 pub struct Git {
     dir: PathBuf,
@@ -100,11 +99,6 @@ impl Git {
             bail!("git {}: {}", args.first().unwrap_or(&""), o.why());
         }
         Ok(o.text())
-    }
-
-    /// A network command (fetch, push); the caller decides what a failure means.
-    pub fn net(&self, args: &[&str]) -> Result<Output> {
-        self.exec(args, NETWORK)
     }
 
     /// `git rev-parse --verify` of a ref, or None if it doesn't exist.

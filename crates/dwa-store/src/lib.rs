@@ -51,7 +51,8 @@ CREATE TABLE agent_session (
     kind        TEXT NOT NULL,
     folder      TEXT,
     state       TEXT NOT NULL,
-    since       INTEGER NOT NULL
+    since       INTEGER NOT NULL,
+    machine     TEXT
 );
 CREATE TABLE target (
     domain      TEXT PRIMARY KEY,
@@ -80,7 +81,7 @@ CREATE TABLE day_target (
 /// `PRAGMA application_id` of a dwa database ("dwa1"); older databases have none and are wiped.
 const APP_ID: i64 = 0x6477_6131;
 /// `PRAGMA user_version` of the current schema.
-const VERSION: i64 = 6;
+pub const VERSION: i64 = 7;
 
 /// The tables version 2 added: projects in domains, strategies, a day's own target.
 const ADDED_V2: &str = r#"
@@ -196,6 +197,33 @@ DELETE FROM setting WHERE key = 'pause-length';
 /// Version 5 to 6: a session may be cancelled (@session/cancelled-session).
 const MIGRATE_V5: &str = "ALTER TABLE session ADD COLUMN cancelled INTEGER NOT NULL DEFAULT 0;";
 
+/// Version 6 to 7: an agent session records the machine it runs on (@workspace/agent-record-kind);
+/// those recorded before have none, and count as this machine's.
+const MIGRATE_V6: &str = "ALTER TABLE agent_session ADD COLUMN machine TEXT;";
+
+/// The columns that hold a session id, so that a sync giving a session another id
+/// (@sync/merge-ids) moves what refers to it: (table, column).
+pub const SESSION_ID_REFS: &[(&str, &str)] = &[("session", "parent")];
+
+/// For a merge of two machines' states (@sync/merge-one): at most one focus session active, one
+/// unit running and one pause lasting; of several, each but the one that started last ends when
+/// the next of them started. Returns how many it ended.
+pub fn one_at_a_time(c: &Connection) -> rusqlite::Result<usize> {
+    let mut ended = 0;
+    for (table, open) in [("session", "kind = 'focus' AND ended_at IS NULL"), ("unit", "ended_at IS NULL"), ("pause", "ended_at IS NULL")] {
+        let open: Vec<(i64, i64)> = {
+            let mut st = c.prepare(&format!("SELECT id, started_at FROM {table} WHERE {open} ORDER BY started_at, id"))?;
+            let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            rows.collect::<rusqlite::Result<_>>()?
+        };
+        for w in open.windows(2) {
+            c.execute(&format!("UPDATE {table} SET ended_at = ?1 WHERE id = ?2"), params![w[1].1, w[0].0])?;
+            ended += 1;
+        }
+    }
+    Ok(ended)
+}
+
 pub struct SqliteStore {
     conn: Connection,
 }
@@ -258,6 +286,7 @@ fn agent_row(r: &Row) -> rusqlite::Result<AgentSession> {
         folder: r.get(2)?,
         state: AgentState::parse(&state).unwrap_or(AgentState::Closed),
         since: r.get(4)?,
+        machine: r.get(5)?,
     })
 }
 
@@ -385,6 +414,9 @@ impl SqliteStore {
             if version < 6 {
                 tx.execute_batch(MIGRATE_V5).q()?;
             }
+            if version < 7 {
+                tx.execute_batch(MIGRATE_V6).q()?;
+            }
             tx.pragma_update(None, "user_version", VERSION).q()?;
             tx.commit().q()?;
             conn.execute_batch("PRAGMA foreign_keys = ON;").q()?;
@@ -431,14 +463,14 @@ impl Store for SqliteStore {
             }
             if let Some(a) = &s.agent {
                 c.execute(
-                    "INSERT OR IGNORE INTO agent_session (id, kind, folder, state, since) VALUES (?1, ?2, ?3, 'working', ?4)",
-                    params![a.session, a.kind, s.folder, at],
+                    "INSERT OR IGNORE INTO agent_session (id, kind, folder, state, since, machine) VALUES (?1, ?2, ?3, 'working', ?4, ?5)",
+                    params![a.session, a.kind, s.folder, at, a.machine],
                 )
                 .q()?;
             }
             c.execute(
                 "INSERT INTO session (id, kind, parent, domain, project, task, folder, branch, agent_session, goal, started_at) \
-                 VALUES ((SELECT count(*) + 1 FROM session), ?1, ?2, (SELECT domain FROM project WHERE name = ?3), ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                 VALUES ((SELECT COALESCE(MAX(id), 0) + 1 FROM session), ?1, ?2, (SELECT domain FROM project WHERE name = ?3), ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
                 params![
                     s.kind.name(),
                     s.parent,
@@ -648,7 +680,7 @@ impl Store for SqliteStore {
     }
 
     fn agent(&self, id: &str) -> Result<Option<AgentSession>> {
-        self.conn.query_row("SELECT id, kind, folder, state, since FROM agent_session WHERE id = ?1", [id], agent_row).optional().q()
+        self.conn.query_row("SELECT id, kind, folder, state, since, machine FROM agent_session WHERE id = ?1", [id], agent_row).optional().q()
     }
 
     fn set_agent_state(&self, id: &str, state: AgentState, at: Ts) -> Result<bool> {
@@ -953,6 +985,41 @@ CREATE TABLE setting (
         let _ = std::fs::remove_file(&path);
     }
 
+    #[test]
+    fn a_version_6_database_records_no_machine_for_its_agent_sessions() {
+        let path = scratch("v6");
+        {
+            let c = Connection::open(&path).unwrap();
+            c.execute_batch(&SCHEMA.replace(",\n    machine     TEXT\n", "\n")).unwrap();
+            c.pragma_update(None, "application_id", APP_ID).unwrap();
+            c.pragma_update(None, "user_version", 6).unwrap();
+            c.execute_batch("INSERT INTO agent_session (id, kind, state, since) VALUES ('a', 'claude', 'waiting', 5);").unwrap();
+        }
+        let s = SqliteStore::open(&path).unwrap();
+        let a = s.agent("a").unwrap().unwrap();
+        assert_eq!((a.state, a.machine), (AgentState::Waiting, None));
+        drop(s);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn one_of_each_stays_open_the_last_started() {
+        let s = SqliteStore::open_in_memory().unwrap();
+        s.conn
+            .execute_batch(
+                "INSERT INTO session (id, kind, goal, started_at) VALUES (1, 'focus', 'a', 300), (2, 'focus', 'b', 100), (3, 'background', 'c', 50), (4, 'focus', 'd', 200);
+                 INSERT INTO unit (id, started_at) VALUES (1, 100), (2, 300);",
+            )
+            .unwrap();
+        assert_eq!(one_at_a_time(&s.conn).unwrap(), 3);
+        let ends: Vec<(i64, Option<i64>)> = {
+            let mut st = s.conn.prepare("SELECT id, ended_at FROM session ORDER BY id").unwrap();
+            st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().map(|r| r.unwrap()).collect()
+        };
+        assert_eq!(ends, [(1, None), (2, Some(200)), (3, None), (4, Some(300))]);
+        assert_eq!(s.running_unit().unwrap().map(|u| u.started_at), Some(300));
+    }
+
     /// The pause table version 5 added, as the current schema writes it.
     const PAUSE_TABLE: &str = "CREATE TABLE pause (
     id          INTEGER PRIMARY KEY,
@@ -967,7 +1034,7 @@ CREATE INDEX pause_started ON pause(started_at);
         let path = scratch("v4");
         {
             let c = Connection::open(&path).unwrap();
-            let v4 = SCHEMA.replace("break_extension", "pause_extension").replace(PAUSE_TABLE, "").replace("    cancelled   INTEGER NOT NULL DEFAULT 0,\n", "");
+            let v4 = SCHEMA.replace("break_extension", "pause_extension").replace(PAUSE_TABLE, "").replace("    cancelled   INTEGER NOT NULL DEFAULT 0,\n", "").replace(",\n    machine     TEXT\n", "\n");
             assert!(!v4.contains("break") && !v4.contains("TABLE pause"), "{v4}");
             c.execute_batch(&v4).unwrap();
             c.pragma_update(None, "application_id", APP_ID).unwrap();

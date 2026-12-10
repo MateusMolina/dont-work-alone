@@ -142,20 +142,27 @@ fn visible_sessions(st: &StatusView) -> Vec<SessionRow<'_>> {
     rows
 }
 
-/// Formats an agent's state for a session line (@tui/pane-sessions).
-pub fn agent_label(agent: Option<&AgentSession>, now: Ts) -> String {
+/// Formats an agent's state for a session line, with the machine it runs on when that is
+/// another than `here` (@tui/pane-sessions).
+pub fn agent_label(agent: Option<&AgentSession>, now: Ts, here: Option<&str>) -> String {
     match agent {
         None => "no agent".into(),
-        Some(a) => match a.state {
-            AgentState::Working => "working".into(),
-            AgentState::Waiting => format!("waiting {}m", (now - a.since).max(0) / 60),
-            AgentState::Closed => "closed".into(),
-        },
+        Some(a) => {
+            let state = match a.state {
+                AgentState::Working => "working".into(),
+                AgentState::Waiting => format!("waiting {}m", (now - a.since).max(0) / 60),
+                AgentState::Closed => "closed".into(),
+            };
+            match a.machine.as_deref().filter(|m| Some(*m) != here) {
+                Some(m) => format!("{state} on {m}"),
+                None => state,
+            }
+        }
     }
 }
 
 /// Renders one line of @tui/pane-sessions.
-pub fn session_line(session: &Session, agent: Option<&AgentSession>, timer: Option<&str>, now: Ts) -> String {
+pub fn session_line(session: &Session, agent: Option<&AgentSession>, timer: Option<&str>, now: Ts, here: Option<&str>) -> String {
     let mut parts = vec![format!("#{}", session.id)];
     if let Some(t) = timer {
         parts.push(t.to_string());
@@ -164,7 +171,7 @@ pub fn session_line(session: &Session, agent: Option<&AgentSession>, timer: Opti
     if let Some(p) = &session.project {
         parts.push(p.clone());
     }
-    parts.push(agent_label(agent, now));
+    parts.push(agent_label(agent, now, here));
     parts.join(" · ")
 }
 
@@ -278,27 +285,13 @@ impl App {
         self.sel_session = Some(ids[next]);
     }
 
-    /// Sync asks whether to take over from another machine.
-    fn sync_asks(&self) -> bool {
-        self.sync.as_ref().is_some_and(|l| matches!(l.state(), State::Ask { .. }))
-    }
-
     /// The splash to show now (@tui/splash-due, @tui/splash-over): never while the pane asks
     /// something, nor one closed in it (@tui/splash-hold).
     fn splash(&self) -> Option<Splash> {
-        if self.ask.is_some() || self.sync_asks() {
+        if self.ask.is_some() {
             return None;
         }
         Splash::of(self.status.as_ref()?).filter(|s| self.closed != Some(*s))
-    }
-
-    /// @tui/pane-fail: until sync has checked the remote, the pane can't write the state yet.
-    fn can_write(&mut self) -> bool {
-        if self.sync.as_ref().is_some_and(|l| l.state().blocks_writes()) {
-            self.flash = "✗ waiting for sync to check the remote…".into();
-            return false;
-        }
-        true
     }
 
     fn submit(&mut self, ask: Ask, text: String) {
@@ -389,9 +382,16 @@ impl App {
         }
     }
 
-    /// @tui/pane-key-order: an answer, then the take-over question, then a splash, then the
-    /// menu's keys while it is open, then the pane's.
+    /// @tui/pane-key-order: Ctrl+C, then an answer, then a key held with Ctrl or Alt (nothing),
+    /// then a splash, then the menu's keys while it is open, then the pane's.
     fn on_key(&mut self, code: KeyCode, mods: KeyModifiers) {
+        // @tui/pane-quit: in raw mode Ctrl+C is a key like any other, not a signal.
+        if code == KeyCode::Char('c') && mods.contains(KeyModifiers::CONTROL) {
+            self.quit = true;
+            return;
+        }
+        // AltGr comes as Ctrl+Alt on Windows: it types characters such as `@` on many layouts.
+        let alt_gr = mods.contains(KeyModifiers::CONTROL | KeyModifiers::ALT);
         if let Some((ask, mut text)) = self.ask.take() {
             match code {
                 KeyCode::Esc => self.flash.clear(),
@@ -400,7 +400,7 @@ impl App {
                     text.pop();
                     self.ask = Some((ask, text));
                 }
-                KeyCode::Char(c) if !mods.contains(KeyModifiers::CONTROL) => {
+                KeyCode::Char(c) if alt_gr || !mods.contains(KeyModifiers::CONTROL) => {
                     text.push(c);
                     self.ask = Some((ask, text));
                 }
@@ -408,12 +408,7 @@ impl App {
             }
             return;
         }
-        if let (true, Some(live)) = (self.sync_asks(), &self.sync) {
-            match code {
-                KeyCode::Char('y' | 'Y') => live.answer(true),
-                KeyCode::Char('n' | 'N' | 'q') | KeyCode::Esc => live.answer(false),
-                _ => {}
-            }
+        if mods.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) {
             return;
         }
         if let Some(s) = self.splash() {
@@ -450,9 +445,9 @@ impl App {
             // @tui/pane-go, @tui/pane-no-line
             KeyCode::Enter => self.go_selected(),
             // @tui/pane-start
-            KeyCode::Char('s') if !has_focus && self.can_write() => self.ask = Some((Ask::StartGoal, String::new())),
+            KeyCode::Char('s') if !has_focus => self.ask = Some((Ask::StartGoal, String::new())),
             // @tui/pane-delegate
-            KeyCode::Char('b') if self.can_write() => self.ask = Some((Ask::DelegateGoal, String::new())),
+            KeyCode::Char('b') => self.ask = Some((Ask::DelegateGoal, String::new())),
             // @tui/pane-move, @tui/pane-no-line
             KeyCode::Char('m') => self.ask_move(),
             // @tui/pane-end-session, @tui/pane-no-line
@@ -469,10 +464,10 @@ impl App {
             // @tui/pane-extend
             KeyCode::Char('+' | '=') => self.extend(STEP),
             KeyCode::Char('-') => self.extend(-STEP),
-            KeyCode::Char('r') if self.status.as_ref().is_some_and(|s| !s.awaiting_result.is_empty()) && self.can_write() => {
+            KeyCode::Char('r') if self.status.as_ref().is_some_and(|s| !s.awaiting_result.is_empty()) => {
                 self.ask = Some((Ask::Result, String::new()))
             }
-            KeyCode::Char('z') if self.can_write() => {
+            KeyCode::Char('z') => {
                 let quiet = self.status.as_ref().is_some_and(|s| s.quiet_until.is_some());
                 let r = self.svc.set_quiet(if quiet { None } else { Some(60) });
                 self.done(r, |u| match u {
@@ -496,9 +491,7 @@ impl App {
         let Some((parent, parent_project)) = self.selected_session().map(|s| (s.id, s.project.clone())) else {
             return;
         };
-        if self.can_write() {
-            self.ask = Some((Ask::MoveGoal { parent, parent_project }, String::new()));
-        }
+        self.ask = Some((Ask::MoveGoal { parent, parent_project }, String::new()));
     }
 
     /// @tui/pane-end-session, @tui/pane-no-line: only for a background session.
@@ -506,72 +499,56 @@ impl App {
         let Some(id) = self.selected_session().filter(|s| s.kind == Kind::Background).map(|s| s.id) else {
             return;
         };
-        if self.can_write() {
-            self.ask = Some((Ask::EndSession { id }, String::new()));
-        }
+        self.ask = Some((Ask::EndSession { id }, String::new()));
     }
 
     /// @tui/pane-cancel, @tui/pane-no-line: the session of the selected line, of either kind.
     fn cancel_selected(&mut self) {
         let Some(id) = self.selected_session().map(|s| s.id) else { return };
-        if self.can_write() {
-            let r = self.svc.cancel(Some(id));
-            self.done(r, |s| format!("cancelled session {}: {}", s.id, s.goal));
-        }
+        let r = self.svc.cancel(Some(id));
+        self.done(r, |s| format!("cancelled session {}: {}", s.id, s.goal));
     }
 
     /// @tui/pane-keys: `Space` while a unit runs
     fn stop_unit(&mut self) {
-        if self.can_write() {
-            let r = self.svc.stop_unit();
-            self.done(r, |(_, length)| format!("focus unit ended after {} min: take a break", length / 60));
-        }
+        let r = self.svc.stop_unit();
+        self.done(r, |(_, length)| format!("focus unit ended after {} min: take a break", length / 60));
     }
 
     /// @tui/pane-pause: `p` while the pane shows nothing paused
     fn pause(&mut self) {
-        if self.can_write() {
-            let r = self.svc.pause();
-            self.done(r, |p| match p {
-                Pausing::Break(_) => "break paused: p goes on".into(),
-                _ => "focus unit paused: p goes on".into(),
-            });
-        }
+        let r = self.svc.pause();
+        self.done(r, |p| match p {
+            Pausing::Break(_) => "break paused: p goes on".into(),
+            _ => "focus unit paused: p goes on".into(),
+        });
     }
 
     /// @tui/pane-pause: `p` while the pane shows the unit or the break paused
     fn resume(&mut self) {
-        if self.can_write() {
-            let (r, now) = (self.svc.resume(), self.svc.now());
-            self.done(r, |p| format!("resumed after a pause of {} min", p.length(now) / 60));
-        }
+        let (r, now) = (self.svc.resume(), self.svc.now());
+        self.done(r, |p| format!("resumed after a pause of {} min", p.length(now) / 60));
     }
 
     /// @tui/pane-keys: `Space` while none runs
     fn start_unit(&mut self) {
-        if self.can_write() {
-            let r = self.svc.start_unit();
-            self.done(r, |_| "focus unit started".into());
-        }
+        let r = self.svc.start_unit();
+        self.done(r, |_| "focus unit started".into());
     }
 
     /// @tui/pane-keys: `e` asks for the result (@session/end-result), empty for none.
     fn ask_end_focus(&mut self) {
-        if self.can_write() {
-            self.ask = Some((Ask::EndFocus, String::new()));
-        }
+        self.ask = Some((Ask::EndFocus, String::new()));
     }
 
     /// @tui/pane-extend: the running unit, or the break, `minutes` more or fewer.
     fn extend(&mut self, minutes: i64) {
-        if self.can_write() {
-            let r = self.svc.extend(&minutes.to_string());
-            let more = if minutes > 0 { "more" } else { "less" };
-            self.done(r, |e| match e {
-                Extended::Break(_) => format!("break: {} min {more}", minutes.abs()),
-                _ => format!("focus unit: {} min {more}", minutes.abs()),
-            });
-        }
+        let r = self.svc.extend(&minutes.to_string());
+        let more = if minutes > 0 { "more" } else { "less" };
+        self.done(r, |e| match e {
+            Extended::Break(_) => format!("break: {} min {more}", minutes.abs()),
+            _ => format!("focus unit: {} min {more}", minutes.abs()),
+        });
     }
 
     /// @tui/menu-target-keys: today's target of the selected daily domain, one up or down.
@@ -583,18 +560,13 @@ impl App {
             (false, Some(t)) if t > 0 => t - 1,
             (false, _) => return,
         };
-        if self.can_write() {
-            let r = self.svc.set_target(&domain, &n.to_string(), true);
-            self.done(r, |n| format!("{domain}: {n} focus units today"));
-        }
+        let r = self.svc.set_target(&domain, &n.to_string(), true);
+        self.done(r, |n| format!("{domain}: {n} focus units today"));
     }
 
     /// @tui/menu-project: the active focus session's project, or the pane's folder's, into the
     /// domain given, the selected one offered.
     fn ask_domain(&mut self) {
-        if !self.can_write() {
-            return;
-        }
         let project = match self.focus() {
             Some(f) => f.session.project.clone(),
             None => place::current_project(),
@@ -697,7 +669,7 @@ fn draw(f: &mut Frame, app: &App) {
                 lines.push(Line::raw(""));
             }
             for row in rows {
-                let text = session_line(row.session, row.agent, row.timer.as_deref(), now);
+                let text = session_line(row.session, row.agent, row.timer.as_deref(), now, app.svc.machine());
                 let selected = !app.menu && app.sel_session == Some(row.session.id);
                 let style = if selected {
                     Style::default().fg(Color::Black).bg(ACCENT)
@@ -725,16 +697,8 @@ fn draw(f: &mut Frame, app: &App) {
     if let Some(s) = app.sync.as_ref().map(|l| l.state()) {
         match s {
             State::Trouble(e) => lines.push(Line::from(Span::styled(format!("sync: {e}"), dim))),
-            State::Checking => lines.push(Line::from(Span::styled("sync: checking…", dim))),
-            State::Ask { machine, since, last } => {
-                let last = last.map(|t| format!(", last sync {}", crate::sync::when(t))).unwrap_or_default();
-                lines.push(Line::raw(""));
-                lines.push(Line::from(Span::styled(
-                    format!("{machine} has dwa open (since {}{last}). Take over? y/n", crate::sync::when(since)),
-                    Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD),
-                )));
-            }
-            _ => {}
+            State::Failed(e) => lines.push(Line::from(Span::styled(format!("sync stopped: {e}"), Style::default().fg(Color::Yellow)))),
+            State::Ok => {}
         }
     }
     let title = app.status.as_ref().map(status::render).unwrap_or_default();
@@ -742,7 +706,7 @@ fn draw(f: &mut Frame, app: &App) {
         Paragraph::new(lines).wrap(Wrap { trim: false }).block(Block::bordered().title(" dwa ").title_bottom(Line::from(Span::styled(title, dim)))),
         main,
     );
-    if app.menu && !app.sync_asks() {
+    if app.menu {
         draw_menu(f, app, main);
     }
     f.render_widget(Paragraph::new(app.flash.clone()), flash);
@@ -756,9 +720,6 @@ fn draw(f: &mut Frame, app: &App) {
 fn help(app: &App) -> String {
     if app.ask.is_some() {
         return "Enter accept · Esc cancel".into();
-    }
-    if app.sync_asks() {
-        return "y take over · n leave it open there".into();
     }
     let mut keys: Vec<&str> = Vec::new();
     if app.menu {
@@ -903,15 +864,14 @@ pub fn run(svc: Svc, sync: Option<Live>) -> (Result<()>, Option<Live>) {
     let mut last_tick = app.svc.now();
     let result = (|| -> Result<()> {
         while !app.quit {
-            if let Some(s) = app.sync.as_ref().map(|l| l.state()) {
-                if s.last() {
-                    break;
-                }
+            // What a merge did that the person should know (@sync/merge-ids-move, @sync/merge-clash).
+            if let Some(n) = app.sync.as_ref().map(|l| l.take_notes()).and_then(|n| n.into_iter().last()) {
+                app.flash = format!("sync: {n}");
             }
             if app.last_read.elapsed() >= Duration::from_secs(1) {
                 let now = app.svc.now();
                 if now - last_tick > 120 {
-                    // The computer slept: check the remote before writing.
+                    // The machine slept: sync now (@sync/sync-pane).
                     if let Some(l) = &app.sync {
                         l.woke();
                     }
@@ -1056,6 +1016,52 @@ mod tests {
 
     fn unit_extension(app: &App) -> i64 {
         app.focus().and_then(|f| f.running).map(|r| r.unit.extension).unwrap()
+    }
+
+    /// @tui/pane-quit, @tui/pane-key-order: in raw mode Ctrl+C reaches the pane as `c` with
+    /// Ctrl held; it closes the pane, where it used to cancel the selected session.
+    #[test]
+    fn ctrl_c_closes_the_pane_and_other_held_keys_do_nothing() {
+        let (mut app, _clock) = pane();
+        start(&mut app);
+        for c in ['u', 'e', 'x', 'm', 'd', ' '] {
+            app.on_key(KeyCode::Char(c), KeyModifiers::CONTROL);
+        }
+        for c in ['u', 'e', 'x', 'c', 'm', 'd', ' '] {
+            app.on_key(KeyCode::Char(c), KeyModifiers::ALT);
+        }
+        app.read();
+        assert!(!app.quit && app.ask.is_none() && !app.menu);
+        assert!(app.focus().is_some_and(|f| f.running.is_some()), "the focus session and its unit are as they were");
+
+        // While the pane asks something, Ctrl+C still closes it, and AltGr (Ctrl+Alt) types.
+        key(&mut app, 'e');
+        app.on_key(KeyCode::Char('@'), KeyModifiers::CONTROL | KeyModifiers::ALT);
+        assert_eq!(app.ask.as_ref().map(|(_, t)| t.as_str()), Some("@"));
+        app.on_key(KeyCode::Char('c'), KeyModifiers::CONTROL);
+        assert!(app.quit);
+        app.read();
+        assert!(app.focus().is_some(), "closing changed nothing");
+
+        let (mut app, _clock) = pane();
+        key(&mut app, 'q');
+        assert!(app.quit);
+    }
+
+    /// @tui/pane-sessions: an agent recorded on another machine shows that machine.
+    #[test]
+    fn an_agent_on_another_machine_shows_where() {
+        let a = |machine: Option<&str>| AgentSession {
+            id: "a".into(),
+            kind: "claude".into(),
+            folder: None,
+            state: AgentState::Waiting,
+            since: 0,
+            machine: machine.map(str::to_string),
+        };
+        assert_eq!(agent_label(Some(&a(Some("laptop"))), 120, Some("desktop")), "waiting 2m on laptop");
+        assert_eq!(agent_label(Some(&a(Some("desktop"))), 120, Some("desktop")), "waiting 2m");
+        assert_eq!(agent_label(Some(&a(None)), 120, Some("desktop")), "waiting 2m");
     }
 
     #[test]
@@ -1217,8 +1223,8 @@ mod tests {
         let st = app.status.as_ref().unwrap();
         let rows = visible_sessions(st);
         assert_eq!(rows.len(), 2);
-        assert!(session_line(rows[0].session, rows[0].agent, rows[0].timer.as_deref(), app.svc.now()).contains("no agent"));
-        assert!(session_line(rows[1].session, rows[1].agent, rows[1].timer.as_deref(), app.svc.now()).contains("waiting 7m"));
+        assert!(session_line(rows[0].session, rows[0].agent, rows[0].timer.as_deref(), app.svc.now(), None).contains("no agent"));
+        assert!(session_line(rows[1].session, rows[1].agent, rows[1].timer.as_deref(), app.svc.now(), None).contains("waiting 7m"));
 
         // A break hides background lines and resets selection to focus (@tui/pane-sessions, @tui/pane-select).
         key(&mut app, 'u');
@@ -1263,7 +1269,7 @@ mod tests {
         assert!(r.paused.is_some(), "{}", app.flash);
         let line = |app: &App| {
             let rows = visible_sessions(app.status.as_ref().unwrap());
-            session_line(rows[0].session, rows[0].agent, rows[0].timer.as_deref(), app.svc.now())
+            session_line(rows[0].session, rows[0].agent, rows[0].timer.as_deref(), app.svc.now(), None)
         };
         later(&mut app, &clock, 30);
         assert!(line(&app).contains("⏸ 20:00 paused"), "{}", line(&app));

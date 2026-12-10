@@ -25,13 +25,16 @@ fn key_of(c: &ConfigCmd) -> Option<&str> {
     }
 }
 
-/// `data_dir` is kept in this machine's config file, not in the state, and is handled
-/// before the state is opened.
+/// `data_dir` and `machine` are kept in this machine's config file, not in the state, and are
+/// handled before the state is opened.
 pub fn is_machine_config(c: &ConfigCmd) -> bool {
-    key_of(c) == Some(paths::DATA_DIR_KEY)
+    matches!(key_of(c), Some(k) if k == paths::DATA_DIR_KEY || k == crate::sync::MACHINE_KEY)
 }
 
 pub fn machine_config(c: ConfigCmd) -> Result<()> {
+    if key_of(&c) == Some(crate::sync::MACHINE_KEY) {
+        return machine_name(c);
+    }
     if crate::isolated() {
         bail!("{} is set: the state is in that folder, and data_dir doesn't apply", crate::HOME_ENV);
     }
@@ -124,12 +127,20 @@ pub fn delegate(
 }
 
 /// Shows the multiplexer window of `id` (or the active focus session), resuming its agent in a
-/// new window when no marked window exists (@workspace/go, @workspace/go-resume, @workspace/go-fail).
+/// new window when no marked window exists and it runs on this machine (@workspace/go,
+/// @workspace/go-resume, @workspace/go-elsewhere, @workspace/go-fail).
 pub fn go(svc: &Svc, id: Option<Id>) -> Result<Session> {
     let (session, agent) = svc.go_target(id)?;
     let win = match mux::find_window(&agent.id) {
         Some(w) => w,
         None => {
+            if let Some(m) = agent.machine.as_deref().filter(|m| Some(*m) != svc.machine()) {
+                bail!(
+                    "the agent of session {} runs on {m}: go there to look at it, or end it from here (`dwa end --session {} --cancel`, or with a result)",
+                    session.id,
+                    session.id
+                );
+            }
             let template = svc.agent_template(&agent.kind, false)?;
             let cmd = mux::fill(&template, &agent.id, None, None);
             let folder = match agent.folder {
@@ -141,6 +152,28 @@ pub fn go(svc: &Svc, id: Option<Id>) -> Result<Session> {
     };
     mux::show(&win)?;
     Ok(session)
+}
+
+/// `dwa config get|set|unset machine` (@sync/machine-name-default).
+fn machine_name(c: ConfigCmd) -> Result<()> {
+    let file = paths::config_file()?;
+    let key = crate::sync::MACHINE_KEY;
+    match c {
+        ConfigCmd::Get { .. } => println!("{}", crate::sync::machine()),
+        ConfigCmd::Set { value, .. } => {
+            let name = value.trim();
+            if name.is_empty() || name.contains(['\n', '\r', ':']) {
+                bail!("a machine name is one line, with no `:`");
+            }
+            paths::write_value(&file, key, Some(name))?;
+            println!("this machine is {name}");
+        }
+        ConfigCmd::Unset { .. } => {
+            paths::write_value(&file, key, None)?;
+            println!("this machine is {} (its host name)", crate::sync::host_name());
+        }
+    }
+    Ok(())
 }
 
 pub fn run(svc: &Svc, cmd: Cmd) -> Result<()> {

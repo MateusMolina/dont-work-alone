@@ -83,8 +83,11 @@ pub fn default_dir() -> Result<PathBuf> {
     Ok(project_dirs()?.data_dir().to_path_buf())
 }
 
-/// This machine's config file (`DWA_CONFIG` overrides it).
+/// This machine's config file (`DWA_CONFIG` overrides it); with `DWA_HOME` set, in that folder.
 pub fn config_file() -> Result<PathBuf> {
+    if let Some(home) = std::env::var_os(crate::HOME_ENV).filter(|v| !v.is_empty()) {
+        return Ok(PathBuf::from(home).join(CONFIG_FILE));
+    }
     if let Some(p) = std::env::var_os(CONFIG_ENV) {
         return Ok(PathBuf::from(p));
     }

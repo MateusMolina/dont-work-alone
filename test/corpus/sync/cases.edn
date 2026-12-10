@@ -1,0 +1,131 @@
+;; Two machines are two states (:home "laptop", :home "desktop") syncing through one bare
+;; repository below the case's root. With DWA_HOME set, a command syncs after writing in line,
+;; so each step sees what the steps before it sent.
+{:repos {"remote.git" {:bare true}}
+ :cases
+ [{:name "init-sends-this-machines-state-and-takes-the-repos"
+   :satisfy [sync/sync-init sync/machine-name-default]
+   :steps [{:home "laptop" :run ["config" "set" "machine" "laptop"]}
+           {:home "laptop" :run ["config" "get" "machine"] :out-has "laptop"}
+           {:home "laptop" :at "2026-12-03T09:00:00Z" :run ["start" "--goal" "One"]}
+           {:home "laptop" :run ["sync" "init" "{root}/remote.git"] :out-has "pushed"}
+           {:home "desktop" :run ["config" "set" "machine" "desktop"]}
+           {:home "desktop" :run ["sync" "init" "{root}/remote.git"] :out-has "brought in"}
+           {:home "desktop" :run ["status" "--json"] :json-has {"focus" {"id" 1 "goal" "One"}}}
+           {:home "desktop" :run ["config" "unset" "machine"]}
+           {:home "desktop" :run ["config" "get" "machine"]}]}
+
+  {:name "init-asks-which-to-keep-when-both-have-sessions"
+   :satisfy [sync/sync-init-both]
+   :steps [{:home "laptop" :at "2026-12-03T09:00:00Z" :run ["start" "--goal" "Laptop's"]}
+           {:home "laptop" :run ["sync" "init" "{root}/remote.git"]}
+           {:home "desktop" :run ["start" "--goal" "Desktop's"]}
+           {:home "desktop" :run ["sync" "init" "{root}/remote.git"] :exit :fail :err-has "--keep"}
+           {:home "desktop" :run ["status" "--json"] :json-has {"focus" {"goal" "Desktop's"}}}
+           {:home "desktop" :run ["sync" "init" "{root}/remote.git" "--keep" "remote"]}
+           {:home "desktop" :run ["status" "--json"] :json-has {"focus" {"goal" "Laptop's"}}}
+           {:home "other" :run ["start" "--goal" "Other's"]}
+           {:home "other" :run ["sync" "init" "{root}/remote.git" "--keep" "local"]}
+           {:home "laptop" :run ["sync"]}
+           {:home "laptop" :run ["status" "--json"] :json-has {"focus" {"goal" "Other's"}}}]}
+
+  {:name "init-fails-unreachable-or-twice"
+   :satisfy [sync/sync-init-fail]
+   :steps [{:at "2026-12-03T09:00:00Z" :run ["start" "--goal" "G"]}
+           {:run ["sync" "init" "{root}/missing.git"] :exit :fail :err? true}
+           {:run ["sync" "status"] :exit :fail :err? true}
+           {:run ["status" "--json"] :json-has {"focus" {"goal" "G"}}}
+           {:run ["sync" "init" "{root}/remote.git"]}
+           {:run ["sync" "init" "{root}/remote.git"] :exit :fail :err-has "already"}
+           {:run ["sync" "status"] :out-has "remote.git"}]}
+
+  {:name "status-then-off"
+   :satisfy [sync/sync-status sync/sync-off]
+   :steps [{:run ["config" "set" "machine" "laptop"]}
+           {:at "2026-12-03T09:00:00Z" :run ["start" "--goal" "G"]}
+           {:run ["sync" "init" "{root}/remote.git"]}
+           {:run ["sync" "status"] :out-has "machine     laptop"}
+           {:run ["sync" "status"] :out-has "with laptop's change"}
+           {:run ["sync" "status"] :out-has "all sent"}
+           {:run ["sync" "off"] :out-has "sync is off"}
+           {:run ["sync" "status"] :exit :fail :err? true}
+           {:run ["status" "--json"] :json-has {"focus" {"goal" "G"}}}
+           {:home "desktop" :run ["sync" "init" "{root}/remote.git"]}
+           {:home "desktop" :run ["status" "--json"] :json-has {"focus" {"goal" "G"}}}]}
+
+  {:name "work-on-two-machines-comes-together"
+   :satisfy [sync/merge-keep sync/sync-before-write sync/sync-after-write sync/sync-now]
+   :steps [{:home "laptop" :at "2026-12-03T09:00:00Z" :run ["start" "--goal" "One" "--project" "p"]}
+           {:home "laptop" :run ["sync" "init" "{root}/remote.git"]}
+           {:home "desktop" :run ["sync" "init" "{root}/remote.git"]}
+           ;; The laptop ends the unit; the desktop, writing next, brings that in first and adds its own.
+           {:home "laptop" :at "2026-12-03T09:40:00Z" :run ["stop"]}
+           {:home "desktop" :at "2026-12-03T09:41:00Z" :run ["project" "p" "--domain" "work"]}
+           {:home "desktop" :run ["status" "--json"] :json-has {"focus" {"unit" nil "domain" "work"}}}
+           {:home "laptop" :run ["sync"] :out-has "brought in"}
+           {:home "laptop" :run ["status" "--json"] :json-has {"focus" {"unit" nil "domain" "work"}}}
+           {:home "laptop" :run ["sync"] :out-has "already in sync"}]}
+
+  {:name "offline-commands-work-and-a-clash-keeps-this-machines"
+   :satisfy [sync/sync-offline sync/merge-clash sync/sync-now]
+   :steps [{:home "laptop" :run ["config" "set" "due-length" "45"]}
+           {:home "laptop" :run ["sync" "init" "{root}/remote.git"]}
+           {:home "desktop" :run ["sync" "init" "{root}/remote.git"]}
+           {:mv ["remote.git" "away.git"]}
+           {:home "laptop" :run ["config" "set" "due-length" "50"]}
+           {:home "desktop" :run ["config" "set" "due-length" "40"]}
+           {:home "desktop" :run ["config" "set" "break-length" "5"]}
+           {:home "laptop" :run ["sync"] :exit :fail :err? true}
+           {:mv ["away.git" "remote.git"]}
+           {:home "laptop" :run ["sync"] :out-has "sent"}
+           {:home "desktop" :run ["sync"] :out-has "kept this machine's"}
+           {:home "desktop" :run ["config" "get" "due-length"] :out-has "40"}
+           {:home "laptop" :run ["sync"]}
+           {:home "laptop" :run ["config" "get" "due-length"] :out-has "40"}
+           {:home "laptop" :run ["config" "get" "break-length"] :out-has "5"}]}
+
+  {:name "sessions-started-on-both-are-all-kept"
+   :satisfy [sync/merge-added sync/merge-ids-keep sync/merge-ids-move sync/merge-one session/session-id-next]
+   :steps [{:home "laptop" :at "2026-12-03T09:00:00Z" :run ["start" "--goal" "Shared"]}
+           {:home "laptop" :at "2026-12-03T09:30:00Z" :run ["end" "--cancel"]}
+           {:home "laptop" :run ["sync" "init" "{root}/remote.git"]}
+           {:home "desktop" :run ["sync" "init" "{root}/remote.git"]}
+           {:mv ["remote.git" "away.git"]}
+           {:home "laptop" :at "2026-12-03T10:00:00Z" :run ["start" "--goal" "Laptop"] :out-has "2"}
+           {:home "desktop" :at "2026-12-03T10:30:00Z" :run ["start" "--goal" "Desktop"] :out-has "2"}
+           {:mv ["away.git" "remote.git"]}
+           {:home "laptop" :run ["sync"]}
+           ;; The desktop's session 2 moves to 3; the laptop's, started first, ends when it started.
+           {:home "desktop" :at "2026-12-03T10:40:00Z" :run ["sync"] :out-has "session 2 is session 3 now"}
+           {:home "desktop" :run ["status" "--json"]
+            :json-has {"focus" {"id" 3 "goal" "Desktop" "unit" {"minutes" 10}} "awaiting_result" [{"id" 2 "goal" "Laptop"}]}}
+           {:home "laptop" :run ["sync"]}
+           {:home "laptop" :run ["status" "--json"]
+            :json-has {"focus" {"id" 3 "goal" "Desktop" "unit" {"minutes" 10}} "awaiting_result" [{"id" 2 "goal" "Laptop"}]}}
+           {:home "laptop" :run ["delegate" "--goal" "Next" "--no-agent"] :out-has "4"}]}
+
+  {:name "an-agents-report-waits-for-the-next-sync"
+   :satisfy [sync/sync-before-write sync/sync-after-write]
+   :steps [{:home "laptop" :at "2026-12-03T09:00:00Z" :run ["start" "--goal" "G" "--agent-session" "ag-1"]}
+           {:home "laptop" :run ["sync" "init" "{root}/remote.git"]}
+           {:home "desktop" :run ["sync" "init" "{root}/remote.git"]}
+           {:home "laptop" :at "2026-12-03T09:10:00Z" :run ["agent" "waiting" "--agent-session" "ag-1"]}
+           {:home "desktop" :run ["sync"] :out-has "already in sync"}
+           {:home "desktop" :run ["status" "--json"] :json-has {"focus" {"agent" {"state" "working"}}}}
+           {:home "laptop" :run ["sync"] :out-has "sent"}
+           {:home "desktop" :run ["sync"]}
+           {:home "desktop" :run ["status" "--json"] :json-has {"focus" {"agent" {"state" "waiting"}}}}]}
+
+  {:name "an-agent-on-another-machine-is-not-resumed-here"
+   :satisfy [workspace/go-elsewhere workspace/agent-record-kind status/status-session]
+   :steps [{:home "laptop" :run ["config" "set" "machine" "laptop"]}
+           {:home "laptop" :at "2026-12-03T09:00:00Z" :run ["delegate" "--goal" "BG" "--agent-session" "ag-1"]}
+           {:home "laptop" :run ["status" "--json"] :out-has "\"machine\":\"laptop\""}
+           {:home "laptop" :run ["sync" "init" "{root}/remote.git"]}
+           {:home "desktop" :run ["config" "set" "machine" "desktop"]}
+           {:home "desktop" :run ["sync" "init" "{root}/remote.git"]}
+           {:home "desktop" :run ["go" "1"] :exit :fail :err-has "laptop"}
+           {:home "desktop" :run ["end" "--session" "1" "--cancel"]}
+           {:home "desktop" :run ["status" "--json"] :json-has {"background" []}}
+           {:home "laptop" :run ["sync"]}
+           {:home "laptop" :run ["status" "--json"] :json-has {"background" []}}]}]}

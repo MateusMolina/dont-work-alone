@@ -109,8 +109,9 @@ dwa ships none. `dwa status --json` gives everything one is built from: `focus`,
 ## Where the state lives
 
 One SQLite file (`dwa where`). `dwa config set data_dir <folder>` moves it for this machine;
-`DWA_HOME=<folder>` keeps everything in that folder and reads nothing else (the corpus uses it,
-with `DWA_NOW=<RFC 3339 time>` as the present).
+`DWA_HOME=<folder>` keeps everything in that folder, sync's mirror and the machine name
+included, and reads nothing else but its sync repo (the corpus uses it, with
+`DWA_NOW=<RFC 3339 time>` as the present).
 
 ### Sync through git
 
@@ -119,8 +120,12 @@ dwa sync init git@github.com:you/dwa-data.git   # first machine pushes, the next
 dwa sync status
 ```
 
-Use one machine at a time: if dwa is open on another one, dwa asks to take over. Conflicting
-changes are kept on both sides until `dwa sync resolve --keep local|remote`.
+Each machine works on its own copy (`spec/sync.medl`). A command that writes first brings in
+the repo's changes, then sends its own in the background; the pane syncs when it opens, after a
+change, once a minute and on wake-up. Changes made on two machines are merged field by field:
+both are kept, and when the same value changed on both, the machine syncing keeps its own (the
+other is in the repo's history). Nothing waits on dwa being closed, or reachable, elsewhere.
+`dwa config set machine <name>` names this machine (default: its host name).
 
 ## tmux / psmux
 

@@ -1,21 +1,18 @@
-//! The sync engine: a git mirror of the databases next to the live ones.
+//! The sync engine (spec/sync.medl): a git mirror of the database next to the live one.
 //!
-//! The mirror (`<data>/.sync`) is a clone of the user's repo, holding consistent snapshots of
-//! `dwa.db`, plus a `lease` file naming the machine with dwa open.
-//! The live databases are never touched by git. `refs/dwa/base` is the commit whose data the
-//! live databases last matched; every sync compares both sides against it:
+//! The mirror (`<data>/.sync`) is a clone of the user's repo holding consistent snapshots of
+//! `dwa.db`. Git never touches the live database. `refs/dwa/base` is the commit whose data
+//! this machine last brought in or sent: the base of the merge (@sync/base).
 //!
-//! | local changed | remote changed | what happens                                      |
-//! |---------------|----------------|---------------------------------------------------|
-//! | no            | no             | nothing (the lease may still change)              |
-//! | yes           | no             | snapshot, commit on top of the remote, push       |
-//! | no            | yes            | the remote's data replaces the live data          |
-//! | yes           | yes            | conflict: both kept, nothing overwritten          |
+//! A sync (@sync/sync): fetch; when the remote's data differs from the base's, merge the
+//! remote's edits into the live database (`merge`) and take the remote as the base; then,
+//! when the live data differs from the base, snapshot it in a commit on top of the remote and
+//! push it, without force. A push the remote refuses because it moved means fetching and
+//! merging again; a commit that didn't get out is made again by the next sync.
 //!
-//! "Changed" compares what the databases hold (see `db::content_hash`), not their bytes.
-//! Commits always go on top of the freshly fetched remote head and are pushed without force,
-//! so a commit that didn't get out is simply made again next time.
+//! No machine holds the data: the `lease` file earlier versions kept is removed.
 
+use super::merge::{self, Report};
 use super::{db, git::Git, lock};
 use anyhow::{anyhow, bail, Result};
 use std::cell::RefCell;
@@ -26,48 +23,12 @@ use std::time::Duration;
 pub const BRANCH: &str = "main";
 const REMOTE: &str = "refs/remotes/origin/main";
 const BASE: &str = "refs/dwa/base";
-const LEASE: &str = "lease";
-
-pub const BUSY: &str = "another dwa on this machine has the data open (another pane): \
-                        quit it or wait a moment, then try again";
-
-/// The machine that has dwa open, as recorded in the repo.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Lease {
-    pub machine: String,
-    pub since: i64,
-}
-
-impl Lease {
-    fn parse(text: &str) -> Option<Lease> {
-        let (mut machine, mut since) = (String::new(), 0);
-        for (k, v) in text.lines().filter_map(|l| l.split_once('=')) {
-            match k.trim() {
-                "machine" => machine = v.trim().to_string(),
-                "since" => since = v.trim().parse().unwrap_or(0),
-                _ => {}
-            }
-        }
-        (!machine.is_empty()).then_some(Lease { machine, since })
-    }
-
-    fn render(&self) -> String {
-        format!("# The machine with dwa open (written by dwa sync).\nmachine = {}\nsince = {}\n", self.machine, self.since)
-    }
-}
-
-/// What a sync does with the lease.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LeaseMode {
-    /// Take it, whoever holds it (after the user said yes).
-    Claim,
-    /// Keep it, or take it if it's free; stop if another machine holds it.
-    Hold,
-    /// Give it up.
-    Release,
-    /// Leave it alone; push nothing while another machine holds it.
-    Ignore,
-}
+/// What earlier versions named the machine with dwa open in; removed when found.
+const OLD_LEASE: &str = "lease";
+/// Network calls: long enough for a slow push of a big database...
+const NETWORK: Duration = Duration::from_secs(60);
+/// ...and for a command about to write (@sync/sync-before-write), short: offline, it goes on.
+const QUICK: Duration = Duration::from_secs(8);
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Commit {
@@ -77,22 +38,10 @@ pub struct Commit {
     pub at: i64,
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct Conflict {
-    pub remote: Commit,
-    /// The remote's versions of the databases that differ, saved next to the live ones.
-    pub saved: Vec<PathBuf>,
-}
-
 #[derive(Debug, PartialEq)]
 pub enum Outcome {
-    /// In step with the remote. `pushed`: a commit went out; `restored`: the remote's data came in.
-    Synced { pushed: bool, restored: bool },
-    /// Another machine holds the lease: nothing was pushed.
-    Held { lease: Lease, local_changed: bool },
-    /// The remote has newer data, and replacing the live data wasn't allowed (it's open).
-    RemoteAhead { last: Commit },
-    Conflict(Conflict),
+    /// Both hold the same data. `pushed`: a commit went out; `merged`: what the remote's edits did here.
+    Synced { pushed: bool, merged: Option<Report> },
     /// The remote couldn't be reached (or refused the push); git's reason.
     Offline(String),
 }
@@ -107,15 +56,10 @@ pub struct Status {
     pub url: Option<String>,
     pub base: Option<Commit>,
     pub remote: Option<Commit>,
-    pub lease: Option<Lease>,
     pub local_changed: bool,
     pub remote_changed: bool,
     pub offline: Option<String>,
-    pub conflict: Option<Conflict>,
 }
-
-/// The lease and the remote's last commit, or why the remote couldn't be reached.
-pub type Peek = std::result::Result<(Option<Lease>, Option<Commit>), String>;
 
 pub struct Syncer {
     git: Git,
@@ -123,29 +67,28 @@ pub struct Syncer {
     /// Name in the repo → the live database.
     files: Vec<(&'static str, PathBuf)>,
     pub machine: String,
+    net: Duration,
     /// Content hash per blob id: a blob never changes.
     hashes: RefCell<BTreeMap<String, Option<u64>>>,
 }
 
 impl Syncer {
     pub fn new(mirror: PathBuf, files: Vec<(&'static str, PathBuf)>, machine: String) -> Syncer {
-        Syncer { git: Git::new(&mirror), mirror, files, machine, hashes: RefCell::default() }
+        Syncer { git: Git::new(&mirror), mirror, files, machine, net: NETWORK, hashes: RefCell::default() }
+    }
+
+    /// With a short network timeout, for a command that waits on it.
+    pub fn quick(mut self) -> Syncer {
+        self.net = QUICK;
+        self
     }
 
     fn meta(&self, name: &str) -> PathBuf {
         self.mirror.join(".git").join(name)
     }
 
-    pub fn data_lock(&self) -> PathBuf {
-        self.meta("dwa-data.lock")
-    }
-
     fn op_lock(&self) -> PathBuf {
         self.meta("dwa-op.lock")
-    }
-
-    fn conflict_file(&self) -> PathBuf {
-        self.meta("dwa-conflict")
     }
 
     pub fn url(&self) -> Option<String> {
@@ -153,7 +96,7 @@ impl Syncer {
     }
 
     fn fetch(&self) -> std::result::Result<(), String> {
-        match self.git.net(&["fetch", "--quiet", "--prune", "origin"]) {
+        match self.git.exec(&["fetch", "--quiet", "--prune", "origin"], self.net) {
             Ok(o) if o.ok => Ok(()),
             Ok(o) => Err(o.why()),
             Err(e) => Err(e.to_string()),
@@ -162,7 +105,7 @@ impl Syncer {
 
     /// Pushes HEAD as the branch: Ok(false) if the remote moved meanwhile (sync again).
     fn push(&self) -> std::result::Result<bool, String> {
-        match self.git.net(&["push", "--quiet", "origin", &format!("HEAD:refs/heads/{BRANCH}")]) {
+        match self.git.exec(&["push", "--quiet", "origin", &format!("HEAD:refs/heads/{BRANCH}")], self.net) {
             Ok(o) if o.ok => Ok(true),
             Ok(o) if ["rejected", "non-fast-forward", "fetch first"].iter().any(|s| o.stderr.contains(s)) => Ok(false),
             Ok(o) => Err(o.why()),
@@ -207,9 +150,9 @@ impl Syncer {
             .collect())
     }
 
-    fn lease_at(&self, commit: Option<&str>) -> Result<Option<Lease>> {
-        let Some(c) = commit else { return Ok(None) };
-        Ok(self.git.blob(&format!("{c}:{LEASE}"))?.and_then(|b| Lease::parse(&String::from_utf8_lossy(&b))))
+    fn has_old_lease(&self, commit: Option<&str>) -> Result<bool> {
+        let Some(c) = commit else { return Ok(false) };
+        Ok(self.git.exec(&["cat-file", "-e", &format!("{c}:{OLD_LEASE}")], Duration::from_secs(30))?.ok)
     }
 
     pub fn commit_info(&self, sha: &str) -> Result<Commit> {
@@ -219,18 +162,23 @@ impl Syncer {
         Ok(Commit { sha: sha.to_string(), machine, at: at.trim().parse().unwrap_or(0) })
     }
 
+    /// Writes a blob to a file of the mirror's `.git`, for SQLite to read.
+    fn blob_file(&self, sha: &str, name: &str) -> Result<PathBuf> {
+        let bytes = self.git.blob(sha)?.ok_or_else(|| anyhow!("blob {sha} is missing from the mirror"))?;
+        let tmp = self.meta(name);
+        remove_db(&tmp);
+        std::fs::write(&tmp, bytes)?;
+        Ok(tmp)
+    }
+
     /// The content hash of a blob, read through a temporary file.
     fn blob_hash(&self, sha: &str) -> Result<Option<u64>> {
         if let Some(h) = self.hashes.borrow().get(sha) {
             return Ok(*h);
         }
-        let bytes = self.git.blob(sha)?.ok_or_else(|| anyhow!("blob {sha} is missing from the mirror"))?;
-        let tmp = self.meta(&format!("dwa-blob-{sha}"));
-        std::fs::write(&tmp, bytes)?;
+        let tmp = self.blob_file(sha, &format!("dwa-blob-{sha}"))?;
         let h = db::content_hash(&tmp);
-        for suffix in ["", "-wal", "-shm", "-journal"] {
-            let _ = std::fs::remove_file(format!("{}{suffix}", tmp.display()));
-        }
+        remove_db(&tmp);
         let h = h?;
         self.hashes.borrow_mut().insert(sha.to_string(), h);
         Ok(h)
@@ -254,78 +202,35 @@ impl Syncer {
         Ok(out)
     }
 
-    /// Whether the live data changed since the last sync (no network).
+    /// Whether the live data changed since the base: changes not sent yet (no network).
     pub fn local_changed(&self) -> Result<bool> {
         Ok(!self.differing(self.base()?.as_deref())?.is_empty())
     }
 
-    /// The lease as of the last fetch (no network).
-    pub fn cached_lease(&self) -> Result<Option<Lease>> {
-        self.lease_at(self.remote()?.as_deref())
-    }
-
-    pub fn conflict(&self) -> Result<Option<Conflict>> {
-        let Ok(text) = std::fs::read_to_string(self.conflict_file()) else { return Ok(None) };
-        let mut c = Conflict { remote: Commit { sha: String::new(), machine: String::new(), at: 0 }, saved: vec![] };
-        for (k, v) in text.lines().filter_map(|l| l.split_once('=')) {
-            let v = v.trim();
-            match k.trim() {
-                "remote" => c.remote.sha = v.to_string(),
-                "machine" => c.remote.machine = v.to_string(),
-                "at" => c.remote.at = v.parse().unwrap_or(0),
-                "saved" => c.saved.push(PathBuf::from(v)),
-                _ => {}
-            }
-        }
-        Ok(Some(c))
-    }
-
-    /// Saves the remote's differing databases next to the live ones and remembers the conflict.
-    fn record_conflict(&self, remote: &str, base: Option<&str>) -> Result<Conflict> {
-        let info = self.commit_info(remote)?;
-        let short = &remote[..7.min(remote.len())];
+    /// Merges `remote`'s data into the live databases, against `base`'s (@sync/merge).
+    fn merge_from(&self, remote: &str, base: Option<&str>) -> Result<Report> {
         let (theirs, ours) = (self.blobs(Some(remote))?, self.blobs(base)?);
-        let mut saved = Vec::new();
+        let mut report = Report::default();
         for (name, live) in &self.files {
             let Some(sha) = theirs.get(*name) else { continue };
             if ours.get(*name) == Some(sha) {
                 continue;
             }
-            let file = live.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_else(|| name.to_string());
-            let to = live.with_file_name(format!("{file}.remote-{short}"));
-            std::fs::write(&to, self.git.blob(sha)?.unwrap_or_default())?;
-            saved.push(to);
-        }
-        let mut text = format!("remote = {remote}\nmachine = {}\nat = {}\n", info.machine, info.at);
-        for s in &saved {
-            text.push_str(&format!("saved = {}\n", s.display()));
-        }
-        std::fs::write(self.conflict_file(), text)?;
-        Ok(Conflict { remote: info, saved })
-    }
-
-    /// Replaces the live data with `commit`'s, for the databases that differ. Needs every other
-    /// dwa process of this machine to have let go of the data.
-    fn restore_from(&self, commit: &str) -> Result<()> {
-        let _lock = lock::try_exclusive(&self.data_lock(), Duration::from_secs(5))?.ok_or_else(|| anyhow!(BUSY))?;
-        let blobs = self.blobs(Some(commit))?;
-        for (name, live) in &self.files {
-            let Some(sha) = blobs.get(*name) else { continue };
-            if self.blob_hash(sha)? == db::content_hash(live)? {
-                continue;
+            let r = self.blob_file(sha, &format!("dwa-merge-remote-{name}"))?;
+            let b = ours.get(*name).map(|b| self.blob_file(b, &format!("dwa-merge-base-{name}"))).transpose()?;
+            let done = merge::merge(live, b.as_deref(), &r);
+            remove_db(&r);
+            if let Some(b) = &b {
+                remove_db(b);
             }
-            let tmp = self.meta(&format!("dwa-restore-{name}"));
-            std::fs::write(&tmp, self.git.blob(sha)?.unwrap_or_default())?;
-            let r = db::restore(live, &tmp);
-            let _ = std::fs::remove_file(&tmp);
-            r?;
+            report.add(done?);
         }
-        Ok(())
+        Ok(report)
     }
 
     /// A commit on top of `parent` (the remote head, or nothing for an empty remote) with
-    /// snapshots of `files` and the lease. None if that changes nothing.
-    fn commit_on(&self, parent: Option<&str>, files: &[&'static str], lease: Option<&Lease>, what: &str) -> Result<Option<String>> {
+    /// snapshots of `files`, and without the old lease file. None if that changes nothing.
+    fn commit_on(&self, parent: Option<&str>, files: &[&'static str], what: &str) -> Result<Option<String>> {
         match parent {
             Some(p) => {
                 self.git.run(&["checkout", "-q", "-f", "-B", BRANCH, p])?;
@@ -341,13 +246,7 @@ impl Syncer {
         for name in files {
             db::snapshot(self.live(name), &self.mirror.join(name))?;
         }
-        let lease_file = self.mirror.join(LEASE);
-        match lease {
-            Some(l) => std::fs::write(&lease_file, l.render())?,
-            None => {
-                let _ = std::fs::remove_file(&lease_file);
-            }
-        }
+        let _ = std::fs::remove_file(self.mirror.join(OLD_LEASE));
         self.git.run(&["add", "-A", "."])?;
         if self.git.exec(&["diff", "--cached", "--quiet"], Duration::from_secs(30))?.ok {
             return Ok(None);
@@ -358,23 +257,12 @@ impl Syncer {
         Ok(Some(self.git.run(&["rev-parse", "HEAD"])?))
     }
 
-    /// The lease and the remote's last commit, fresh from the remote; Err(reason) when offline.
-    pub fn peek(&self) -> Result<Peek> {
+    /// One sync (@sync/sync): bring the remote's edits in, then send this machine's data.
+    pub fn sync(&self) -> Result<Outcome> {
         let _op = lock::exclusive(&self.op_lock())?;
-        if let Err(e) = self.fetch() {
-            return Ok(Err(e));
-        }
-        let r = self.remote()?;
-        Ok(Ok((self.lease_at(r.as_deref())?, r.map(|r| self.commit_info(&r)).transpose()?)))
-    }
-
-    /// One sync, the four cases of the module docs. `allow_restore`: the caller has no database
-    /// open, so the remote's data may replace the live data.
-    pub fn reconcile(&self, mode: LeaseMode, allow_restore: bool, now: i64) -> Result<Outcome> {
-        let _op = lock::exclusive(&self.op_lock())?;
-        if let Some(c) = self.conflict()? {
-            return Ok(Outcome::Conflict(c));
-        }
+        // A conflict recorded by an earlier version: a merge settles it now.
+        let _ = std::fs::remove_file(self.meta("dwa-conflict"));
+        let mut merged: Option<Report> = None;
         for _ in 0..3 {
             if let Err(e) = self.fetch() {
                 return Ok(Outcome::Offline(e));
@@ -383,52 +271,25 @@ impl Syncer {
             if remote.is_none() && base.is_some() {
                 bail!("the branch `{BRANCH}` is gone from the remote: `dwa sync off`, then `dwa sync init <url>` again");
             }
-            let lease = self.lease_at(remote.as_deref())?;
-            let changed = self.differing(base.as_deref())?;
-            let remote_changed = self.blobs(remote.as_deref())? != self.blobs(base.as_deref())?;
-            if !changed.is_empty() && remote_changed {
-                let r = remote.as_deref().expect("a remote that changed exists");
-                return Ok(Outcome::Conflict(self.record_conflict(r, base.as_deref())?));
-            }
-            let mine = lease.as_ref().filter(|l| l.machine == self.machine);
-            if let Some(other) = lease.as_ref().filter(|l| l.machine != self.machine) {
-                if mode != LeaseMode::Claim {
-                    return Ok(Outcome::Held { lease: other.clone(), local_changed: !changed.is_empty() });
+            if let Some(r) = remote.as_deref() {
+                if self.blobs(Some(r))? != self.blobs(base.as_deref())? {
+                    let report = self.merge_from(r, base.as_deref())?;
+                    merged.get_or_insert_with(Report::default).add(report);
                 }
-            }
-            let mut restored = false;
-            if remote_changed {
-                let r = remote.as_deref().expect("a remote that changed exists");
-                if !allow_restore {
-                    return Ok(Outcome::RemoteAhead { last: self.commit_info(r)? });
-                }
-                self.restore_from(r)?;
                 self.set_base(r)?;
-                restored = true;
             }
-            let want = match mode {
-                LeaseMode::Claim | LeaseMode::Hold => {
-                    Some(mine.cloned().unwrap_or_else(|| Lease { machine: self.machine.clone(), since: now }))
-                }
-                LeaseMode::Release if mine.is_some() => None,
-                LeaseMode::Release | LeaseMode::Ignore => lease.clone(),
-            };
-            let what = describe(!changed.is_empty(), lease.as_ref(), want.as_ref(), &self.machine);
-            let commit = if changed.is_empty() && want == lease {
-                None
-            } else {
-                self.commit_on(remote.as_deref(), &changed, want.as_ref(), &what)?
-            };
-            let Some(sha) = commit else {
-                if let Some(r) = &remote {
-                    self.set_base(r)?;
-                }
-                return Ok(Outcome::Synced { pushed: false, restored });
+            let changed = self.differing(remote.as_deref())?;
+            if changed.is_empty() && !self.has_old_lease(remote.as_deref())? {
+                return Ok(Outcome::Synced { pushed: false, merged });
+            }
+            let what = if changed.is_empty() { "sync" } else { "changes" };
+            let Some(sha) = self.commit_on(remote.as_deref(), &changed, what)? else {
+                return Ok(Outcome::Synced { pushed: false, merged });
             };
             match self.push() {
                 Ok(true) => {
                     self.pushed(&sha)?;
-                    return Ok(Outcome::Synced { pushed: true, restored });
+                    return Ok(Outcome::Synced { pushed: true, merged });
                 }
                 Ok(false) => continue,
                 Err(e) => return Ok(Outcome::Offline(e)),
@@ -443,9 +304,8 @@ impl Syncer {
         for _ in 0..3 {
             self.fetch().map_err(|e| anyhow!("can't reach the remote: {e}"))?;
             let remote = self.remote()?;
-            let lease = self.lease_at(remote.as_deref())?;
             let files = self.differing(remote.as_deref())?;
-            match self.commit_on(remote.as_deref(), &files, lease.as_ref(), "kept this machine's data")? {
+            match self.commit_on(remote.as_deref(), &files, "kept this machine's data")? {
                 None => {
                     if let Some(r) = &remote {
                         self.set_base(r)?;
@@ -457,7 +317,6 @@ impl Syncer {
                     Err(e) => bail!("push failed: {e}"),
                 },
             }
-            let _ = std::fs::remove_file(self.conflict_file());
             return Ok(());
         }
         bail!("the remote kept changing: try again")
@@ -477,15 +336,28 @@ impl Syncer {
             db::snapshot(live, &to)?;
             backups.push(to);
         }
-        self.restore_from(&r)?;
+        let blobs = self.blobs(Some(&r))?;
+        for (name, live) in &self.files {
+            let Some(sha) = blobs.get(*name) else { continue };
+            if self.blob_hash(sha)? == db::content_hash(live)? {
+                continue;
+            }
+            let tmp = self.blob_file(sha, &format!("dwa-restore-{name}"))?;
+            let done = db::restore(live, &tmp);
+            remove_db(&tmp);
+            done?;
+        }
         self.set_base(&r)?;
-        let _ = std::fs::remove_file(self.conflict_file());
         Ok(backups)
     }
 
-    /// Whether the remote holds a user database.
-    pub fn remote_has_data(&self) -> Result<bool> {
-        Ok(self.blobs(self.remote()?.as_deref())?.contains_key("dwa.db"))
+    /// Whether the remote holds a database, and whether that has a session.
+    pub fn remote_data(&self) -> Result<(bool, bool)> {
+        let Some(sha) = self.blobs(self.remote()?.as_deref())?.get("dwa.db").cloned() else { return Ok((false, false)) };
+        let tmp = self.blob_file(&sha, "dwa-remote-check.db")?;
+        let sessions = db::has_rows(&tmp, "session");
+        remove_db(&tmp);
+        Ok((true, sessions?))
     }
 
     pub fn status(&self) -> Result<Status> {
@@ -496,33 +368,18 @@ impl Syncer {
             url: self.url(),
             base: base.as_deref().map(|b| self.commit_info(b)).transpose()?,
             remote: remote.as_deref().map(|r| self.commit_info(r)).transpose()?,
-            lease: self.lease_at(remote.as_deref())?,
             local_changed: !self.differing(base.as_deref())?.is_empty(),
             remote_changed: self.blobs(remote.as_deref())? != self.blobs(base.as_deref())?,
             offline,
-            conflict: self.conflict()?,
         })
     }
 }
 
-/// The commit message after `<machine>: `.
-fn describe(data: bool, before: Option<&Lease>, after: Option<&Lease>, me: &str) -> String {
-    let mut parts = Vec::new();
-    if data {
-        parts.push("changes".to_string());
+/// Removes a database file and what SQLite may have left beside it.
+fn remove_db(path: &Path) {
+    for suffix in ["", "-wal", "-shm", "-journal"] {
+        let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
     }
-    match (before, after) {
-        (b, Some(a)) if a.machine == me && b.is_none_or(|b| b.machine != me) => match b {
-            Some(b) => parts.push(format!("took over from {}", b.machine)),
-            None => parts.push("opened dwa".to_string()),
-        },
-        (Some(b), None) if b.machine == me => parts.push("closed dwa".to_string()),
-        _ => {}
-    }
-    if parts.is_empty() {
-        parts.push("sync".to_string());
-    }
-    parts.join(", ")
 }
 
 #[cfg(test)]
@@ -531,31 +388,29 @@ mod tests {
     use rusqlite::Connection;
     use std::process::Command;
 
-    struct Machine {
-        dir: PathBuf,
-        s: Syncer,
+    pub struct Machine {
+        pub dir: PathBuf,
+        pub s: Syncer,
     }
 
     impl Machine {
-        fn db(&self) -> PathBuf {
+        pub fn db(&self) -> PathBuf {
             self.dir.join("dwa.db")
         }
 
-        fn add(&self, v: &str) {
-            let c = Connection::open(self.db()).unwrap();
-            let _: String = c.query_row("PRAGMA journal_mode = WAL", [], |r| r.get(0)).unwrap();
-            c.execute_batch("CREATE TABLE IF NOT EXISTS domain (v TEXT)").unwrap();
-            c.execute("INSERT INTO domain (v) VALUES (?1)", [v]).unwrap();
+        pub fn sql(&self, sql: &str) {
+            drop(dwa_store::SqliteStore::open(&self.db()).unwrap());
+            Connection::open(self.db()).unwrap().execute_batch(sql).unwrap();
         }
 
-        fn rows(&self) -> Vec<String> {
+        pub fn goals(&self) -> Vec<String> {
             let c = Connection::open(self.db()).unwrap();
-            let mut st = c.prepare("SELECT v FROM domain ORDER BY rowid").unwrap();
+            let mut st = c.prepare("SELECT id || ' ' || goal FROM session ORDER BY id").unwrap();
             st.query_map([], |r| r.get(0)).unwrap().map(|r| r.unwrap()).collect()
         }
     }
 
-    fn setup(name: &str) -> (PathBuf, PathBuf) {
+    pub fn setup(name: &str) -> (PathBuf, PathBuf) {
         let root = std::env::temp_dir().join(format!("dwa-sync-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
@@ -565,7 +420,7 @@ mod tests {
         (root, remote)
     }
 
-    fn machine(root: &Path, remote: &Path, name: &str) -> Machine {
+    pub fn machine(root: &Path, remote: &Path, name: &str) -> Machine {
         let dir = root.join(name);
         std::fs::create_dir_all(&dir).unwrap();
         let mirror = dir.join(".sync");
@@ -575,104 +430,93 @@ mod tests {
         Machine { s: Syncer::new(mirror, files, name.to_string()), dir }
     }
 
-    fn synced(pushed: bool, restored: bool) -> Outcome {
-        Outcome::Synced { pushed, restored }
-    }
-
-    #[test]
-    fn two_machines_hand_the_data_over() {
-        let (root, remote) = setup("handover");
-        let a = machine(&root, &remote, "laptop");
-        a.add("work");
-        assert_eq!(a.s.reconcile(LeaseMode::Ignore, false, 100).unwrap(), synced(true, false));
-        assert_eq!(a.s.reconcile(LeaseMode::Ignore, false, 100).unwrap(), synced(false, false), "nothing new");
-
-        // A new machine adopts the remote's data.
-        let b = machine(&root, &remote, "desktop");
-        assert!(b.s.remote_has_data().is_ok());
-        assert!(b.s.take_remote("x").unwrap().is_empty(), "nothing local to back up");
-        assert_eq!(b.rows(), ["work"]);
-
-        // The laptop opens dwa and works: the lease is its.
-        a.add("guitar");
-        assert_eq!(a.s.reconcile(LeaseMode::Hold, false, 200).unwrap(), synced(true, false));
-        assert_eq!(a.s.cached_lease().unwrap(), Some(Lease { machine: "laptop".into(), since: 200 }));
-
-        // The desktop finds it open on the laptop; taking over brings the data in.
-        let held = b.s.reconcile(LeaseMode::Hold, true, 300).unwrap();
-        assert_eq!(held, Outcome::Held { lease: Lease { machine: "laptop".into(), since: 200 }, local_changed: false });
-        assert_eq!(b.s.reconcile(LeaseMode::Claim, true, 300).unwrap(), synced(true, true));
-        assert_eq!(b.rows(), ["work", "guitar"]);
-
-        // The laptop, left open, notices.
-        match a.s.reconcile(LeaseMode::Hold, false, 400).unwrap() {
-            Outcome::Held { lease, local_changed: false } => assert_eq!(lease.machine, "desktop"),
+    fn pushed(o: Outcome) -> Option<Report> {
+        match o {
+            Outcome::Synced { pushed: true, merged } => merged,
             o => panic!("{o:?}"),
         }
-
-        // The desktop closes dwa: the lease is free, and the laptop may sync again.
-        b.add("chess");
-        assert_eq!(b.s.reconcile(LeaseMode::Release, false, 500).unwrap(), synced(true, false));
-        assert_eq!(b.s.cached_lease().unwrap(), None);
-        match a.s.reconcile(LeaseMode::Hold, false, 600).unwrap() {
-            Outcome::RemoteAhead { last } => assert_eq!(last.machine, "desktop"),
-            o => panic!("{o:?}"),
-        }
-        assert_eq!(a.s.reconcile(LeaseMode::Hold, true, 600).unwrap(), synced(true, true));
-        assert_eq!(a.rows(), ["work", "guitar", "chess"]);
-        let _ = std::fs::remove_dir_all(root);
     }
 
+    const S: &str = "INSERT INTO session (kind, goal, started_at) VALUES";
+
     #[test]
-    fn both_sides_changed_keeps_both() {
-        let (root, remote) = setup("conflict");
+    fn writes_on_two_machines_merge_without_a_conflict() {
+        let (root, remote) = setup("merge");
         let a = machine(&root, &remote, "laptop");
-        a.add("work");
-        a.s.reconcile(LeaseMode::Ignore, false, 100).unwrap();
+        a.sql(&format!("{S} ('focus', 'one', 100);"));
+        pushed(a.s.sync().unwrap());
         let b = machine(&root, &remote, "desktop");
         b.s.take_remote("x").unwrap();
 
-        // Offline on the laptop, the desktop works and pushes; then the laptop works too.
-        b.add("desktop-only");
-        assert_eq!(b.s.reconcile(LeaseMode::Ignore, false, 200).unwrap(), synced(true, false));
-        a.add("laptop-only");
-        let c = match a.s.reconcile(LeaseMode::Hold, false, 300).unwrap() {
-            Outcome::Conflict(c) => c,
-            o => panic!("{o:?}"),
-        };
-        assert_eq!(c.remote.machine, "desktop");
-        assert_eq!(c.saved.len(), 1);
-        assert!(c.saved[0].file_name().unwrap().to_string_lossy().starts_with("dwa.db.remote-"));
-        // Stays a conflict until resolved; nothing was overwritten.
-        assert!(matches!(a.s.reconcile(LeaseMode::Ignore, false, 301).unwrap(), Outcome::Conflict(_)));
-        assert_eq!(a.rows(), ["work", "laptop-only"]);
-
-        a.s.take_local().unwrap();
-        assert_eq!(a.s.conflict().unwrap(), None);
-        assert_eq!(a.s.reconcile(LeaseMode::Ignore, false, 400).unwrap(), synced(false, false));
-        // The desktop gets the laptop's version.
-        assert_eq!(b.s.reconcile(LeaseMode::Ignore, true, 500).unwrap(), synced(false, true));
-        assert_eq!(b.rows(), ["work", "laptop-only"]);
-
-        // Or the other way round: keep the remote's, with a backup of the local data.
-        b.add("b2");
-        b.s.reconcile(LeaseMode::Ignore, false, 600).unwrap();
-        a.add("a2");
-        assert!(matches!(a.s.reconcile(LeaseMode::Ignore, false, 700).unwrap(), Outcome::Conflict(_)));
-        let backups = a.s.take_remote("stamp").unwrap();
-        assert_eq!(backups, [a.dir.join("dwa.db.local-stamp")]);
-        assert_eq!(a.rows(), ["work", "laptop-only", "b2"]);
+        // The laptop works and pushes; the desktop, not synced since, records an agent state.
+        a.sql("UPDATE session SET result = 'done', ended_at = 200;");
+        pushed(a.s.sync().unwrap());
+        b.sql("INSERT INTO agent_session (id, kind, state, since, machine) VALUES ('x', 'claude', 'waiting', 250, 'desktop');");
+        let report = pushed(b.s.sync().unwrap()).expect("the laptop's edit came in");
+        assert_eq!((report.applied, report.clashes), (1, 0));
+        assert_eq!(a.s.sync().unwrap(), Outcome::Synced { pushed: false, merged: Some(Report { applied: 1, ..Report::default() }) });
+        for m in [&a, &b] {
+            let c = Connection::open(m.db()).unwrap();
+            let (result, agents): (String, i64) =
+                c.query_row("SELECT (SELECT result FROM session), (SELECT count(*) FROM agent_session)", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+            assert_eq!((result.as_str(), agents), ("done", 1), "{}", m.s.machine);
+        }
+        assert!(!a.s.local_changed().unwrap() && !b.s.local_changed().unwrap());
         let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
-    fn lease_messages() {
-        let l = |m: &str| Lease { machine: m.into(), since: 1 };
-        assert_eq!(describe(true, None, Some(&l("a")), "a"), "changes, opened dwa");
-        assert_eq!(describe(false, Some(&l("b")), Some(&l("a")), "a"), "took over from b");
-        assert_eq!(describe(false, Some(&l("a")), None, "a"), "closed dwa");
-        assert_eq!(describe(true, Some(&l("a")), Some(&l("a")), "a"), "changes");
-        assert_eq!(Lease::parse(&l("x y").render()), Some(l("x y")));
-        assert_eq!(Lease::parse("machine = \n"), None);
+    fn sessions_started_on_both_keep_the_repos_ids() {
+        let (root, remote) = setup("ids");
+        let a = machine(&root, &remote, "laptop");
+        a.sql(&format!("{S} ('focus', 'one', 100);"));
+        pushed(a.s.sync().unwrap());
+        let b = machine(&root, &remote, "desktop");
+        b.s.take_remote("x").unwrap();
+        a.sql(&format!("UPDATE session SET ended_at = 150; {S} ('background', 'laptop two', 200);"));
+        pushed(a.s.sync().unwrap());
+        b.sql(&format!("{S} ('background', 'desktop two', 300);"));
+        let report = pushed(b.s.sync().unwrap()).unwrap();
+        assert_eq!(report.moved, [(2, 3)]);
+        assert_eq!(b.goals(), ["1 one", "2 laptop two", "3 desktop two"]);
+        a.s.sync().unwrap();
+        assert_eq!(a.goals(), b.goals());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn offline_changes_go_out_with_the_next_sync() {
+        let (root, remote) = setup("offline");
+        let a = machine(&root, &remote, "laptop");
+        a.sql(&format!("{S} ('focus', 'one', 100);"));
+        pushed(a.s.sync().unwrap());
+        let gone = root.join("gone.git");
+        std::fs::rename(&remote, &gone).unwrap();
+        a.sql(&format!("{S} ('focus', 'two', 200);"));
+        assert!(matches!(a.s.sync().unwrap(), Outcome::Offline(_)));
+        assert!(a.s.local_changed().unwrap());
+        std::fs::rename(&gone, &remote).unwrap();
+        pushed(a.s.sync().unwrap());
+        assert!(!a.s.local_changed().unwrap());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn the_old_lease_and_conflict_are_dropped() {
+        let (root, remote) = setup("lease");
+        let a = machine(&root, &remote, "laptop");
+        a.sql(&format!("{S} ('focus', 'one', 100);"));
+        pushed(a.s.sync().unwrap());
+        // As an earlier version left it: a lease in the repo, a conflict recorded here.
+        std::fs::write(a.s.mirror.join(OLD_LEASE), "machine = laptop\nsince = 1\n").unwrap();
+        a.s.git.run(&["add", OLD_LEASE]).unwrap();
+        a.s.git.run(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "laptop: opened dwa"]).unwrap();
+        a.s.git.run(&["push", "-q", "origin", "HEAD:main"]).unwrap();
+        std::fs::write(a.s.meta("dwa-conflict"), "remote = x\n").unwrap();
+        pushed(a.s.sync().unwrap());
+        let r = a.s.remote().unwrap();
+        assert!(!a.s.has_old_lease(r.as_deref()).unwrap());
+        assert!(!a.s.meta("dwa-conflict").exists());
+        let _ = std::fs::remove_dir_all(root);
     }
 }
