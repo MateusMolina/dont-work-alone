@@ -20,7 +20,8 @@
     :home   which state: a name, `main` unless given (each name is its own folder)
     :exit   :ok (default) or :fail (any non-zero status)
     :json   the exact JSON its standard output must hold
-    :json-has  a JSON value the output must contain (maps by key, recursively)
+    :json-has  a JSON value the output must contain (maps by key, arrays item by item and as
+            long, recursively)
     :out-has / :err-has  text its standard output / error must contain
     :err?   true: its standard error must say something
     :mv     [from to]: instead of running dwa, renames a path below the case's root, such as
@@ -86,6 +87,8 @@
   (cond
     (and (map? expected) (map? actual))
     (every? (fn [[k v]] (and (contains? actual k) (contains-json? (get actual k) v))) expected)
+    (and (sequential? expected) (sequential? actual))
+    (and (= (count expected) (count actual)) (every? true? (map contains-json? actual expected)))
     :else (= actual expected)))
 
 (defn- check-step [step {:keys [exit out err]}]
