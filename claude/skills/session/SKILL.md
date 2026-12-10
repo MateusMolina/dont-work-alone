@@ -1,6 +1,6 @@
 ---
 name: session
-description: Drive the person's sessions in dwa, their shared record of time across all repositories - start a focus session with their own goal, move on to another focus session, delegate a background session (with a brief they accept), stop or start a focus unit, pause or resume a unit or a break, give a unit or a break more or less time, end a session with their result, cancel a session, add a result later, go to a session's agent window, go quiet, put a project in a domain, set a domain's target or strategy, show the state, or list past sessions and time per project for a review. Use when the user says /dwa:session, "start a session", "I'm starting on X", "move on to Y", "delegate Z", "take a break", "pause", "resume", "stop the unit", "end the session", "cancel the session", "record the result", when you finish the work of a background session that refers to you, "put this project in work", "set today's target", "how much time did I spend on X", or asks to review their sessions.
+description: Drive the person's sessions in dwa, their shared record of time across all repositories - start a focus session with their own goal, move on to another focus session, delegate a background session (with a brief they accept), stop or start a focus unit, pause or resume a unit or a break, give a unit or a break more or less time, end a session with their result, cancel a session, add a result later, change, reopen or remove a past session, revert the latest action, go to a session's agent window, go quiet, put a project in a domain, set a domain's target or strategy, show the state, or list past sessions and time per project for a review. Use when the user says /dwa:session, "start a session", "I'm starting on X", "move on to Y", "delegate Z", "take a break", "pause", "resume", "stop the unit", "end the session", "cancel the session", "record the result", "undo that", "fix the goal of session N", "delete that session", when you finish the work of a background session that refers to you, "put this project in work", "set today's target", "how much time did I spend on X", or asks to review their sessions.
 ---
 
 # /dwa:session: the person's sessions, through dwa
@@ -20,6 +20,9 @@ This skill implements `spec/agent.medl` of dont-work-alone; each rule names its 
 /dwa:session end [id]                end session <id>, or the one meant (asks for the result)
 /dwa:session cancel [id]             end session <id>, or the one meant, with no result (none is asked for)
 /dwa:session result <text> [id]      record the result of session <id>, or of the one meant
+/dwa:session edit <id> ...           change a session's goal, task, result, start or end; or reopen it
+/dwa:session delete <id>             remove an ended session (revertible)
+/dwa:session revert                  revert the latest end, stop, move, edit or delete, within 10 minutes
 /dwa:session go [id]                 show the window of a session's agent (resuming it if closed)
 /dwa:session quiet <min|off>         no bell or pop-up for a while
 /dwa:session domain <d|none>         put this repository's project in a domain, or in none
@@ -34,6 +37,7 @@ This skill implements `spec/agent.medl` of dont-work-alone; each rule names its 
 - **Cancel, not end** (`end-cancel`, `agent-ask-result`). Asked to cancel a session, run `dwa end --cancel`, or when moving on or taking up another one, `--cancel` in place of `--result` on `dwa move` / `dwa start --parent` (with `--session <id>` when it is not the active focus session) and ask for no result: a cancelled session has none, takes none later, and is not asked for in reviews. Only the person cancels: offer it when they say a session is dropped or was started by mistake, never on your own. Its focus units stay recorded and counted.
 - **Ask for the result** (`agent-ask-result`). Asked to end a session without cancelling it, move on from it, or take up a background session (`start --parent` / `move --parent`), show the goal of the session that `--result` belongs to and ask for its result. If they would rather add it later, run the command without `--result`; `dwa result <text> --session <id>` adds it later.
 - **Which session they mean** (`agent-own-session`). Asked to end or cancel a session or record a result without being told which, take it to be the one that refers to your agent session and can take it: an active one to end or cancel, one awaiting a result to record one. Ask which when several can. Ended sessions are not in `dwa status --json`; find yours in `dwa sessions --json` by `agent_session`; one awaits a result when it has ended, `result` is `null` and `cancelled` is `false`. When none of yours can, say so; with no background session of yours, you may then offer the active focus session (to end) or the most recently ended one awaiting a result.
+- **Change, reopen, remove, revert** (`edit-session`, `reopen`, `delete`, `revert`, `agent-commands`, `agent-own-words`). Only when the person asks. A goal or result you pass to `dwa edit` is their words, as for start and end. Times are `HH:MM` (on the day of the time they change) or a timestamp. `dwa delete` takes only an ended session; an active one is ended or cancelled. `dwa revert` undoes only the latest end, stop, move, `start --parent`, edit or delete made on this machine, within 10 minutes and while nothing else changed; when it fails, say why as dwa printed it and offer `dwa edit` instead. Which session they mean follows **Which session they mean** below (an ended one to reopen or remove, any one to change).
 - **Name it** (`agent-name-session`). If a background session, active or ended, refers to your agent session, never run `dwa end` or `dwa result` without `--session <id>`: the default is another session, such as their focus session.
 - **A result ends a background session** (`agent-result-active`). Asked to record the result of an active background session, run `dwa end --session <id> --result "<their words>"`.
 - **When delegated work is done** (`agent-done`). The first time you finish the work toward the goal of an active background session that refers to you, show that goal, ask the person for the result and offer to end the session.
@@ -71,6 +75,9 @@ dwa extend <minutes>                     # the running unit or break, more (or n
 dwa end [--session <id>] [--result "<result>" | --cancel]
                                          # --cancel also on start/move: it cancels the session --result would be for
 dwa result "<result>" [--session <id>]
+dwa edit <id> [--goal ..] [--task ..] [--result ..] [--start HH:MM] [--end HH:MM] | dwa edit <id> --reopen
+dwa delete <id>                          # an ended session; its units go with it
+dwa revert                               # the latest end/stop/move/edit/delete of this machine, within 10 min
 dwa go [<id>]                            # show the window of a session's agent (default: active focus)
 dwa quiet <minutes> | dwa quiet off
 dwa project [<p>] --json                 # a project and its domain (this folder's without <p>)

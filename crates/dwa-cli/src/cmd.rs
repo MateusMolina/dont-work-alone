@@ -3,7 +3,7 @@
 use crate::{mux, paths, place, status, Cmd, Svc};
 use anyhow::{bail, Result};
 use clap::Subcommand;
-use dwa_core::model::{AgentState, Id, Session};
+use dwa_core::model::{AgentState, Id, Reverted, Session};
 use dwa_core::service::{keys, Start};
 use dwa_core::store::{Extended, Pausing};
 use dwa_core::time::{fmt_clock, rfc3339};
@@ -154,6 +154,16 @@ pub fn go(svc: &Svc, id: Option<Id>) -> Result<Session> {
     Ok(session)
 }
 
+/// What `dwa revert` says it reverted (@session/revert).
+pub fn reverted(r: &Reverted) -> String {
+    let sessions: Vec<String> = r.sessions.iter().map(|id| format!("session {id}")).collect();
+    if sessions.is_empty() {
+        format!("reverted `dwa {}`", r.action)
+    } else {
+        format!("reverted `dwa {}` ({})", r.action, sessions.join(", "))
+    }
+}
+
 /// `dwa config get|set|unset machine` (@sync/machine-name-default).
 fn machine_name(c: ConfigCmd) -> Result<()> {
     let file = paths::config_file()?;
@@ -251,6 +261,19 @@ pub fn run(svc: &Svc, cmd: Cmd) -> Result<()> {
             let s = svc.add_result(session, &text.join(" "))?;
             println!("result recorded for session {}: {}", s.id, s.goal);
         }
+        Cmd::Edit { id, goal, task, result, start, end, reopen } => {
+            let s = svc.edit(id, goal, task, result, start, end, reopen)?;
+            if reopen {
+                println!("reopened session {}: {}", s.id, s.goal);
+            } else {
+                println!("changed session {}: {}", s.id, s.goal);
+            }
+        }
+        Cmd::Delete { id } => {
+            let s = svc.delete(id)?;
+            println!("removed session {}: {} (`dwa revert` brings it back)", s.id, s.goal);
+        }
+        Cmd::Revert => println!("{}", reverted(&svc.revert()?)),
         Cmd::Agent { state, agent_session } => {
             let (st, _known) = svc.agent_report(&state, &agent_session)?;
             mux::mark_current_pane(agent_session.trim(), st == AgentState::Closed);

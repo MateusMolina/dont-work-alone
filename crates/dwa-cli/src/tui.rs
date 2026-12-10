@@ -10,7 +10,7 @@ use anyhow::Result;
 use chrono::NaiveDate;
 use dwa_core::model::{AgentSession, AgentState, Id, Kind, Session, Strategy};
 use dwa_core::service::{DomainDay, FocusView, Start, StatusView};
-use dwa_core::store::{Extended, Pausing};
+use dwa_core::store::{Extended, Pausing, Store};
 use dwa_core::time::{fmt_clock, rfc3339, Ts};
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -51,6 +51,11 @@ enum Ask {
     EndSession { id: Id },
     // `r`: record a result later
     Result,
+    // in the past list (@tui/past-keys): `g`, `r`, and `t` for a start then an end
+    PastGoal { id: Id },
+    PastResult { id: Id },
+    PastStart { id: Id, offered: String, end: Option<String> },
+    PastEnd { id: Id, start: Option<String>, offered: String },
 }
 
 impl Ask {
@@ -69,6 +74,10 @@ impl Ask {
             Ask::EndFocus => "result (empty: later)".into(),
             Ask::EndSession { id } => format!("result for session {id} (empty: later)"),
             Ask::Result => "result".into(),
+            Ask::PastGoal { id } => format!("goal of session {id}"),
+            Ask::PastResult { id } => format!("result of session {id}"),
+            Ask::PastStart { id, .. } => format!("start of session {id} (HH:MM)"),
+            Ask::PastEnd { id, .. } => format!("end of session {id} (HH:MM)"),
         }
     }
 }
@@ -195,7 +204,22 @@ struct App {
     flash: String,
     quit: bool,
     last_read: Instant,
+    /// The past list is open (@tui/past-list, @tui/past-toggle), with its lines as last read.
+    past: bool,
+    past_rows: Vec<Session>,
+    /// The selected session of the past list (@tui/pane-select).
+    past_sel: Option<Id>,
+    /// The state as this pane's latest revertible action left it: `U` reverts only that
+    /// (@tui/pane-revert).
+    own: Option<i64>,
+    /// Until when the hint that `U` reverts it shows (@tui/pane-revert-hint).
+    hint_until: Option<Instant>,
 }
+
+/// How long the hint that `U` reverts an action shows (@tui/pane-revert-hint).
+const HINT: Duration = Duration::from_secs(10);
+/// The days the past list holds besides the current one (@tui/past-lines).
+const PAST_DAYS: u64 = 6;
 
 impl App {
     fn new(svc: Svc, sync: Option<Live>) -> App {
@@ -212,6 +236,11 @@ impl App {
             flash: String::new(),
             quit: false,
             last_read: Instant::now(),
+            past: false,
+            past_rows: Vec::new(),
+            past_sel: None,
+            own: None,
+            hint_until: None,
         };
         app.read();
         app
@@ -245,6 +274,73 @@ impl App {
             }
             Err(e) => self.flash = format!("{e}"),
         }
+        if self.past {
+            match self.read_past() {
+                Ok(rows) => {
+                    // @tui/pane-select: keep the selection while its line is shown, else the first.
+                    if !self.past_sel.is_some_and(|id| rows.iter().any(|s| s.id == id)) {
+                        self.past_sel = rows.first().map(|s| s.id);
+                    }
+                    self.past_rows = rows;
+                }
+                Err(e) => self.flash = format!("{e}"),
+            }
+        }
+    }
+
+    /// @tui/past-lines: the sessions that ended on the current day or the 6 before it, the most
+    /// recently ended first.
+    fn read_past(&self) -> dwa_core::Result<Vec<Session>> {
+        let today = self.svc.today()?.date;
+        let from = today - chrono::Days::new(PAST_DAYS);
+        let (lo, hi) = self.svc.day_range(&from.to_string(), &today.to_string())?;
+        let mut rows: Vec<Session> = self
+            .svc
+            .store()
+            .sessions_between(lo, hi)?
+            .into_iter()
+            .filter(|s| s.ended_at.is_some_and(|e| lo <= e && e < hi))
+            .collect();
+        rows.sort_by_key(|s| std::cmp::Reverse((s.ended_at, s.id)));
+        Ok(rows)
+    }
+
+    fn selected_past(&self) -> Option<&Session> {
+        let id = self.past_sel?;
+        self.past_rows.iter().find(|s| s.id == id)
+    }
+
+    /// After a key made a revertible action (@session/revertible-action), unless it failed:
+    /// `U` may revert it, and the hint says so (@tui/pane-revert, @tui/pane-revert-hint).
+    fn revertible(&mut self) {
+        if self.flash.starts_with('✗') {
+            return;
+        }
+        self.own = self.svc.store().fingerprint().ok();
+        self.hint_until = Some(Instant::now() + HINT);
+    }
+
+    /// `U` (@tui/pane-revert): the latest revertible action, when this pane made it and nothing
+    /// changed since; otherwise it fails as @tui/pane-fail says.
+    fn revert(&mut self) {
+        let here = match (self.own, self.svc.store().fingerprint()) {
+            (Some(own), Ok(now)) => own == now,
+            _ => false,
+        };
+        if !here {
+            self.flash = "✗ nothing this pane did can be reverted: the state has changed since, or it did nothing to revert".into();
+            return;
+        }
+        let r = self.svc.revert();
+        self.done(r, |r| cmd::reverted(&r));
+        if !self.flash.starts_with('✗') {
+            self.own = None;
+        }
+    }
+
+    /// The hint that `U` reverts what a key did, while it shows (@tui/pane-revert-hint).
+    fn hint(&self) -> bool {
+        self.hint_until.is_some_and(|t| Instant::now() < t)
     }
 
     fn done<T>(&mut self, r: dwa_core::Result<T>, ok: impl FnOnce(T) -> String) {
@@ -342,6 +438,8 @@ impl App {
             Ask::MoveProject { parent, goal, result, task, .. } => {
                 let project = (!text.is_empty()).then_some(text);
                 let has_focus = self.focus().is_some();
+                // It ends a session, and so is revertible, when it moves on or takes one up.
+                let ends = has_focus || self.status.as_ref().is_some_and(|s| s.background.iter().any(|b| b.session.id == parent));
                 let r = place::resolve(&self.svc, Some(parent), None, project).and_then(|p| {
                     let a = Start {
                         goal: Some(goal),
@@ -360,6 +458,9 @@ impl App {
                     }
                 });
                 self.done_anyhow(r, |s| format!("session {}: {}", s.id, s.goal));
+                if ends {
+                    self.revertible();
+                }
             }
             Ask::Domain { project } => {
                 let r = self.svc.set_project_domain(Some(project), &text);
@@ -369,16 +470,101 @@ impl App {
             Ask::EndFocus => {
                 let r = self.svc.end(None, Some(text));
                 self.done(r, |s| format!("ended session {}: {}", s.id, s.goal));
+                self.revertible();
             }
             // @tui/pane-end-session: `x`, with or without a result
             Ask::EndSession { id } => {
                 let r = self.svc.end(Some(id), Some(text));
                 self.done(r, |s| format!("ended session {}: {}", s.id, s.goal));
+                self.revertible();
             }
             Ask::Result => {
                 let r = self.svc.add_result(None, &text);
                 self.done(r, |s| format!("result recorded for session {}: {}", s.id, s.goal));
             }
+            // @tui/past-keys: as `dwa edit` (@session/edit-session)
+            Ask::PastGoal { id } => {
+                let r = self.svc.edit(id, Some(text), None, None, None, None, false);
+                self.done(r, |s| format!("changed session {}: {}", s.id, s.goal));
+                self.revertible();
+            }
+            Ask::PastResult { id } => {
+                let r = self.svc.edit(id, None, None, Some(text), None, None, false);
+                self.done(r, |s| format!("changed session {}: {}", s.id, s.goal));
+                self.revertible();
+            }
+            // A time left as offered is not changed: `HH:MM` drops the seconds.
+            Ask::PastStart { id, offered, end } => {
+                let start = (text != offered).then_some(text);
+                match end {
+                    Some(end) => self.ask = Some((Ask::PastEnd { id, start, offered: end.clone() }, end)),
+                    None => self.edit_times(id, start, None),
+                }
+            }
+            Ask::PastEnd { id, start, offered } => {
+                let end = (text != offered).then_some(text);
+                self.edit_times(id, start, end);
+            }
+        }
+    }
+
+    fn edit_times(&mut self, id: Id, start: Option<String>, end: Option<String>) {
+        if start.is_none() && end.is_none() {
+            return;
+        }
+        let r = self.svc.edit(id, None, None, None, start, end, false);
+        self.done(r, |s| format!("changed session {}: {}", s.id, s.goal));
+        self.revertible();
+    }
+
+    /// `HH:MM` of `ts` in local time, as `t` offers it (@tui/past-keys).
+    fn hhmm(&self, ts: Ts) -> String {
+        rfc3339(self.svc.clock(), ts)[11..16].to_string()
+    }
+
+    /// @tui/pane-key-order: the past list's keys while it is open (@tui/past-toggle,
+    /// @tui/pane-select, @tui/past-keys, @tui/pane-no-line).
+    fn on_past_key(&mut self, code: KeyCode) {
+        match code {
+            KeyCode::Char('q') => self.quit = true,
+            KeyCode::Char('U') => self.revert(),
+            KeyCode::Char('h') | KeyCode::Esc => self.past = false,
+            KeyCode::Up | KeyCode::Down => {
+                let ids: Vec<Id> = self.past_rows.iter().map(|s| s.id).collect();
+                if ids.is_empty() {
+                    return;
+                }
+                let pos = self.past_sel.and_then(|id| ids.iter().position(|&x| x == id)).unwrap_or(0);
+                let next = if code == KeyCode::Down { (pos + 1).min(ids.len() - 1) } else { pos.saturating_sub(1) };
+                self.past_sel = Some(ids[next]);
+            }
+            KeyCode::Char('g' | 'r' | 't' | 'o') | KeyCode::Delete if self.selected_past().is_some() => {
+                let s = self.selected_past().cloned().expect("a selected line");
+                let c = match code {
+                    KeyCode::Char(c) => c,
+                    _ => 'D',
+                };
+                match c {
+                    'g' => self.ask = Some((Ask::PastGoal { id: s.id }, s.goal.clone())),
+                    'r' => self.ask = Some((Ask::PastResult { id: s.id }, s.result.clone().unwrap_or_default())),
+                    't' => {
+                        let offered = self.hhmm(s.started_at);
+                        let end = s.ended_at.map(|e| self.hhmm(e));
+                        self.ask = Some((Ask::PastStart { id: s.id, offered: offered.clone(), end }, offered));
+                    }
+                    'o' => {
+                        let r = self.svc.edit(s.id, None, None, None, None, None, true);
+                        self.done(r, |s| format!("reopened session {}: {}", s.id, s.goal));
+                        self.revertible();
+                    }
+                    _ => {
+                        let r = self.svc.delete(s.id);
+                        self.done(r, |s| format!("removed session {}: {}", s.id, s.goal));
+                        self.revertible();
+                    }
+                }
+            }
+            _ => {}
         }
     }
 
@@ -411,6 +597,8 @@ impl App {
         if mods.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) {
             return;
         }
+        // @tui/pane-revert-hint: until the next key.
+        self.hint_until = None;
         if let Some(s) = self.splash() {
             match (s.kind, code) {
                 (SplashKind::Due, KeyCode::Char(' ')) => self.stop_unit(),
@@ -421,6 +609,9 @@ impl App {
                 _ => self.closed = Some(s),
             }
             return;
+        }
+        if self.past {
+            return self.on_past_key(code);
         }
         if self.menu {
             match code {
@@ -437,6 +628,14 @@ impl App {
         let has_focus = self.focus().is_some();
         match code {
             KeyCode::Char('q') => self.quit = true,
+            // @tui/pane-revert
+            KeyCode::Char('U') => self.revert(),
+            // @tui/past-toggle
+            KeyCode::Char('h') => {
+                self.past = true;
+                self.past_sel = None;
+                self.read();
+            }
             // @tui/menu-toggle
             KeyCode::Char('d') => self.menu = !self.menu,
             // @tui/pane-select
@@ -507,12 +706,14 @@ impl App {
         let Some(id) = self.selected_session().map(|s| s.id) else { return };
         let r = self.svc.cancel(Some(id));
         self.done(r, |s| format!("cancelled session {}: {}", s.id, s.goal));
+        self.revertible();
     }
 
     /// @tui/pane-keys: `Space` while a unit runs
     fn stop_unit(&mut self) {
         let r = self.svc.stop_unit();
         self.done(r, |(_, length)| format!("focus unit ended after {} min: take a break", length / 60));
+        self.revertible();
     }
 
     /// @tui/pane-pause: `p` while the pane shows nothing paused
@@ -701,25 +902,58 @@ fn draw(f: &mut Frame, app: &App) {
             State::Ok => {}
         }
     }
+    if app.past {
+        lines = past_lines(app);
+    }
     let title = app.status.as_ref().map(status::render).unwrap_or_default();
     f.render_widget(
         Paragraph::new(lines).wrap(Wrap { trim: false }).block(Block::bordered().title(" dwa ").title_bottom(Line::from(Span::styled(title, dim)))),
         main,
     );
-    if app.menu {
+    if app.menu && !app.past {
         draw_menu(f, app, main);
     }
-    f.render_widget(Paragraph::new(app.flash.clone()), flash);
+    let mut said = vec![Span::raw(app.flash.clone())];
+    if app.hint() {
+        said.push(Span::styled(if app.flash.is_empty() { "U reverts" } else { " · U reverts" }, dim));
+    }
+    f.render_widget(Paragraph::new(Line::from(said)), flash);
     if let Some((ask, text)) = &app.ask {
         f.render_widget(Paragraph::new(format!("{}: {text}▏", ask.prompt())).style(Style::default().fg(ACCENT)), input);
     }
     f.render_widget(Paragraph::new(help(app)).style(dim).wrap(Wrap { trim: true }), keys);
 }
 
+/// @tui/past-lines: one line per session of the past list, the selected one marked.
+fn past_lines(app: &App) -> Vec<Line<'static>> {
+    let dim = Style::default().fg(Color::DarkGray);
+    let mut lines = vec![Line::from(Span::styled("past sessions, last 7 days", dim))];
+    if app.past_rows.is_empty() {
+        lines.push(Line::from(Span::styled("none ended", dim)));
+    }
+    let clock = app.svc.clock();
+    for s in &app.past_rows {
+        let start = rfc3339(clock, s.started_at);
+        let end = s.ended_at.map(|e| rfc3339(clock, e)).unwrap_or_default();
+        let outcome = match (&s.result, s.cancelled) {
+            (Some(r), _) => format!("→ {r}"),
+            (None, true) => "(cancelled)".into(),
+            (None, false) => "(result?)".into(),
+        };
+        let text = format!(" #{} {} {}–{}  {}  {} ", s.id, &start[5..10], &start[11..16], end.get(11..16).unwrap_or(""), s.goal, outcome);
+        let style = if app.past_sel == Some(s.id) { Style::default().fg(Color::Black).bg(ACCENT) } else { Style::default() };
+        lines.push(Line::styled(text, style));
+    }
+    lines
+}
+
 /// The keys that do something now.
 fn help(app: &App) -> String {
     if app.ask.is_some() {
         return "Enter accept · Esc cancel".into();
+    }
+    if app.past {
+        return "↑↓ select · g goal · r result · t times · o reopen · Del remove · U revert · h close · q quit".into();
     }
     let mut keys: Vec<&str> = Vec::new();
     if app.menu {
@@ -753,7 +987,7 @@ fn help(app: &App) -> String {
     if app.status.as_ref().is_some_and(|s| !s.awaiting_result.is_empty()) {
         keys.push("r result");
     }
-    keys.extend(["z quiet", "q quit"]);
+    keys.extend(["h past", "z quiet", "q quit"]);
     keys.join(" · ")
 }
 
@@ -1167,6 +1401,102 @@ mod tests {
         assert!(app.flash.starts_with('✗'), "{}", app.flash);
         assert_eq!(app.focus().unwrap().units, 2);
         assert!(app.focus().unwrap().running.is_none());
+    }
+
+    #[test]
+    fn u_reverts_what_this_pane_did_with_a_hint_and_nothing_else() {
+        let (mut app, clock) = pane();
+        start(&mut app);
+        later(&mut app, &clock, 30);
+        key(&mut app, 'u'); // ends the unit: revertible, no question
+        assert!(app.ask.is_none());
+        assert!(app.hint(), "the hint shows");
+        key(&mut app, 'd'); // any next key takes the hint away
+        assert!(!app.hint());
+        later(&mut app, &clock, 2);
+        key(&mut app, 'U');
+        assert!(app.flash.contains("dwa stop"), "{}", app.flash);
+        assert!(app.focus().unwrap().running.is_some(), "the unit runs again");
+        // Nothing left to revert.
+        key(&mut app, 'U');
+        assert!(app.flash.starts_with('✗'), "{}", app.flash);
+
+        // What another frontend did is not this pane's to revert (@tui/pane-revert).
+        app.svc.stop_unit().unwrap();
+        app.read();
+        key(&mut app, 'U');
+        assert!(app.flash.starts_with('✗'), "{}", app.flash);
+        assert!(app.focus().unwrap().running.is_none());
+
+        // Nor is this pane's, once another frontend changed the state since.
+        key(&mut app, 'u'); // starts the next unit: not revertible
+        key(&mut app, 'u'); // ends it
+        app.svc.set_quiet(None).unwrap();
+        key(&mut app, 'U');
+        assert!(app.flash.starts_with('✗'), "{}", app.flash);
+        assert!(app.focus().unwrap().running.is_none());
+    }
+
+    #[test]
+    fn the_past_list_changes_reopens_and_removes_sessions() {
+        let (mut app, clock) = pane();
+        app.svc.set_setting("min-unit-length", Some("0")).unwrap();
+        start(&mut app);
+        later(&mut app, &clock, 30);
+        app.svc.end(None, Some("r1".into())).unwrap();
+        later(&mut app, &clock, 5);
+        app.svc.start(Start { goal: Some("second".into()), ..Default::default() }).unwrap();
+        later(&mut app, &clock, 20);
+        app.svc.end(None, None).unwrap();
+        app.read();
+        key(&mut app, 'h');
+        assert!(app.past);
+        assert_eq!(app.past_rows.iter().map(|s| s.id).collect::<Vec<_>>(), vec![2, 1], "most recently ended first");
+        assert_eq!(app.past_sel, Some(2));
+        // Keys outside the list's do nothing while it is open (@tui/pane-key-order).
+        key(&mut app, 's');
+        assert!(app.ask.is_none());
+        // `g` offers the goal; the answer changes it.
+        key(&mut app, 'g');
+        assert_eq!(app.ask.as_ref().map(|(_, t)| t.as_str()), Some("second"));
+        enter_text(&mut app, "!");
+        assert_eq!(app.svc.session(2).unwrap().goal, "second!");
+        assert!(app.hint());
+        // `r` gives it a result.
+        key(&mut app, 'r');
+        enter_text(&mut app, "r2");
+        assert_eq!(app.svc.session(2).unwrap().result.as_deref(), Some("r2"));
+        // `t`: the start as offered stays, the end changes.
+        key(&mut app, 't');
+        assert_eq!(app.ask.as_ref().map(|(_, t)| t.as_str()), Some("09:35"));
+        app.on_key(KeyCode::Enter, KeyModifiers::NONE);
+        assert_eq!(app.ask.as_ref().map(|(_, t)| t.as_str()), Some("09:55"));
+        for _ in 0..5 {
+            app.on_key(KeyCode::Backspace, KeyModifiers::NONE);
+        }
+        enter_text(&mut app, "09:50");
+        let s = app.svc.session(2).unwrap();
+        assert_eq!(s.ended_at.unwrap() - s.started_at, 15 * 60);
+        // Delete removes it at once; `U` brings it back.
+        app.on_key(KeyCode::Delete, KeyModifiers::NONE);
+        assert!(app.ask.is_none());
+        assert!(app.svc.session(2).is_err());
+        assert_eq!(app.past_sel, Some(1), "the first line once the selected one is gone");
+        key(&mut app, 'U');
+        assert_eq!(app.svc.session(2).unwrap().goal, "second!");
+        // `o` reopens the selected one: here it fails, a later focus session started.
+        app.on_key(KeyCode::Down, KeyModifiers::NONE);
+        app.on_key(KeyCode::Up, KeyModifiers::NONE);
+        app.on_key(KeyCode::Down, KeyModifiers::NONE);
+        assert_eq!(app.past_sel, Some(1));
+        key(&mut app, 'o');
+        assert!(app.flash.starts_with('✗'), "{}", app.flash);
+        app.on_key(KeyCode::Up, KeyModifiers::NONE);
+        key(&mut app, 'o');
+        assert!(app.svc.session(2).unwrap().is_active());
+        assert_eq!(app.past_rows.iter().map(|s| s.id).collect::<Vec<_>>(), vec![1]);
+        app.on_key(KeyCode::Esc, KeyModifiers::NONE);
+        assert!(!app.past);
     }
 
     #[test]

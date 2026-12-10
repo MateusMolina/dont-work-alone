@@ -75,6 +75,8 @@ pub trait Store {
     /// Ends the active session `id`, or without one the active focus session, recording
     /// `result`, and the running unit or the break, with a lasting pause, when it is the focus
     /// session; `Ok(None)` when it is not active. It is a cancelled session when `cancelled`.
+    /// Like `end_unit` and a `start_session` that ends a session, a revertible action
+    /// (@session/revertible-action).
     fn end_session(&self, id: Option<Id>, at: Ts, result: Option<&str>, cancelled: bool) -> Result<Option<Session>>;
     /// The sessions awaiting a result, the most recently ended first (@session/awaiting-result).
     fn awaiting_results(&self) -> Result<Vec<Session>>;
@@ -103,6 +105,21 @@ pub trait Store {
     fn start_pause(&self, at: Ts) -> Result<Pausing>;
     /// Ends the pause that lasts; `Ok(None)` when none does.
     fn end_pause(&self, at: Ts) -> Result<Option<Pause>>;
+
+    /// Changes session `id` as `edit` says, at `at` (the present), and trims the units and
+    /// pauses to the focus sessions (@session/edit, @session/edit-result, @session/reopen,
+    /// @session/trim). Fails, changing nothing, as @session/edit-fail and @session/reopen-fail
+    /// say for what only the stored sessions can tell: overlapping focus sessions, a reopen.
+    fn edit_session(&self, id: Id, edit: &SessionEdit, at: Ts) -> Result<Session>;
+    /// Removes session `id` as @session/delete says, and trims the units and pauses
+    /// (@session/trim). The session as it was.
+    fn delete_session(&self, id: Id, at: Ts) -> Result<Session>;
+    /// Puts back what the latest revertible action of this machine changed
+    /// (@session/revert), unless @session/revert-fail says it can't be.
+    fn revert(&self, at: Ts) -> Result<Reverted>;
+    /// A digest of the state, as `revert` compares it: what `dwa agent` changes left out. A pane
+    /// reverts only its own action, so only while this is what it left (@tui/pane-revert).
+    fn fingerprint(&self) -> Result<i64>;
 
     fn agent(&self, id: &str) -> Result<Option<AgentSession>>;
     /// Records `state` from `at` for agent session `id`, unless it is in that state already;

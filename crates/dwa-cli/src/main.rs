@@ -162,6 +162,36 @@ pub enum Cmd {
         #[arg(long, short)]
         session: Option<Id>,
     },
+    /// Change a session afterwards: its goal, task, result, start or end, or reopen it
+    Edit {
+        /// The session id
+        id: Id,
+        /// What you expect to have when this session ends
+        #[arg(long, short)]
+        goal: Option<String>,
+        /// What in the project it works on; empty for none
+        #[arg(long, short)]
+        task: Option<String>,
+        /// What it produced or found (an ended session only)
+        #[arg(long, short)]
+        result: Option<String>,
+        /// When it started: HH:MM on the day it started, or a timestamp
+        #[arg(long)]
+        start: Option<String>,
+        /// When it ended: HH:MM on the day it ended, or a timestamp
+        #[arg(long)]
+        end: Option<String>,
+        /// Make the ended session active again, without its end and result
+        #[arg(long)]
+        reopen: bool,
+    },
+    /// Remove an ended session, its focus units with it (`dwa revert` brings it back)
+    Delete {
+        /// The session id
+        id: Id,
+    },
+    /// Revert the latest action that ended a session or a focus unit, or changed or removed a session
+    Revert,
     /// Report an agent session's state (`working`, `waiting`, `closed`)
     Agent {
         state: String,
@@ -276,6 +306,9 @@ pub fn open() -> Result<Svc> {
     let loc = paths::location()?;
     loc.check()?;
     let store = SqliteStore::open(&loc.db).with_context(|| format!("opening {}", loc.db.display()))?;
+    // This machine's own records, which sync never carries (@session/revert).
+    let local = loc.dir().join("local.db");
+    let store = store.with_local(&local).with_context(|| format!("opening {}", local.display()))?;
     Ok(Service::new(store, clock).on_machine(sync::machine()))
 }
 

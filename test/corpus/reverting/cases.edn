@@ -1,0 +1,111 @@
+{:repos {"remote.git" {:bare true}}
+ :cases
+ [{:name "revert-an-end"
+   :satisfy [session/revert status/status-json]
+   :steps [{:at "2026-12-03T09:00:00Z" :run ["start" "--goal" "G"]}
+           {:at "2026-12-03T09:20:00Z" :run ["end" "--result" "R"]}
+           {:at "2026-12-03T09:22:00Z" :run ["revert"] :out-has "dwa end"}
+           {:run ["status" "--json"]
+            :json-has {"focus" {"id" 1 "goal" "G" "unit" {"minutes" 22} "break" nil} "awaiting_result" []}}
+           {:run ["sessions" "--from" "2026-12-03" "--to" "2026-12-03" "--json"]
+            :json-has [{"id" 1 "end" nil "result" nil}]}]}
+
+  {:name "revert-a-stop"
+   :satisfy [session/revert]
+   :steps [{:at "2026-12-03T09:00:00Z" :run ["start" "--goal" "G"]}
+           {:at "2026-12-03T09:40:00Z" :run ["stop"]}
+           {:at "2026-12-03T09:45:00Z" :run ["revert"] :out-has "dwa stop"}
+           {:run ["status" "--json"] :json-has {"focus" {"unit" {"minutes" 45} "break" nil}}}]}
+
+  {:name "revert-a-cancel"
+   :satisfy [session/revert]
+   :steps [{:at "2026-12-03T09:00:00Z" :run ["delegate" "--goal" "BG" "--no-agent"]}
+           {:at "2026-12-03T09:10:00Z" :run ["end" "--session" "1" "--cancel"]}
+           {:at "2026-12-03T09:11:00Z" :run ["revert"] :out-has "session 1"}
+           {:run ["status" "--json"] :json-has {"background" [{"id" 1}]}}]}
+
+  {:name "revert-a-move-removes-the-session-it-started"
+   :satisfy [session/revert]
+   :steps [{:at "2026-12-03T09:00:00Z" :run ["start" "--goal" "A"]}
+           {:at "2026-12-03T09:10:00Z" :run ["move" "--goal" "B" "--result" "RA"]}
+           {:at "2026-12-03T09:12:00Z" :run ["revert"] :out-has "session 2"}
+           {:run ["sessions" "--from" "2026-12-03" "--to" "2026-12-03" "--json"]
+            :json-has [{"id" 1 "goal" "A" "end" nil "result" nil}]}
+           {:run ["status" "--json"] :json-has {"focus" {"id" 1 "unit" {"minutes" 12}}}}]}
+
+  {:name "revert-a-start-that-takes-up-a-background-session"
+   :satisfy [session/revert]
+   :steps [{:at "2026-12-03T09:00:00Z" :run ["delegate" "--goal" "BG" "--no-agent"]}
+           {:at "2026-12-03T09:10:00Z" :run ["start" "--goal" "F" "--parent" "1" "--result" "R"]}
+           {:at "2026-12-03T09:11:00Z" :run ["revert"] :out-has "dwa start --parent"}
+           {:run ["status" "--json"] :json-has {"focus" nil "background" [{"id" 1}]}}]}
+
+  {:name "revert-an-edit-and-a-delete"
+   :satisfy [session/revert]
+   :steps [{:at "2026-12-03T09:00:00Z" :run ["start" "--goal" "G"]}
+           {:at "2026-12-03T09:45:00Z" :run ["end" "--result" "R"]}
+           {:at "2026-12-03T10:00:00Z" :run ["edit" "1" "--goal" "G2" "--end" "09:30"]}
+           {:run ["revert"] :out-has "dwa edit"}
+           {:run ["sessions" "--from" "2026-12-03" "--to" "2026-12-03" "--json"]
+            :json-has [{"id" 1 "goal" "G" "end" "2026-12-03T09:45:00+00:00" "units" 1 "minutes" 45}]}
+           {:run ["delete" "1"]}
+           {:run ["revert"] :out-has "dwa delete"}
+           {:run ["sessions" "--from" "2026-12-03" "--to" "2026-12-03" "--json"]
+            :json-has [{"id" 1 "goal" "G" "result" "R" "units" 1 "minutes" 45}]}]}
+
+  {:name "only-the-latest-and-only-once"
+   :satisfy [session/revert session/revert-fail dwa/cmd-exit]
+   :steps [{:run ["revert"] :exit :fail :err? true}
+           {:at "2026-12-03T09:00:00Z" :run ["start" "--goal" "A"]}
+           ;; starting reverts nothing: it is no revertible action
+           {:run ["revert"] :exit :fail :err? true}
+           {:at "2026-12-03T09:30:00Z" :run ["stop"]}
+           {:at "2026-12-03T09:31:00Z" :run ["end"]}
+           {:run ["revert"] :out-has "dwa end"}
+           {:run ["revert"] :exit :fail :err? true}
+           {:run ["status" "--json"] :json-has {"focus" {"id" 1 "unit" nil}}}]}
+
+  {:name "no-revert-after-another-change"
+   :satisfy [session/revert-fail dwa/cmd-atomic]
+   :steps [{:at "2026-12-03T09:00:00Z" :run ["start" "--goal" "A"]}
+           {:at "2026-12-03T09:30:00Z" :run ["stop"]}
+           {:at "2026-12-03T09:35:00Z" :run ["unit"]}
+           {:run ["revert"] :exit :fail :err? true}
+           {:run ["status" "--json"] :json-has {"focus" {"unit" {"minutes" 0}}}}
+           {:at "2026-12-03T09:40:00Z" :run ["stop"]}
+           {:run ["quiet" "30"]}
+           {:run ["revert"] :exit :fail :err? true}
+           {:run ["status" "--json"] :json-has {"focus" {"unit" nil}}}]}
+
+  {:name "an-agent-reporting-its-state-does-not-stop-a-revert"
+   :satisfy [session/revert-fail session/revert workspace/agent-state-set]
+   :steps [{:at "2026-12-03T09:00:00Z" :run ["delegate" "--goal" "BG" "--agent-session" "a1"]}
+           {:at "2026-12-03T09:10:00Z" :run ["start" "--goal" "F"]}
+           {:at "2026-12-03T09:40:00Z" :run ["stop"]}
+           {:at "2026-12-03T09:41:00Z" :run ["agent" "waiting" "--agent-session" "a1"]}
+           {:at "2026-12-03T09:42:00Z" :run ["revert"]}
+           {:run ["status" "--json"]
+            :json-has {"focus" {"unit" {"minutes" 32}} "background" [{"id" 1 "agent" {"state" "waiting" "minutes" 1}}]}}]}
+
+  {:name "no-revert-after-ten-minutes"
+   :satisfy [session/revert-fail]
+   :steps [{:at "2026-12-03T09:00:00Z" :run ["start" "--goal" "A"]}
+           {:at "2026-12-03T09:30:00Z" :run ["end"]}
+           {:at "2026-12-03T09:40:01Z" :run ["revert"] :exit :fail :err? true}
+           {:run ["status" "--json"] :json-has {"focus" nil}}]}
+
+  {:name "a-revert-is-this-machines"
+   :satisfy [session/revert-fail sync/sync-before-write]
+   :steps [{:at "2026-12-03T09:00:00Z" :run ["sync" "init" "{root}/remote.git"]}
+           {:run ["sync" "init" "{root}/remote.git"] :home "laptop"}
+           {:run ["start" "--goal" "A"]}
+           {:at "2026-12-03T09:30:00Z" :run ["stop"]}
+           ;; the laptop brings in the stop, which it did not make
+           {:at "2026-12-03T09:31:00Z" :run ["sync"] :home "laptop"}
+           {:run ["revert"] :home "laptop" :exit :fail :err? true}
+           ;; this machine can, until the laptop changes something it brings in
+           {:run ["revert"]}
+           {:at "2026-12-03T09:32:00Z" :run ["stop"]}
+           {:run ["sync"]}
+           {:at "2026-12-03T09:33:00Z" :run ["quiet" "10"] :home "laptop"}
+           {:run ["revert"] :exit :fail :err? true}]}]}

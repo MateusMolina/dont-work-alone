@@ -237,3 +237,31 @@ impl Strategy {
         }
     }
 }
+
+/// What `dwa edit` changes of a session (@session/edit, @session/reopen); `None` leaves a
+/// field as it is.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SessionEdit {
+    pub goal: Option<String>,
+    /// `Some(None)` takes its task away.
+    pub task: Option<Option<String>>,
+    pub result: Option<String>,
+    pub start: Option<Ts>,
+    pub end: Option<Ts>,
+    /// Makes the ended session active again (@session/reopen); with nothing else.
+    pub reopen: bool,
+}
+
+impl SessionEdit {
+    pub fn is_empty(&self) -> bool {
+        *self == SessionEdit::default()
+    }
+}
+
+/// What `dwa revert` put back (@session/revert): the command whose change it reverted, such as
+/// `end` or `stop`, and the sessions that change ended, changed or removed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Reverted {
+    pub action: String,
+    pub sessions: Vec<Id>,
+}

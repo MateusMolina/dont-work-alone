@@ -10,6 +10,8 @@ use dwa_core::{Error, Result};
 use rusqlite::{params, Connection, OptionalExtension, Row, TransactionBehavior};
 use std::path::Path;
 
+mod revert;
+
 /// The current schema, for a new file.
 const SCHEMA: &str = r#"
 CREATE TABLE session (
@@ -350,6 +352,133 @@ fn end(conn: &Connection, id: Id, at: Ts, result: Option<&str>, cancelled: bool)
     Ok(n == 1)
 }
 
+/// `dwa edit <id> --reopen` (@session/reopen, @session/reopen-fail): `s` active again, without
+/// its end, its result and its being cancelled.
+fn reopen(c: &Connection, s: &Session) -> Result<()> {
+    let Some(ended) = s.ended_at else { return Err(Error::invalid(format!("session {} is active", s.id))) };
+    if s.kind == Kind::Focus {
+        if let Some(f) = active_focus(c)? {
+            return Err(Error::invalid(format!("a focus session is active: {} (session {})", f.goal, f.id)));
+        }
+        if let Some(later) = sessions(c, "WHERE kind = 'focus' AND id <> ?1 AND started_at >= ?2 ORDER BY started_at LIMIT 1", params![s.id, ended])?.pop() {
+            return Err(Error::invalid(format!(
+                "session {} started after session {} ended: take it up with `dwa start --parent {}`",
+                later.id, s.id, s.id
+            )));
+        }
+    }
+    c.execute("UPDATE session SET ended_at = NULL, result = NULL, result_at = NULL, cancelled = 0 WHERE id = ?1", [s.id]).q()?;
+    Ok(())
+}
+
+/// `dwa edit <id>` with fields to change (@session/edit, @session/edit-result): what only the
+/// stored sessions can fail (@session/edit-fail) fails here.
+fn change(c: &Connection, s: &Session, e: &SessionEdit, at: Ts) -> Result<()> {
+    if s.is_active() && e.result.is_some() {
+        return Err(Error::invalid(format!("session {} is active: `dwa end --session {} --result ...` ends it with one", s.id, s.id)));
+    }
+    if s.is_active() && e.end.is_some() {
+        return Err(Error::invalid(format!("session {} is active: it has no end to change", s.id)));
+    }
+    let start = e.start.unwrap_or(s.started_at);
+    let end = e.end.or(s.ended_at);
+    if start > at || end.is_some_and(|x| x > at) {
+        return Err(Error::invalid("a session can't start or end after the present"));
+    }
+    if end.is_some_and(|x| start >= x) {
+        return Err(Error::invalid("a session must start before it ends"));
+    }
+    if s.kind == Kind::Focus {
+        // Half-open spans: one may end at the moment the next starts (@session/move).
+        let other = sessions(
+            c,
+            "WHERE kind = 'focus' AND id <> ?1 AND (?3 IS NULL OR started_at < ?3) AND (ended_at IS NULL OR ended_at > ?2) ORDER BY started_at LIMIT 1",
+            params![s.id, start, end],
+        )?
+        .pop();
+        if let Some(o) = other {
+            return Err(Error::invalid(format!("session {} would be active at the same time as focus session {} ({})", s.id, o.id, o.goal)));
+        }
+    }
+    let (result, result_at, cancelled) = match &e.result {
+        // A result it had keeps the moment it was recorded (@domain/bu-count).
+        Some(r) => (Some(r.clone()), Some(s.result_at.filter(|_| s.result.is_some()).unwrap_or(at)), false),
+        None => (s.result.clone(), s.result_at, s.cancelled),
+    };
+    c.execute(
+        "UPDATE session SET goal = ?1, task = ?2, result = ?3, result_at = ?4, cancelled = ?5, started_at = ?6, ended_at = ?7 WHERE id = ?8",
+        params![
+            e.goal.as_deref().unwrap_or(&s.goal),
+            e.task.clone().unwrap_or_else(|| s.task.clone()),
+            result,
+            result_at,
+            cancelled,
+            start,
+            end,
+            s.id
+        ],
+    )
+    .q()?;
+    Ok(())
+}
+
+/// @session/trim: each unit and pause from the first to the last of its moments at which a
+/// focus session is active, or removed when it has none; @session/trim-gap: fails when one would
+/// keep a moment at which none is between two at which one is. Only the units and pauses that
+/// share a moment with `[lo, hi)`, the spans a focus session had and has, can change.
+fn trim(c: &Connection, lo: Ts, hi: Ts) -> Result<()> {
+    const OPEN: Ts = Ts::MAX;
+    let mut spans: Vec<(Ts, Ts)> = sessions(c, "WHERE kind = 'focus' ORDER BY started_at", [])?
+        .iter()
+        .map(|s| (s.started_at, s.ended_at.unwrap_or(OPEN)))
+        .filter(|(a, b)| a < b)
+        .collect();
+    spans.sort();
+    // The spans in which some focus session is active, merged where they touch.
+    let mut merged: Vec<(Ts, Ts)> = Vec::new();
+    for (a, b) in spans {
+        match merged.last_mut() {
+            Some(last) if a <= last.1 => last.1 = last.1.max(b),
+            _ => merged.push((a, b)),
+        }
+    }
+    let spans = merged;
+    for table in ["unit", "pause"] {
+        let rows: Vec<(Id, Ts, Option<Ts>)> = {
+            let mut st = c
+                .prepare(&format!("SELECT id, started_at, ended_at FROM {table} WHERE started_at < ?2 AND (ended_at IS NULL OR ended_at > ?1)"))
+                .q()?;
+            let rows = st.query_map([lo, hi], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).q()?;
+            rows.collect::<rusqlite::Result<_>>().q()?
+        };
+        for (id, from, to) in rows {
+            let to_or_open = to.unwrap_or(OPEN);
+            let within = spans.iter().filter(|(a, b)| *a < to_or_open && from < *b).map(|(a, b)| (from.max(*a), to_or_open.min(*b)));
+            let (first, last) = within.fold((None, None), |(f, l): (Option<Ts>, Option<Ts>), (a, b)| {
+                (Some(f.map_or(a, |f| f.min(a))), Some(l.map_or(b, |l| l.max(b))))
+            });
+            match (first, last) {
+                (Some(f), Some(l)) if f < l => {
+                    if spans.iter().filter(|(a, b)| *a < l && f < *b).count() > 1 {
+                        let what = if table == "unit" { "a focus unit" } else { "a pause" };
+                        return Err(Error::invalid(format!(
+                            "that would leave {what} with time in no focus session between its start and its end"
+                        )));
+                    }
+                    let end = (l != OPEN).then_some(l);
+                    if f != from || end != to {
+                        c.execute(&format!("UPDATE {table} SET started_at = ?1, ended_at = ?2 WHERE id = ?3"), params![f, end, id]).q()?;
+                    }
+                }
+                _ => {
+                    c.execute(&format!("DELETE FROM {table} WHERE id = ?1"), [id]).q()?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 impl SqliteStore {
     pub fn open(path: &Path) -> Result<Self> {
         if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
@@ -421,7 +550,19 @@ impl SqliteStore {
             tx.commit().q()?;
             conn.execute_batch("PRAGMA foreign_keys = ON;").q()?;
         }
+        // Until `with_local` names this machine's file, the revert record lives in memory.
+        conn.execute_batch("ATTACH DATABASE ':memory:' AS local;").q()?;
+        conn.execute_batch(revert::LOCAL_SCHEMA).q()?;
         Ok(SqliteStore { conn })
+    }
+
+    /// Keeps this machine's own records, such as the action `dwa revert` reverts, in the file
+    /// at `path`, beside the state but never synced (@session/revert).
+    pub fn with_local(self, path: &Path) -> Result<Self> {
+        self.conn.execute_batch("DETACH DATABASE local;").q()?;
+        self.conn.execute("ATTACH DATABASE ?1 AS local", [path.to_string_lossy()]).q()?;
+        self.conn.execute_batch(revert::LOCAL_SCHEMA).q()?;
+        Ok(self)
     }
 
     /// Runs `f` in an `IMMEDIATE` transaction: it holds the write lock from the start, so
@@ -432,16 +573,38 @@ impl SqliteStore {
         tx.commit().q()?;
         Ok(out)
     }
+
+    /// `write`, for a command that may make a revertible action (@session/revertible-action):
+    /// when `f` names the command, what it changed is recorded, in the same transaction, as the
+    /// action `dwa revert` reverts.
+    fn write_revertible<T>(&self, at: Ts, f: impl FnOnce(&Connection) -> Result<(T, Option<String>)>) -> Result<T> {
+        self.write(|c| {
+            let before = revert::snapshot(c)?;
+            let (out, action) = f(c)?;
+            if let Some(action) = action {
+                revert::record(c, &action, at, &before)?;
+            }
+            Ok(out)
+        })
+    }
 }
 
 impl Store for SqliteStore {
     fn start_session(&self, s: &NewSession, ending: &Ending, at: Ts) -> Result<Claim<Session>> {
-        self.write(|c| {
+        // It ends a session, and so is revertible, when it moves on or takes one up.
+        let action = match (&ending.focus, &ending.background, s.kind) {
+            (Some(_), _, _) => Some("move"),
+            (None, Some(_), Kind::Focus) => Some("start --parent"),
+            (None, Some(_), Kind::Background) => Some("delegate"),
+            (None, None, _) => None,
+        };
+        let action = action.map(|a| if ending.cancel { format!("{a} --cancel") } else { a.to_string() });
+        self.write_revertible(at, |c| {
             let focus = active_focus(c)?;
             if s.kind == Kind::Focus {
                 match (&focus, &ending.focus) {
-                    (Some(f), None) => return Ok(Claim::Busy(f.clone())),
-                    (None, Some(_)) => return Ok(Claim::Idle),
+                    (Some(f), None) => return Ok((Claim::Busy(f.clone()), None)),
+                    (None, Some(_)) => return Ok((Claim::Idle, None)),
                     _ => {}
                 }
             }
@@ -490,7 +653,7 @@ impl Store for SqliteStore {
                 end_pause(c, at)?;
                 c.execute("INSERT INTO unit (started_at) VALUES (?1)", [at]).q()?;
             }
-            Ok(Claim::Done(session_by_id(c, id)?.expect("the session just inserted")))
+            Ok((Claim::Done(session_by_id(c, id)?.expect("the session just inserted")), action))
         })
     }
 
@@ -543,28 +706,28 @@ impl Store for SqliteStore {
     }
 
     fn end_unit(&self, at: Ts) -> Result<Option<Unit>> {
-        self.write(|c| {
-            let Some(mut u) = running(c)? else { return Ok(None) };
+        self.write_revertible(at, |c| {
+            let Some(mut u) = running(c)? else { return Ok((None, None)) };
             end_pause(c, at)?;
             c.execute("UPDATE unit SET ended_at = ?1 WHERE id = ?2", params![at, u.id]).q()?;
             u.ended_at = Some(at);
-            Ok(Some(u))
+            Ok((Some(u), Some("stop".into())))
         })
     }
 
     fn end_session(&self, id: Option<Id>, at: Ts, result: Option<&str>, cancelled: bool) -> Result<Option<Session>> {
-        self.write(|c| {
+        self.write_revertible(at, |c| {
             let s = match id {
                 Some(id) => session_by_id(c, id)?.filter(Session::is_active),
                 None => active_focus(c)?,
             };
-            let Some(s) = s else { return Ok(None) };
+            let Some(s) = s else { return Ok((None, None)) };
             if s.kind == Kind::Focus {
                 end_pause(c, at)?;
                 c.execute("UPDATE unit SET ended_at = ?1 WHERE ended_at IS NULL", [at]).q()?;
             }
             end(c, s.id, at, result, cancelled)?;
-            session_by_id(c, s.id)
+            Ok((session_by_id(c, s.id)?, Some(if cancelled { "end --cancel" } else { "end" }.into())))
         })
     }
 
@@ -677,6 +840,54 @@ impl Store for SqliteStore {
 
     fn end_pause(&self, at: Ts) -> Result<Option<Pause>> {
         self.write(|c| end_pause(c, at))
+    }
+
+    fn edit_session(&self, id: Id, e: &SessionEdit, at: Ts) -> Result<Session> {
+        self.write_revertible(at, |c| {
+            let s = session_by_id(c, id)?.ok_or_else(|| Error::invalid(format!("no session has the id {id}")))?;
+            if e.reopen {
+                reopen(c, &s)?;
+            } else {
+                change(c, &s, e, at)?;
+            }
+            let new = session_by_id(c, id)?.expect("the session just changed");
+            if s.kind == Kind::Focus {
+                let lo = s.started_at.min(new.started_at);
+                let hi = match (s.ended_at, new.ended_at) {
+                    (Some(a), Some(b)) => a.max(b),
+                    _ => Ts::MAX,
+                };
+                trim(c, lo, hi)?;
+            }
+            let s = new;
+            Ok((s, Some("edit".into())))
+        })
+    }
+
+    fn delete_session(&self, id: Id, at: Ts) -> Result<Session> {
+        self.write_revertible(at, |c| {
+            let s = session_by_id(c, id)?.ok_or_else(|| Error::invalid(format!("no session has the id {id}")))?;
+            if s.is_active() {
+                return Err(Error::invalid(format!("session {id} is active: end it, or cancel it (`dwa end --session {id} --cancel`)")));
+            }
+            c.execute("DELETE FROM session WHERE id = ?1", [id]).q()?;
+            c.execute("UPDATE session SET parent = ?1 WHERE parent = ?2", params![s.parent, id]).q()?;
+            if let Some(a) = &s.agent_session {
+                c.execute("DELETE FROM agent_session WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM session WHERE agent_session = ?1)", [a]).q()?;
+            }
+            if s.kind == Kind::Focus {
+                trim(c, s.started_at, s.ended_at.unwrap_or(Ts::MAX))?;
+            }
+            Ok((s, Some("delete".into())))
+        })
+    }
+
+    fn revert(&self, at: Ts) -> Result<Reverted> {
+        self.write(|c| revert::revert(c, at))
+    }
+
+    fn fingerprint(&self) -> Result<i64> {
+        revert::fingerprint(&self.conn)
     }
 
     fn agent(&self, id: &str) -> Result<Option<AgentSession>> {
@@ -846,6 +1057,35 @@ CREATE TABLE setting (
         let path = std::env::temp_dir().join(format!("dwa-{name}-{}.db", std::process::id()));
         let _ = std::fs::remove_file(&path);
         path
+    }
+
+    #[test]
+    fn the_revert_record_is_this_machines_and_not_in_the_state() {
+        let path = scratch("local");
+        let local = path.with_extension("local.db");
+        let _ = std::fs::remove_file(&local);
+        let clock = Arc::new(FixedClock::new(1000));
+        {
+            let svc = Service::new(SqliteStore::open(&path).unwrap().with_local(&local).unwrap(), Box::new(clock.clone()));
+            svc.start(start("g")).unwrap();
+            clock.advance(600);
+            svc.stop_unit().unwrap();
+        }
+        // The state that sync copies holds no record of it.
+        let main = Connection::open(&path).unwrap();
+        let n: i64 = main.query_row("SELECT count(*) FROM sqlite_master WHERE name = 'revert'", [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 0);
+        drop(main);
+        // Without this machine's file, nothing to revert; with it, the stop is reverted.
+        clock.advance(60);
+        let svc = Service::new(SqliteStore::open(&path).unwrap(), Box::new(clock.clone()));
+        assert!(svc.revert().is_err());
+        let svc = Service::new(SqliteStore::open(&path).unwrap().with_local(&local).unwrap(), Box::new(clock.clone()));
+        assert_eq!(svc.revert().unwrap().action, "stop");
+        assert!(svc.store().running_unit().unwrap().is_some());
+        drop(svc);
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(&local);
     }
 
     #[test]

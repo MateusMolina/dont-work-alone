@@ -36,6 +36,10 @@ dwa end --result "Confirmed on trace; filed follow-up"
 dwa end --session 2 --result "Test passes"
 dwa end --session 2 --cancel   # ended with no result, and none is asked for (also `--cancel` for `--result` on move, and on start --parent)
 dwa result "..." --session 1
+dwa revert             # undo the latest end, stop, move, edit or delete (this machine, 10 min, nothing changed since)
+dwa edit 1 --goal "..." --end 10:20   # change a session afterwards: goal, task, result, start, end
+dwa edit 1 --reopen    # take up a focus session ended too early (the time since is a break)
+dwa delete 1           # remove an ended session and its units (dwa revert brings it back)
 dwa status             # the state in one line; --json for scripts and agents
 dwa                    # the terminal interface
 ```
@@ -81,7 +85,9 @@ dwa                    # the terminal interface
 `s` start · `b` delegate · `m` move on / take up selected · `x` end selected background session · `c` cancel selected session ·
 `Enter` go to selected session's window · `↑` `↓` select session · `u` take a break or start next
 unit · `space` pause or resume · `e` end focus · `+` `-` extend unit or break by 5 minutes ·
-`r` add a result · `z` quiet for an hour · `d` today's domains · `q` quit.
+`r` add a result · `z` quiet for an hour · `d` today's domains · `U` revert what the pane just did ·
+`h` past sessions of the week (`g` goal · `r` result · `t` times · `o` reopen · `Delete` remove) · `q` quit.
+After an action that can be reverted, the pane says `U reverts` for a few seconds; it never asks.
 It reads the state every second, so it shows what other panes and agents did.
 
 When a focus unit is due, a splash fills the pane: `space` takes the break, `+` gives 5 minutes

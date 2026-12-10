@@ -187,6 +187,11 @@ fn nonempty(s: Option<String>) -> Option<String> {
     s.filter(|v| !v.trim().is_empty())
 }
 
+/// A task given to `dwa edit`: `None` when empty (@project/start-task).
+fn nonempty_some(s: String) -> Option<String> {
+    nonempty(Some(s))
+}
+
 fn minutes(secs: i64) -> i64 {
     secs.max(0) / 60
 }
@@ -543,6 +548,60 @@ impl<S: Store> Service<S> {
             Some(id) => Error::invalid(format!("session {id} can't take a result")),
             None => Error::invalid("no ended session is awaiting a result"),
         })
+    }
+
+    /// A time `dwa edit` is given (@session/edit-time): a timestamp, or `HH:MM` of local time
+    /// on the local date of `was`, the start or the end it changes.
+    pub fn edit_time(&self, given: &str, was: Ts) -> Result<Ts> {
+        let given = given.trim();
+        if let Ok(t) = chrono::DateTime::parse_from_rfc3339(given) {
+            return Ok(t.timestamp());
+        }
+        let hm = chrono::NaiveTime::parse_from_str(given, "%H:%M")
+            .map_err(|_| Error::invalid(format!("'{given}' is not a time: give HH:MM, or a timestamp such as 2026-12-03T09:00:00+01:00")))?;
+        let off = i64::from(self.clock.utc_offset(was));
+        let date = chrono::DateTime::from_timestamp(was + off, 0).map(|d| d.date_naive()).unwrap_or_default();
+        let guess = date.and_time(hm).and_utc().timestamp();
+        Ok(guess - i64::from(self.clock.utc_offset(guess - off)))
+    }
+
+    /// `dwa edit <id>`: @session/edit-session, @session/edit-time, @session/edit-fail,
+    /// @session/edit-result, @session/reopen, @session/reopen-fail, @session/trim.
+    pub fn edit(&self, id: Id, goal: Option<String>, task: Option<String>, result: Option<String>, start: Option<String>, end: Option<String>, reopen: bool) -> Result<Session> {
+        let s = self.session(id)?;
+        for (what, v) in [("goal", &goal), ("result", &result)] {
+            if v.as_deref().is_some_and(|v| v.trim().is_empty()) {
+                return Err(Error::invalid(format!("the {what} is empty")));
+            }
+        }
+        let start = start.map(|t| self.edit_time(&t, s.started_at)).transpose()?;
+        let end = end.map(|t| self.edit_time(&t, s.ended_at.unwrap_or(s.started_at))).transpose()?;
+        let edit = SessionEdit {
+            goal: goal.map(|g| g.trim().to_string()),
+            task: task.map(nonempty_some),
+            result: result.map(|r| r.trim().to_string()),
+            start,
+            end,
+            reopen,
+        };
+        if edit.is_empty() {
+            return Err(Error::invalid("nothing to change: give --goal, --task, --result, --start, --end or --reopen"));
+        }
+        if reopen && edit != (SessionEdit { reopen: true, ..Default::default() }) {
+            return Err(Error::invalid("--reopen takes no other change"));
+        }
+        self.store.edit_session(id, &edit, self.now())
+    }
+
+    /// `dwa delete <id>`: @session/delete, @session/delete-fail, @session/trim.
+    pub fn delete(&self, id: Id) -> Result<Session> {
+        self.session(id)?;
+        self.store.delete_session(id, self.now())
+    }
+
+    /// `dwa revert`: @session/revert, @session/revert-fail.
+    pub fn revert(&self) -> Result<Reverted> {
+        self.store.revert(self.now())
     }
 
     /// @session/extend, @session/extend-fail: what was extended and its extension now.
