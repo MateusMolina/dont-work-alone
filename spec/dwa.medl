@@ -23,6 +23,7 @@ Each component has a document of its own, which states its concepts and its inte
 - `status.medl`: the present @state in one JSON object, from which every @frontend and status line is built.
 - `tui.medl`: the @pane, the terminal interface.
 - `agent.medl`: what an @agent does with dwa.
+- `sync.medl`: sharing the @state between the @person's @machine|pl.
 - `usecases.medl`: the situations dwa is for.
 
 ## Principles
@@ -44,7 +45,7 @@ They are rationale, not requirements.
     The one human whose time dwa records.
 
 [:def [#state]] State
-    What dwa records: its @session|pl, with all they record, the @agent-session|pl they refer to, with their @agent-state|pl, the @focus-unit|pl, the @domain of each @project, the @extension of each @focus-unit and @break, their @pause|pl, the @strategy, @default-target and @target|pl of each @domain, and the settings of the @person, its @agent-kind|pl among them.
+    What dwa records: its @session|pl, with all they record, the @agent-session|pl they refer to, with their @agent-state|pl and @machine-name|pl, the @focus-unit|pl, the @domain of each @project, the @extension of each @focus-unit and @break, their @pause|pl, the @strategy, @default-target and @target|pl of each @domain, and the settings of the @person, its @agent-kind|pl among them.
 
 [:def [#frontend]] Frontend
     A program that shows or changes the @state: the command line, the terminal interface, a status line.
@@ -65,7 +66,7 @@ They are rationale, not requirements.
     A command MUST exit with status 0 when it succeeds, and with a non-zero status, after printing why, when it fails.
 
 [:req [#cmd-atomic]]
-    A command that fails MUST leave the @state unchanged.
+    A command that fails MUST leave the @state as it found it, after any @merge it began with (@sync-before-write).
 
 ## Settings
 [#settings]
@@ -83,7 +84,7 @@ They are rationale, not requirements.
     Every command MUST act on the same @state whichever working directory and @frontend it is run from; only the @folder it takes, and with it the @folder-project and the @branch, depends on the working directory.
 
 [:req [#state-live]]
-    A change to the @state made by one @frontend MUST be shown by every other running @frontend within 5 seconds, without restarting it.
+    A change to the @state made by one @frontend MUST be shown by every other running @frontend of the same @machine within 5 seconds, without restarting it.
 
 No conformance case can wait on a long-running @frontend, so a person's inspection covers @state-live.
 
@@ -94,7 +95,7 @@ No conformance case can wait on a long-running @frontend, so a person's inspecti
     When the environment variable `DWA_NOW` is set, dwa MUST take the time it holds, in RFC 3339, as the present, and MUST fail on every command when it holds no such time.
 
 [:req [#test-local]]
-    @local-time MUST be in the offset of `DWA_NOW` when it is set, and in the time zone of the machine otherwise.
+    @local-time MUST be in the offset of `DWA_NOW` when it is set, and in the time zone of the @machine otherwise.
 
 [:req [#test-home]]
-    When the environment variable `DWA_HOME` is set, dwa MUST keep all of its @state in the folder it names and read no @state from anywhere else.
+    When the environment variable `DWA_HOME` is set, dwa MUST keep all of its @state, its @machine-name, and the URL and working copy of its @sync-repo in the folder it names, and read no @state but from there and from that @sync-repo.

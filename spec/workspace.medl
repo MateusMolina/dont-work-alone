@@ -27,7 +27,8 @@ dwa opens @agent|pl and records what they do; the terminal multiplexer keeps the
 [:def [#mark]] Mark
     The pane option `@dwa-agent-session` of the terminal multiplexer, holding the id of an @agent-session.
 
-dwa records each @agent-session once, with its @agent-kind, its @folder and its @agent-state; a @session refers to at most one, and a @session started from another may refer to the same.
+dwa records each @agent-session once, with its @agent-kind, its @folder, its @agent-state and its @machine; a @session refers to at most one, and a @session started from another may refer to the same.
+An @agent keeps its conversation on the @machine it runs on, so an @agent-session can be resumed only there, though every @machine that shares the @state (@sync-repo) shows it.
 dwa records no @window: it finds one by its @mark among the panes of every session of the multiplexer.
 The ids the multiplexer gives its panes and windows are no name for them: psmux numbers them within each of its sessions, so the same id names a pane in several, and after a restart an id may name a pane that holds another program; a @mark goes with its pane and ends with it.
 The @brief is not the @person's own text, as a @goal is (@agent-own-words): it may be written by an @agent, and the @person accepts it before it is sent (@agent-brief).
@@ -57,7 +58,7 @@ The @brief is not the @person's own text, as a @goal is (@agent-own-words): it m
     A command that starts a @session MUST refer it to the @agent-session given with `--agent-session`; without it, to the @agent-session of the @session named by `--parent` (@start-from, @move-from), when that refers to one; and otherwise to the one @delegate-open opens, or to none.
 
 [:req [#agent-record-kind]]
-    A command that records a new @agent-session MUST record with it the @agent-kind given with `--agent`, or the default one, the @folder of the @session it starts, and the @agent-state `working`.
+    A command that records a new @agent-session MUST record with it the @agent-kind given with `--agent`, or the default one, the @folder of the @session it starts, the @agent-state `working`, and the @machine-name of the @machine it runs on.
 
 Taking up a @background-session goes on in the conversation its @agent already holds, so going to the @focus-session that took it up (@go) brings the @person back to that conversation.
 
@@ -99,7 +100,12 @@ A @background-session started with `--no-agent` is work the @person sets aside, 
     `dwa go [<id>]` MUST show in the terminal multiplexer the @window of the @agent-session of the @session of that @session-id, or without one of the active @focus-session, when the multiplexer has one: switching the client dwa runs in to its session, and selecting it there.
 
 [:req [#go-resume]]
-    When the multiplexer has no @window of that @agent-session, `dwa go` MUST open a new window (@window-session) in the @folder recorded with the @agent-session (@agent-record-kind), running the resume command of its @agent-kind, set the @mark of that @agent-session on its pane, and show it as @go says.
+    When the multiplexer has no @window of that @agent-session and it was recorded on this @machine or with no @machine-name, `dwa go` MUST open a new window (@window-session) in the @folder recorded with the @agent-session (@agent-record-kind), running the resume command of its @agent-kind, set the @mark of that @agent-session on its pane, and show it as @go says.
+
+[:req [#go-elsewhere]]
+    When the multiplexer has no @window of that @agent-session and it was recorded on another @machine, `dwa go` MUST fail, naming that @machine.
+
+An @agent-session recorded on another @machine runs there, or ran there and was left: from here the @person can end or cancel its @session (@end-session, @end-cancel), or go to that @machine to look at it.
 
 [:req [#go-fail]]
     `dwa go` MUST fail when the @session refers to no @agent-session, and, without `<id>`, when no @focus-session is active.

@@ -15,7 +15,7 @@ This document specifies `dwa status --json`: the present @state in one JSON obje
     - `id`: its @session-id;
     - `parent`: the @session-id of its @parent, or `null` when it has none;
     - `goal`, `domain`, `project`, `task`, `folder` and `branch`: its own, each `null` when it has none;
-    - `agent`: `null` when it refers to no @agent-session, otherwise an object with `kind` (its @agent-kind), `session` (its id), `state` (its @agent-state), and `minutes` (how long it has been in that @agent-state, in whole minutes, rounded down), for the @agent-session it refers to.
+    - `agent`: `null` when it refers to no @agent-session, otherwise an object with `kind` (its @agent-kind), `session` (its id), `state` (its @agent-state), `minutes` (how long it has been in that @agent-state, in whole minutes, rounded down), and `machine` (the @machine-name it was recorded with (@agent-record-kind), or `null` when it has none), for the @agent-session it refers to.
     The object of a @background-session MUST have exactly these keys.
 
 [:req [#status-focus]]

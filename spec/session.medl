@@ -77,7 +77,7 @@ The @person attends to one by looking at it, which leaves the timer where it is,
 [#sessions]
 
 [:req [#session-id-next]]
-    A @session MUST get as its @session-id one more than the number of @session|pl started before it.
+    A @session MUST get as its @session-id one more than the greatest @session-id of the @state, or 1 when the @state has no @session.
 
 [:req [#session-print-id]]
     A command that starts a @session MUST print its @session-id.

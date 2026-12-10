@@ -18,7 +18,7 @@ This document specifies the @pane: the terminal interface the @person keeps open
 [#keys]
 
 [:req [#pane-key-order]]
-    A key in the @pane MUST act as the first of these that applies says: while the @pane asks the @person something, it goes into the answer; on a @splash, it does what the @splash offers it for, and any other key only closes the @splash (@splash-close); while the @domains-menu is open, `↑`, `↓`, `+`, `-` and `Enter` do what the requirements of the @domains-menu say; and otherwise a key does what the other requirements of this section and of @pane-sessions-section say.
+    A key in the @pane MUST act as the first of these that applies says: `Ctrl+C` closes the @pane (@pane-quit); while the @pane asks the @person something, it goes into the answer; a key held with `Ctrl` or `Alt` does nothing; on a @splash, it does what the @splash offers it for, and any other key only closes the @splash (@splash-close); while the @domains-menu is open, `↑`, `↓`, `+`, `-` and `Enter` do what the requirements of the @domains-menu say; and otherwise a key does what the other requirements of this section and of @pane-sessions-section say.
 
 [:req [#pane-keys]]
     In the @pane, while a @focus-session is active, `u` MUST end the running @focus-unit (@unit-stop) when the @pane shows one running, and otherwise start the next one (@unit-start), and `e` MUST ask for a @result and end the active @focus-session with it (@end-result), or without one when the answer is empty (@end).
@@ -40,7 +40,10 @@ On a @splash, ending the @focus-unit or starting the next is what the @person is
     When the @pane asks for a @goal, it MUST ask what the @person expects to have when the @session ends.
 
 [:req [#pane-fail]]
-    When what a key of the @pane does fails as its command would (@cmd-exit), or the @pane cannot yet write the @state, the @pane MUST show why and leave the @state unchanged.
+    When what a key of the @pane does fails as its command would (@cmd-exit), the @pane MUST show why and leave the @state unchanged.
+
+[:req [#pane-quit]]
+    `q` and `Ctrl+C` MUST close the @pane, leaving the @state unchanged.
 
 How the @pane shows the active @focus-session, and its other keys, such as for a @result given later or for @quiet, are left to the implementation.
 
@@ -48,7 +51,7 @@ How the @pane shows the active @focus-session, and its other keys, such as for a
 [#pane-sessions-section]
 
 [:req [#pane-sessions]]
-    The @pane MUST show one line for each active @session: the active @focus-session's first, with the length of its running @focus-unit or of the @break and whether it is paused (@pause), then, but during a @break, one for each object of `background` in @status-json, in its order; each with its `id`, `goal` and `project`, and its @agent-state, with the minutes of a `waiting` one, or that it has no @agent.
+    The @pane MUST show one line for each active @session: the active @focus-session's first, with the length of its running @focus-unit or of the @break and whether it is paused (@pause), then, but during a @break, one for each object of `background` in @status-json, in its order; each with its `id`, `goal` and `project`, and its @agent-state, with the minutes of a `waiting` one, and the @machine-name of its @agent-session when it was recorded on another @machine (@agent-record-kind), or that it has no @agent.
 
 [:req [#pane-select]]
     While the @domains-menu is closed, `↑` and `↓` MUST select one of the lines of @pane-sessions, and one of them MUST be selected whenever there is any: the first when the @pane opens or the selected line is no longer shown.
