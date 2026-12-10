@@ -5,6 +5,7 @@
   A case file holds
     {:repos {\"notes\" {:origin \"https://github.com/alice/notes.git\"}  ; a git repository (branch: main, or :branch / :detached)
              \"bare\"  {}                                            ; one without a remote
+             \"remote.git\" {:bare true}                             ; a bare repository (branch: main), such as a sync repository
              \"notes/sub\" :dir}                                     ; a plain folder
      :cases [{:name \"...\" :satisfy [session/start ...]
               :steps [{:at \"2026-12-03T09:00:00Z\" :in \"notes\" :run [\"start\" ...] ...}]}]}
@@ -21,7 +22,9 @@
     :json   the exact JSON its standard output must hold
     :json-has  a JSON value the output must contain (maps by key, recursively)
     :out-has / :err-has  text its standard output / error must contain
-    :err?   true: its standard error must say something"
+    :err?   true: its standard error must say something
+    :mv     [from to]: instead of running dwa, renames a path below the case's root, such as
+            a sync repository to make it unreachable"
   (:require [babashka.fs :as fs]
             [cheshire.core :as json]
             [clojure.edn :as edn]
@@ -58,7 +61,9 @@
   (doseq [[rel spec] (sort-by (comp count key) repos)
           :let [dir (fs/path root rel)]]
     (fs/create-dirs dir)
-    (when (map? spec)
+    (when (and (map? spec) (:bare spec))
+      (git dir "init" "-q" "--bare" "-b" "main"))
+    (when (and (map? spec) (not (:bare spec)))
       (git dir "init" "-q" "-b" (or (:branch spec) "main"))
       (when-let [o (:origin spec)] (git dir "remote" "add" "origin" o))
       (when (:detached spec)
@@ -111,7 +116,9 @@
                             "GIT_CEILING_DIRECTORIES" (str root)}
                            (when at {"DWA_NOW" at})
                            (:env step))
-                res (sh (fs/path root (or (:in step) "_")) env (into [(bin)] (:run step)))
+                res (if-let [[from to] (:mv step)]
+                      (do (fs/move (fs/path root from) (fs/path root to)) {:exit 0 :out "" :err ""})
+                      (sh (fs/path root (or (:in step) "_")) env (into [(bin)] (:run step))))
                 errs (check-step step res)]
             (recur more (inc i) at
                    (into fails (map #(str group "/" name " step " i " (dwa " (str/join " " (:run step)) "): " %) errs))))))
