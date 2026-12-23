@@ -70,13 +70,13 @@ pub fn branch_of(dir: &Path) -> Option<String> {
 }
 
 /// What is checked out in `dir`, for the sidebar: the branch, or the commit without one, and the
-/// folder when that is a linked worktree.
+/// folder after a tab when that is a linked worktree.
 pub fn checkout(dir: &Path) -> Option<String> {
     let dirs = git(dir, &["rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir", "--show-toplevel"])?;
     let [own, common, root] = dirs.lines().collect::<Vec<_>>()[..] else { return None };
     let branch = branch_of(dir).or_else(|| git(dir, &["rev-parse", "--short", "HEAD"]).map(|c| format!("commit {c}")))?;
     let folder = Path::new(root).file_name().filter(|_| own != common);
-    Some(folder.map_or(branch.clone(), |f| format!("{branch} in {}", f.to_string_lossy())))
+    Some(folder.map_or(branch.clone(), |f| format!("{branch}\t{}", f.to_string_lossy())))
 }
 
 /// Where an agent is that reports from `folder`, or from the working directory.

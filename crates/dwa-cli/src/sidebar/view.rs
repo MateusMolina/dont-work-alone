@@ -333,7 +333,10 @@ fn plain_tile(v: &View, st: &Status, w: &Window, number: &str, width: usize) -> 
     let mut lines = vec![Line::styled(format!(" {number}  {}", cut(&w.name, width.saturating_sub(5 + number.len()))), DIM)];
     if let Some(b) = v.branches.and_then(|b| b.get(&w.id)) {
         let by = " ".repeat(number.len());
-        lines.extend(branch(b, width.saturating_sub(5 + number.len())).into_iter().map(|l| Line::styled(format!("   {by}{l}"), DIM)));
+        lines.extend(branch(b, width.saturating_sub(5 + number.len())).into_iter().map(|mut l| {
+            l.insert(0, Span::raw(by.clone()));
+            indented(l)
+        }));
     }
     let looked_at = v.window == Some(w.id.as_str()) && st.running.as_ref().is_some_and(|s| s.agent.is_none() && s.home == w.home);
     if looked_at {
@@ -381,7 +384,7 @@ fn tile(v: &View, a: &Agent, focused: bool, number: &str, width: usize) -> Vec<L
     let first = title.next().unwrap_or_default();
     let mut below: Vec<Vec<Span>> = title.map(|l| vec![l]).collect();
     if let Some(b) = v.branches.and_then(|b| b.get(&a.id).map(String::as_str).or(a.branch.as_deref())) {
-        below.extend(branch(b, room).into_iter().map(|l| vec![Span::styled(l, DIM)]));
+        below.extend(branch(b, room));
     }
     if let Some(st) = v.status.filter(|_| focused) {
         let secs = st.spent.iter().filter(|s| s.agent.as_ref() == Some(&a.id)).map(|s| s.secs).sum();
@@ -407,12 +410,23 @@ fn tile(v: &View, a: &Agent, focused: bool, number: &str, width: usize) -> Vec<L
     lines
 }
 
-/// A branch in at most two lines.
-fn branch(b: &str, width: usize) -> Vec<String> {
-    let mut lines = words(b, width);
-    if lines.len() > 2 {
-        lines.truncate(2);
-        lines[1] = cut(&format!("{}…", lines[1]), width);
+/// A branch, and the folder of its worktree beside it, or below when both do not fit. The fonts of
+/// Terminal, Menlo, SF Mono and Fira Code have both symbols.
+fn branch(b: &str, width: usize) -> Vec<Vec<Span<'static>>> {
+    let (branch, folder) = b.split_once('\t').map_or((b, None), |(b, f)| (b, Some(f)));
+    let part = |symbol: &str, name: &str| {
+        let sign = Style::new().fg(Color::Magenta);
+        vec![Span::styled(format!("{symbol} "), sign), Span::styled(cut(name, width.saturating_sub(2)), DIM)]
+    };
+    let mut lines = vec![part("⌥", branch)];
+    if let Some(f) = folder {
+        let own = part("□", f);
+        if columns(branch) + columns(f) + 6 <= width {
+            lines[0].push(Span::raw("  "));
+            lines[0].extend(own);
+        } else {
+            lines.push(own);
+        }
     }
     lines
 }
