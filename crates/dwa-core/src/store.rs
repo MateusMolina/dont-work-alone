@@ -52,7 +52,7 @@ pub trait Store {
     /// Writes `s` over the session of its id, or adds it.
     fn put_session(&self, s: &Session) -> Result<()>;
     /// Removes a session, with the agent session it refers to when no other refers to it, and
-    /// the spans in which it had the focus.
+    /// the spans in which it had the focus; its runs are then of no session.
     fn remove_session(&self, s: &Session) -> Result<()>;
 
     /// The span of the session that has the focus.
@@ -104,10 +104,17 @@ pub trait Store {
     fn day_told(&self, day: &str) -> Result<bool>;
     fn set_day_told(&self, day: &str) -> Result<()>;
 
+    /// Every run, in the order they were routed.
+    fn runs(&self) -> Result<Vec<Run>>;
+    fn put_run(&self, r: &Run) -> Result<()>;
+    /// Every agent of a run, in the order they started.
+    fn run_agents(&self) -> Result<Vec<RunAgent>>;
+    fn put_run_agent(&self, a: &RunAgent) -> Result<()>;
+
     fn setting(&self, key: &str) -> Result<Option<String>>;
     fn set_setting(&self, key: &str, value: Option<&str>) -> Result<()>;
 
-    /// A digest of the whole state.
+    /// A digest of the state but its runs, which no revertible action changes.
     fn fingerprint(&self) -> Result<i64>;
     /// This machine's record of its latest revertible action, kept beside the state and not in
     /// it (@session/revert).

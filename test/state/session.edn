@@ -1,6 +1,6 @@
 {["spec/session.medl" :delete]
  {:digest "sha256:fa9b6383c99cd2682a2ee71d471c17c24c4a0d43dea10b014e9713fa67b0cb03"
-  :deps {["spec/dwa.medl" :state] "sha256:a2ae1b1ca6bf6972d9afcd85ea9fde2fb6c52c89c80520b14d9dfbb0a84d5079"
+  :deps {["spec/dwa.medl" :state] "sha256:6749e0720d18f0d9d4a0a4c3f0c7a606d1bced24fc3339488110f48a3e7d4240"
          ["spec/session.medl" :session] "sha256:73b51a359e9ff576b552ac87efd0c98bc2910b890ebd8a3fcee67ff03d3dc2c9"
          ["spec/session.medl" :session-id] "sha256:b494878bb1289498fec17a048ef5dd856a5473aa1178603be346d4b47ab7c165"
          ["spec/workspace.medl" :agent-session] "sha256:11ebf47cb3803bff8b80e4d498bc8e548f4aed72568e8f7e4d99fe6f78d2367c"}}
@@ -166,14 +166,14 @@
          ["spec/workspace.medl" :agent-session] "sha256:11ebf47cb3803bff8b80e4d498bc8e548f4aed72568e8f7e4d99fe6f78d2367c"}}
 
  ["spec/session.medl" :revert-fail]
- {:digest "sha256:05c62db2605c4723afcdbe8231bf31ec4d2f1fad1060baaf90b48c1e7989afc5"
-  :deps {["spec/dwa.medl" :state] "sha256:a2ae1b1ca6bf6972d9afcd85ea9fde2fb6c52c89c80520b14d9dfbb0a84d5079"
+ {:digest "sha256:1858ff2eb380388dfca6200454f7dd7a45e7b79424792ca4c174b885fe1ec519"
+  :deps {["spec/dwa.medl" :state] "sha256:6749e0720d18f0d9d4a0a4c3f0c7a606d1bced24fc3339488110f48a3e7d4240"
          ["spec/session.medl" :revertible-action] "sha256:4fe8bab99fff5974a3eaa3f3d8180a7fe7c71c8fc46a299b186f9b0f7bf553e8"
          ["spec/sync.medl" :machine] "sha256:cd57d508e7e2b64166defee1c7f6ac113be21d22eba174ef44f58d90e2e61689"}}
 
  ["spec/session.medl" :session-id-next]
  {:digest "sha256:c31802ff90961cd987dbcd6427205deb1a057bf1354d664403398afd3da836d3"
-  :deps {["spec/dwa.medl" :state] "sha256:a2ae1b1ca6bf6972d9afcd85ea9fde2fb6c52c89c80520b14d9dfbb0a84d5079"
+  :deps {["spec/dwa.medl" :state] "sha256:6749e0720d18f0d9d4a0a4c3f0c7a606d1bced24fc3339488110f48a3e7d4240"
          ["spec/session.medl" :session] "sha256:73b51a359e9ff576b552ac87efd0c98bc2910b890ebd8a3fcee67ff03d3dc2c9"
          ["spec/session.medl" :session-id] "sha256:b494878bb1289498fec17a048ef5dd856a5473aa1178603be346d4b47ab7c165"}}
 

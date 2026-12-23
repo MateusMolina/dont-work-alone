@@ -1,7 +1,7 @@
 //! The commands. They print one line for people, or JSON.
 
-use crate::{mux, paths, place, status, Cmd, Svc};
-use anyhow::{bail, Result};
+use crate::{mux, paths, place, route, status, Cmd, Svc};
+use anyhow::{bail, Context, Result};
 use clap::Subcommand;
 use dwa_core::model::{AgentState, Id, Reverted, Session};
 use dwa_core::service::{keys, DayView, Report, SessionEdit, Start};
@@ -23,15 +23,18 @@ fn key_of(c: &ConfigCmd) -> Option<&str> {
     }
 }
 
-/// `data_dir` and `machine` are kept in this machine's config file, not in the state, and are
+/// `data_dir`, `machine` and `claude-status` are kept in this machine's config file, not in the state, and are
 /// handled before the state is opened.
 pub fn is_machine_config(c: &ConfigCmd) -> bool {
-    matches!(key_of(c), Some(k) if k == paths::DATA_DIR_KEY || k == crate::sync::MACHINE_KEY)
+    matches!(key_of(c), Some(k) if [paths::DATA_DIR_KEY, crate::sync::MACHINE_KEY, route::CLAUDE_STATUS_KEY].contains(&k))
 }
 
 pub fn machine_config(c: ConfigCmd) -> Result<()> {
     if key_of(&c) == Some(crate::sync::MACHINE_KEY) {
         return machine_name(c);
+    }
+    if key_of(&c) == Some(route::CLAUDE_STATUS_KEY) {
+        return route::status_config(c);
     }
     if crate::isolated() {
         bail!("{} is set: the state is in that folder, and data_dir doesn't apply", crate::HOME_ENV);
@@ -82,7 +85,7 @@ fn ctx_suffix(s: &Session) -> String {
 
 /// The agent session of the agent that runs this command, as Claude Code names it
 /// (@session/session-meant).
-fn own_agent() -> Option<String> {
+pub fn own_agent() -> Option<String> {
     std::env::var("CLAUDE_CODE_SESSION_ID").ok().filter(|v| !v.trim().is_empty())
 }
 
@@ -156,7 +159,7 @@ fn machine_name(c: ConfigCmd) -> Result<()> {
 
 pub fn run(svc: &Svc, cmd: Cmd) -> Result<()> {
     match cmd {
-        Cmd::Sync { .. } | Cmd::RunAgent { .. } | Cmd::Sidebar { .. } | Cmd::Hook { .. } => unreachable!("handled in main"),
+        Cmd::Sync { .. } | Cmd::RunAgent { .. } | Cmd::Sidebar { .. } | Cmd::Hook { .. } | Cmd::Models => unreachable!("handled in main"),
         Cmd::Start { goal, project, task, folder } => {
             let at = place::resolve(folder, project)?;
             let s = svc.start(Start { goal, project: at.project, task, folder: at.folder, branch: at.branch })?;
@@ -266,6 +269,22 @@ pub fn run(svc: &Svc, cmd: Cmd) -> Result<()> {
                 let m: i64 = minutes.trim().parse().map_err(|_| anyhow::anyhow!("quiet takes a number of minutes, or `off`"))?;
                 let until = svc.set_quiet(Some(m))?.expect("quiet for some minutes");
                 println!("quiet until {}", rfc3339(svc.clock(), until));
+            }
+        }
+        Cmd::Route { answer, kind, reading, run } => route::route(svc, route::Task { answer, kind, reading, run })?,
+        Cmd::Outcome { run, outcome, tokens } => {
+            let r = svc.set_outcome(&run, &outcome, tokens)?;
+            println!("run {}: {}", r.id, r.outcome.as_deref().unwrap_or("-"));
+        }
+        Cmd::Runs { action: Some(route::RunsCmd::Import { file }), .. } => {
+            let text = std::fs::read_to_string(&file).with_context(|| format!("reading {}", file.display()))?;
+            let (added, of) = svc.import_runs(&text).with_context(|| format!("in {}", file.display()))?;
+            println!("added {added} of the {of} runs in {}", file.display());
+        }
+        Cmd::Runs { json: true, .. } => print_json(&svc.runs_json()?),
+        Cmd::Runs { .. } => {
+            for line in svc.runs_summary()? {
+                println!("{line}");
             }
         }
         Cmd::Status { json } => {

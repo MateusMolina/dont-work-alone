@@ -79,6 +79,31 @@ CREATE TABLE setting (
     key         TEXT PRIMARY KEY,
     value       TEXT NOT NULL
 );
+CREATE TABLE run (
+    id          TEXT PRIMARY KEY,
+    at          INTEGER NOT NULL,
+    session     INTEGER,
+    kind        TEXT NOT NULL,
+    answer      TEXT NOT NULL,
+    tier        TEXT NOT NULL,
+    model       TEXT,
+    runner      TEXT NOT NULL,
+    pool        TEXT,
+    tokens      INTEGER,
+    outcome     TEXT,
+    asked       INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE run_agent (
+    id          TEXT PRIMARY KEY,
+    run         TEXT NOT NULL,
+    start       TEXT NOT NULL,
+    agent       TEXT,
+    model       TEXT,
+    tokens      INTEGER,
+    started_at  INTEGER NOT NULL,
+    ended_at    INTEGER,
+    continued   INTEGER NOT NULL DEFAULT 0
+);
 "#;
 
 /// `PRAGMA application_id` of a dwa database ("dwa1"); older databases have none and are wiped.
@@ -250,19 +275,45 @@ CREATE TABLE day_target (
 CREATE TABLE day_told (
     day         TEXT PRIMARY KEY
 );
+CREATE TABLE run (
+    id          TEXT PRIMARY KEY,
+    at          INTEGER NOT NULL,
+    session     INTEGER,
+    kind        TEXT NOT NULL,
+    answer      TEXT NOT NULL,
+    tier        TEXT NOT NULL,
+    model       TEXT,
+    runner      TEXT NOT NULL,
+    pool        TEXT,
+    tokens      INTEGER,
+    outcome     TEXT,
+    asked       INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE run_agent (
+    id          TEXT PRIMARY KEY,
+    run         TEXT NOT NULL,
+    start       TEXT NOT NULL,
+    agent       TEXT,
+    model       TEXT,
+    tokens      INTEGER,
+    started_at  INTEGER NOT NULL,
+    ended_at    INTEGER,
+    continued   INTEGER NOT NULL DEFAULT 0
+);
 "#;
 
 /// The columns that hold a session id, so that a sync giving a session another id
 /// (@sync/merge-ids-move) moves what refers to it: (table, column).
-pub const SESSION_ID_REFS: &[(&str, &str)] = &[("focus", "session")];
+pub const SESSION_ID_REFS: &[(&str, &str)] = &[("focus", "session"), ("run", "session")];
 
 /// This machine's record of its latest revertible action, in the attached `local` database,
 /// which sync never carries (@session/revert). The table versions before 8 kept is dropped.
 const LOCAL_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS local.action (id INTEGER PRIMARY KEY CHECK (id = 1), record TEXT NOT NULL); \
     DROP TABLE IF EXISTS local.revert;";
 
-/// The whole state, as the fingerprint reads it: all but whether the person was alerted of a
-/// unit, which is no part of it (@dwa/state).
+/// The state as the fingerprint reads it: all but whether the person was alerted of a unit,
+/// which is no part of it (@dwa/state), and the runs, which no revertible action changes, so
+/// that what changes them leaves the latest one revertible (@session/revert-fail).
 const FINGERPRINTED: &[&str] = &[
     "SELECT * FROM main.session ORDER BY id",
     "SELECT * FROM main.focus ORDER BY id",
@@ -295,6 +346,8 @@ const SPAN_COLS: &str = "id, session, started_at, ended_at, day_done";
 const UNIT_COLS: &str = "id, started_at, ended_at, extension, break_extension, alerted";
 const PAUSE_COLS: &str = "id, started_at, ended_at";
 const AGENT_COLS: &str = "id, kind, folder, state, since, machine, prompted_at";
+const RUN_COLS: &str = "id, at, session, kind, answer, tier, model, runner, pool, tokens, outcome, asked";
+const RUN_AGENT_COLS: &str = "id, run, start, agent, model, tokens, started_at, ended_at, continued";
 
 /// Rows that started before `?2` and had not ended before `?1`, in the order they started.
 const BETWEEN: &str = "WHERE started_at < ?2 AND (ended_at IS NULL OR ended_at >= ?1) ORDER BY started_at, id";
@@ -348,6 +401,37 @@ fn agent_row(r: &Row) -> rusqlite::Result<AgentSession> {
         since: r.get(4)?,
         machine: r.get(5)?,
         prompted_at: r.get(6)?,
+    })
+}
+
+fn run_row(r: &Row) -> rusqlite::Result<Run> {
+    Ok(Run {
+        id: r.get(0)?,
+        at: r.get(1)?,
+        session: r.get(2)?,
+        kind: r.get(3)?,
+        answer: r.get(4)?,
+        tier: r.get(5)?,
+        model: r.get(6)?,
+        runner: r.get(7)?,
+        pool: r.get(8)?,
+        tokens: r.get(9)?,
+        outcome: r.get(10)?,
+        asked: r.get(11)?,
+    })
+}
+
+fn run_agent_row(r: &Row) -> rusqlite::Result<RunAgent> {
+    Ok(RunAgent {
+        id: r.get(0)?,
+        run: r.get(1)?,
+        start: r.get(2)?,
+        agent: r.get(3)?,
+        model: r.get(4)?,
+        tokens: r.get(5)?,
+        started_at: r.get(6)?,
+        ended_at: r.get(7)?,
+        continued: r.get(8)?,
     })
 }
 
@@ -477,6 +561,13 @@ impl SqliteStore {
         let marks = vec!["?"; cols.split(',').count()].join(", ");
         self.run(&format!("INSERT OR REPLACE INTO {table} ({cols}) VALUES ({marks})"), p)
     }
+
+    /// `put`, for a table named by its `id` whose rows keep the order they were added in.
+    fn put_in_place(&self, table: &str, cols: &str, p: impl rusqlite::Params) -> Result<()> {
+        let marks = vec!["?"; cols.split(',').count()].join(", ");
+        let sets: Vec<String> = cols.split(", ").skip(1).map(|c| format!("{c} = excluded.{c}")).collect();
+        self.run(&format!("INSERT INTO {table} ({cols}) VALUES ({marks}) ON CONFLICT (id) DO UPDATE SET {}", sets.join(", ")), p)
+    }
 }
 
 impl Store for SqliteStore {
@@ -573,6 +664,7 @@ impl Store for SqliteStore {
     fn remove_session(&self, s: &Session) -> Result<()> {
         self.run("DELETE FROM session WHERE id = ?1", [s.id])?;
         self.run("DELETE FROM focus WHERE session = ?1", [s.id])?;
+        self.run("UPDATE run SET session = NULL WHERE session = ?1", [s.id])?;
         if let Some(a) = &s.agent_session {
             self.run("DELETE FROM agent_session WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM session WHERE agent_session = ?1)", [a])?;
         }
@@ -718,6 +810,30 @@ impl Store for SqliteStore {
 
     fn set_day_told(&self, day: &str) -> Result<()> {
         self.put("day_told", "day", [day])
+    }
+
+    fn runs(&self) -> Result<Vec<Run>> {
+        self.rows(RUN_COLS, "run", "ORDER BY at, rowid", [], run_row)
+    }
+
+    fn put_run(&self, r: &Run) -> Result<()> {
+        self.put_in_place(
+            "run",
+            RUN_COLS,
+            params![r.id, r.at, r.session, r.kind, r.answer, r.tier, r.model, r.runner, r.pool, r.tokens, r.outcome, r.asked],
+        )
+    }
+
+    fn run_agents(&self) -> Result<Vec<RunAgent>> {
+        self.rows(RUN_AGENT_COLS, "run_agent", "ORDER BY started_at, rowid", [], run_agent_row)
+    }
+
+    fn put_run_agent(&self, a: &RunAgent) -> Result<()> {
+        self.put_in_place(
+            "run_agent",
+            RUN_AGENT_COLS,
+            params![a.id, a.run, a.start, a.agent, a.model, a.tokens, a.started_at, a.ended_at, a.continued],
+        )
     }
 
     fn setting(&self, key: &str) -> Result<Option<String>> {

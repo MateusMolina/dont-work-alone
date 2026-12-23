@@ -8,6 +8,7 @@ pub mod error;
 pub mod model;
 pub mod project;
 pub mod revert;
+pub mod route;
 pub mod service;
 pub mod store;
 pub mod time;

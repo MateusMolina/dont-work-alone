@@ -1,0 +1,47 @@
+# The models `dwa route` gives work to: for each tier, its runners, in order of preference
+# within one pool. Yours to edit. Models change every few months: `dwa models` lists what agy
+# offers that is not named here, and what is named here and gone.
+#
+#   runner  "agent" (the Agent tool of Claude Code) or "agy"
+#   model   as that program is given it
+#   pool    the quota it draws on: "claude", "agy-claude" or "agy-gemini"
+#
+# Checked 2026-12-19. The Gemini places are a judgment from the sources below, not Google's
+# words: Google ranks none of them against Claude.
+# - Neon: agy's default, the Orchestrator's planner (explores, plans, reviews); between Hydrogen
+#   and Carbon, $3/$15 per M tokens. Judgment: the opus tier.
+# - Carbon: Google's deepest, for the hardest long-horizon problems, $4/$20 (as Opus 5.5) and
+#   slower: not routed to; name it in a brief if Neon fails.
+# - Hydrogen: the Orchestrator's executor (searches, edits, builds, tests), $1.50/$7.50: a
+#   settled task, checked: the sonnet tier.
+# - Helium: "fast, high-efficiency ... parallel subagent tasks": the haiku tier.
+# Sources: https://antigravity.google/docs/models/ ,
+# https://www.yottalabs.ai/post/gemini-4-neon-vs-hydrogen-vs-carbon-vs-argon-pricing-api.md ,
+# https://9to5google.com/2026/11/18/gemini-4-neon/
+
+opus = [
+    { runner = "agent", model = "opus", pool = "claude" },
+    { runner = "agy", model = "claude-opus-5-5-high", pool = "agy-claude" },
+    { runner = "agy", model = "gemini-4-neon-high", pool = "agy-gemini" },
+]
+sonnet = [
+    { runner = "agent", model = "sonnet", pool = "claude" },
+    { runner = "agy", model = "claude-sonnet-5-5-medium", pool = "agy-claude" },
+    { runner = "agy", model = "gemini-4-hydrogen-medium", pool = "agy-gemini" },
+]
+haiku = [
+    { runner = "agent", model = "haiku", pool = "claude" },
+    { runner = "agy", model = "gemini-helium-low", pool = "agy-gemini" },
+]
+
+# Offered by agy, deliberately not routed to.
+unrouted = [
+    "gemini-4-carbon-low",
+    "gemini-4-carbon-medium",
+    "gemini-4-carbon-high",
+    "gemini-pro-orchestrator",
+    "gemini-pro-orchestrator-neon",
+]
+
+# Types of agent that need no route: they only stand in for a tool.
+free-types = ["web-fetch", "claude-code-guide", "statusline-setup"]

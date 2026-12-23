@@ -61,4 +61,6 @@
          ["spec/workspace.medl" :agent-session] "sha256:11ebf47cb3803bff8b80e4d498bc8e548f4aed72568e8f7e4d99fe6f78d2367c"}}
 
  ["spec/agent.medl" :agent-told-only]
- {:digest "sha256:053b52d3d4b4a2867ee47b9730625704fbf2dd7596ff591b341b29b73c9d55d7"}}
+ {:digest "sha256:fa9adaf179c7853e47979c73eef7fd406abd4b974d6c040f6e24bf5f79740aef"
+  :deps {["spec/route.medl" :agent-start] "sha256:038cd15157b927c62301e0094031fa9ed2539a6d9628d4c1d54830d0c4e9fc0e"
+         ["spec/route.medl" :start-routed] "sha256:899cc36bd36d7c68be37382ca24d4ebd196c49a7e45d784d6885e5584789fbce"}}}

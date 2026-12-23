@@ -346,7 +346,7 @@ impl<S: Store> Service<S> {
 
     /// `command`, for what an agent's hook runs: `dwa revert` can still revert what the person
     /// did before it (@session/revert).
-    fn hook<T>(&self, f: impl FnOnce() -> Result<T>) -> Result<T> {
+    pub(crate) fn hook<T>(&self, f: impl FnOnce() -> Result<T>) -> Result<T> {
         self.store.atomically(|| {
             revert::carry(&self.store, self.now(), || {
                 self.settle_now()?;

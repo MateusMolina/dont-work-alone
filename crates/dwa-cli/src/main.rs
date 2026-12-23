@@ -6,6 +6,8 @@ mod mux;
 mod notify;
 mod paths;
 mod place;
+mod route;
+mod shell;
 mod sidebar;
 mod status;
 mod style;
@@ -180,6 +182,43 @@ pub enum Cmd {
     },
     /// No sounds or pop-ups for that many minutes (`off` ends it)
     Quiet { minutes: String },
+    /// Say who does a task you would give away, and on which model; without an answer, lists them
+    Route {
+        /// The first that is true of the task: meaning, small, warm, judgment, mechanical, settled
+        answer: Option<String>,
+        /// What sort of work it is: build, fix, refactor, review, write, research, run
+        #[arg(long, short)]
+        kind: Option<String>,
+        /// Thousands of tokens it has to read
+        #[arg(long)]
+        reading: Option<u64>,
+        /// With `warm`: the run whose agent goes on
+        #[arg(long)]
+        run: Option<String>,
+    },
+    /// Record what came of a run: `ok` (taken as it was), `fixed` (after small fixes) or `redone`
+    Outcome {
+        /// The run id
+        run: String,
+        outcome: String,
+        /// The tokens a run of agy used (`usage.total_tokens` in what it prints)
+        #[arg(long)]
+        tokens: Option<i64>,
+    },
+    /// The tasks given to other agents, and what came of them
+    ///
+    /// Tokens are those of all agents of a run: input, output and what was written to the cache.
+    /// What was read from the cache, the same context again at each step, is left out. For agy
+    /// they are those given with `dwa outcome --tokens`.
+    Runs {
+        /// One object for each run
+        #[arg(long)]
+        json: bool,
+        #[command(subcommand)]
+        action: Option<route::RunsCmd>,
+    },
+    /// Compare the models file with what agy offers
+    Models,
     /// The current state
     Status {
         /// As JSON, for scripts and agents
@@ -204,7 +243,7 @@ pub enum Cmd {
         #[arg(long)]
         json: bool,
     },
-    /// Read or change settings (`due-length`, `break-length`, `min-unit-length`, `day-start`, `agent.<kind>.resume`; `data_dir` for this machine)
+    /// Read or change settings (`due-length`, `break-length`, `min-unit-length`, `day-start`, `agent.<kind>.resume`; `data_dir`, `machine` and `claude-status` for this machine)
     #[command(subcommand)]
     Config(cmd::ConfigCmd),
     /// Print where the state is stored
@@ -239,6 +278,7 @@ fn writes(cmd: &Cmd) -> bool {
             | Cmd::Project { domain: None, .. }
             | Cmd::Where
             | Cmd::Go { .. }
+            | Cmd::Runs { action: None, .. }
             | Cmd::Config(cmd::ConfigCmd::Get { .. })
     )
 }
@@ -292,6 +332,7 @@ fn main_result(cli: Cli) -> Result<()> {
     match cli.command {
         // `data_dir` lives outside the data, so it can be changed even when the data folder is missing.
         Some(Cmd::Config(c)) if cmd::is_machine_config(&c) => cmd::machine_config(c),
+        Some(Cmd::Models) => route::list_models(),
         Some(Cmd::Sync { action, background }) => sync::command(action, background),
         None if sidebar::in_tmux() => sidebar::toggle(),
         command => run(command.unwrap_or(Cmd::Status { json: false })),
@@ -306,9 +347,9 @@ fn run(command: Cmd) -> Result<()> {
         svc.look()?;
         return cmd::run(&svc, command);
     }
-    // An agent waits for `dwa agent`, which changes only what concerns it: its change goes out
-    // with the next sync (@sync/sync-before-write).
-    let syncs = !matches!(command, Cmd::Agent { .. });
+    // An agent waits for these, which change only what concerns it: their change goes out with
+    // the next sync (@sync/sync-before-write).
+    let syncs = !matches!(command, Cmd::Agent { .. } | Cmd::Route { .. });
     if syncs {
         sync::before_write(&loc);
     }

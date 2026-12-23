@@ -204,3 +204,48 @@ pub struct Reverted {
     pub action: String,
     pub sessions: Vec<Id>,
 }
+
+/// One task given to other agents (@route/run).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Run {
+    /// @route/run-id
+    pub id: String,
+    /// When it was routed.
+    pub at: Ts,
+    /// The session whose orchestrator routed it.
+    pub session: Option<Id>,
+    /// @route/kind-of-task
+    pub kind: String,
+    /// @route/route-answer
+    pub answer: String,
+    pub tier: String,
+    /// The model it was routed to, as the models file names it; none for an imported one.
+    pub model: Option<String>,
+    /// The program that runs it (`route::AGENT`, `route::AGY`).
+    pub runner: String,
+    pub pool: Option<String>,
+    /// Those given with its outcome; those of the Agent tool are with its agents.
+    pub tokens: Option<i64>,
+    pub outcome: Option<String>,
+    /// Whether the orchestrator was asked for its outcome (@route/outcome-asked).
+    pub asked: bool,
+}
+
+/// One agent started or continued for a run.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RunAgent {
+    pub id: String,
+    pub run: String,
+    /// The start that began it, which is its id but in a run that continues it.
+    pub start: String,
+    /// Its id in Claude Code, known once it has finished.
+    pub agent: Option<String>,
+    /// The model it ran on.
+    pub model: Option<String>,
+    /// @route/run-measure
+    pub tokens: Option<i64>,
+    pub started_at: Ts,
+    pub ended_at: Option<Ts>,
+    /// An agent of an earlier run, which goes on in this one if the orchestrator has it do so.
+    pub continued: bool,
+}

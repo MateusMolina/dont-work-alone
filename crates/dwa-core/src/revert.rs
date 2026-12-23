@@ -25,6 +25,7 @@ pub struct Before {
     spans: Vec<Span>,
     units: Vec<Unit>,
     pauses: Vec<Pause>,
+    runs: Vec<Run>,
 }
 
 pub fn before(store: &impl Store) -> Result<Before> {
@@ -34,6 +35,7 @@ pub fn before(store: &impl Store) -> Result<Before> {
         spans: store.spans_between(Ts::MIN, Ts::MAX)?,
         units: store.units_between(Ts::MIN, Ts::MAX)?,
         pauses: store.pauses_between(Ts::MIN, Ts::MAX)?,
+        runs: store.runs()?,
     })
 }
 
@@ -46,6 +48,9 @@ struct Action {
     sessions: Vec<(Session, Option<Session>)>,
     /// The agent sessions it removed.
     agents: Vec<AgentSession>,
+    /// The runs of the sessions it removed: (run, session).
+    #[serde(default)]
+    runs: Vec<(String, Id)>,
     /// As they were before it.
     spans: Vec<Span>,
     units: Vec<Unit>,
@@ -78,11 +83,14 @@ pub fn record(store: &impl Store, action: &str, at: Ts, before: &Before) -> Resu
     if sessions.is_empty() && before.spans == after.spans && before.units == after.units && before.pauses == after.pauses {
         return Ok(());
     }
+    let removed = |id: Id| sessions.iter().any(|(s, after)| s.id == id && after.is_none());
+    let runs = before.runs.iter().filter_map(|r| Some((r.id.clone(), r.session.filter(|s| removed(*s))?))).collect();
     let record = Action {
         action: action.to_string(),
         at,
         fingerprint: store.fingerprint()?,
         sessions,
+        runs,
         agents: before.agents.iter().filter(|a| after.agents.iter().all(|b| b.id != a.id)).cloned().collect(),
         spans: worth_keeping(&before.spans, &after.spans, |s| s.id, |s| s.ended_at.is_none()),
         units: worth_keeping(&before.units, &after.units, |u| u.id, |u| u.ended_at.is_none()),
@@ -190,8 +198,14 @@ pub fn revert(store: &impl Store, now: Ts) -> Result<Reverted> {
                     // A hook started it since, under the id the removed one had: it gets the next.
                     other.id = max(store.sessions()?.iter().map(|s| s.id)) + 1;
                     store.put_session(&other)?;
+                    for r in store.runs()?.into_iter().filter(|r| r.session == Some(before.id)) {
+                        store.put_run(&Run { session: Some(other.id), ..r })?;
+                    }
                 }
                 store.put_session(before)?;
+                for r in store.runs()?.into_iter().filter(|r| a.runs.contains(&(r.id.clone(), before.id))) {
+                    store.put_run(&Run { session: Some(before.id), ..r })?;
+                }
             }
             // Closing its agent removed it since: only one that had ended before the action
             // (`dwa edit --reopen`) is there again.

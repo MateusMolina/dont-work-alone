@@ -4,7 +4,7 @@
 //! It runs on every tool call, and the agent waits for it: it reaches no network, and a report
 //! that changes nothing only reads.
 
-use crate::{mux, place};
+use crate::{mux, place, route};
 use anyhow::Result;
 use dwa_core::model::AgentState;
 use dwa_core::service::{keys, Report};
@@ -39,7 +39,23 @@ fn opened_by_the_person() -> bool {
     std::env::var_os("CLAUDE_CODE_ENTRYPOINT").is_none_or(|v| v == "cli")
 }
 
+fn input() -> Result<Value> {
+    let mut input = String::new();
+    std::io::stdin().read_to_string(&mut input)?;
+    Ok(serde_json::from_str(&input)?)
+}
+
 fn handle(event: &str) -> Result<Vec<String>> {
+    if matches!(event, "PreToolUse" | "SubagentStop") {
+        if !opened_by_the_person() || std::io::stdin().is_terminal() {
+            return Ok(Vec::new());
+        }
+        let input = input()?;
+        if event == "PreToolUse" {
+            return Ok(route::before_tool(&input)?.into_iter().collect());
+        }
+        return route::agent_stopped(&input).map(|_| Vec::new());
+    }
     // @agent/agent-report: the state, and whether it opens a session.
     let (state, open) = match event {
         "SessionStart" => (AgentState::Done, true),
@@ -53,9 +69,7 @@ fn handle(event: &str) -> Result<Vec<String>> {
     if !opened_by_the_person() || std::io::stdin().is_terminal() {
         return Ok(Vec::new());
     }
-    let mut input = String::new();
-    std::io::stdin().read_to_string(&mut input)?;
-    let input: Value = serde_json::from_str(&input)?;
+    let input = input()?;
     let text = |key: &str| input[key].as_str().map(str::trim).filter(|v| !v.is_empty());
     let Some(id) = text("session_id") else { return Ok(Vec::new()) };
 

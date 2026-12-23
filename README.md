@@ -109,6 +109,30 @@ Hidden (`q`, or `dwa`), it leaves nothing on the tmux server and stays hidden un
 restart tmux. No file of yours is changed. If you load your tmux configuration again, it may drop what
 the sidebar set; the next agent you open sets it again.
 
+## Giving work away
+
+An agent that gives a task to another asks dwa who does it (`spec/route.medl`):
+
+```sh
+dwa route settled --kind fix       # who does it, on which model, how to start it, what to tell it
+dwa route warm --kind fix --run k3f9x2ab   # an agent that knows the material goes on
+dwa outcome k3f9x2ab ok            # what came of it: ok, fixed or redone
+dwa runs                           # per kind of task and tier: runs, agents, tokens, outcomes; --json
+dwa models                         # what agy offers that the models file does not name, and the reverse
+dwa runs import ~/.claude/delegate/ledger.jsonl   # the ledger of the delegate skill, once
+```
+
+- The answer gives the tier (`judgment` opus, `settled` sonnet, `mechanical` haiku), which moves with
+  what came of earlier runs of the same kind: up after two redone of the last five, down after ten ok.
+  `dwa route` alone lists the answers.
+- Within a tier, the pool with the most left is used, the Agent tool when it is close. What is left of
+  the Claude plan is read from what your status line saves (`dwa config set claude-status <file>`,
+  default `~/.claude/statusline-last.json`), and of the others from `agy usage`.
+- `models.toml`, beside `dwa.conf`, says which models make a tier. dwa writes it once; it is yours.
+- With the plugin, an agent started without a route is refused, and told what to run. A route holds for
+  every agent of the same task, a swarm too, for 15 minutes after the latest start. Model, tokens and
+  time are recorded when an agent stops; for `agy`, the tokens given with `dwa outcome --tokens`.
+
 ## Status lines
 
 dwa ships none. `dwa status --json` gives everything one is built from: `focus`, `background`, `day`
@@ -141,9 +165,9 @@ other is in the repo's history). Nothing waits on dwa being closed, or reachable
 ## Claude Code
 
 The repository is a plugin marketplace. Its plugin `dwa` (in [`claude/`](claude)) only runs `dwa hook
-<event>` on `SessionStart`, `UserPromptSubmit`, `PostToolUse`, `PermissionRequest`, `Stop` and
-`SessionEnd`: that reports what the agent does, and prints a line for Claude only when it has something
-to do (`spec/agent.medl`). It fails in silence, does nothing where `dwa` is not installed, and ignores
+<event>` on `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PermissionRequest`, `Stop`,
+`SubagentStop` and `SessionEnd`: that reports what the agent does, refuses agents started without a
+route, and prints a line for Claude only when it has something to do (`spec/agent.medl`). It fails in silence, does nothing where `dwa` is not installed, and ignores
 agents that a program runs. Install the `dwa` of the same checkout: an older one has no `dwa hook`, and records nothing.
 
 ```sh
@@ -158,9 +182,9 @@ spec/                  the specification, one document per component (dwa.medl l
 test/corpus/           the conformance corpus: cases.edn per section, run by tools/corpus.clj
 test/state/            requirement stamps (medl workflow)
 test/inspections.medl  manual inspections for requirements no conformance case can drive
-crates/dwa-core        sessions, units, agents, days, reports (no I/O)
+crates/dwa-core        sessions, units, agents, days, reports, routing (no I/O)
 crates/dwa-store       the SQLite store
-crates/dwa-cli         the `dwa` command, the hooks, the sidebar, multiplexer integration, sync
+crates/dwa-cli         the `dwa` command, the hooks, the sidebar, the models file, multiplexer integration, sync
 claude/                the Claude Code plugin (hooks; spec/agent.medl)
 ```
 

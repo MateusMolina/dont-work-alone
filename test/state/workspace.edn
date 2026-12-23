@@ -1,6 +1,6 @@
 {["spec/workspace.medl" :agent-close]
  {:digest "sha256:4adf4a4bd0d408d1974772510005dc10712af217858f46c983d338aec9bc8422"
-  :deps {["spec/dwa.medl" :state] "sha256:a2ae1b1ca6bf6972d9afcd85ea9fde2fb6c52c89c80520b14d9dfbb0a84d5079"
+  :deps {["spec/dwa.medl" :state] "sha256:6749e0720d18f0d9d4a0a4c3f0c7a606d1bced24fc3339488110f48a3e7d4240"
          ["spec/session.medl" :focus] "sha256:d249e1ef6c73eaabe83b648cad32cda2ba03d3f372f7e3aac698c35d5690acf0"
          ["spec/session.medl" :goal] "sha256:14ca186234ecf0927fcfb8239972381faf355603138ba7e2041dacf85c0ab20e"
          ["spec/session.medl" :session] "sha256:73b51a359e9ff576b552ac87efd0c98bc2910b890ebd8a3fcee67ff03d3dc2c9"
@@ -55,7 +55,7 @@
 
  ["spec/workspace.medl" :go-attention]
  {:digest "sha256:2e8d25d96fd5e3640069f0238094960fdb284c9a49a4857ad69025b59b6ef777"
-  :deps {["spec/dwa.medl" :state] "sha256:a2ae1b1ca6bf6972d9afcd85ea9fde2fb6c52c89c80520b14d9dfbb0a84d5079"}}
+  :deps {["spec/dwa.medl" :state] "sha256:6749e0720d18f0d9d4a0a4c3f0c7a606d1bced24fc3339488110f48a3e7d4240"}}
 
  ["spec/workspace.medl" :go-elsewhere]
  {:digest "sha256:d5b560e44c89cccc677c0788327a5cba65cbe99588526733d1b116b6bdc1ecbb"
