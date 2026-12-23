@@ -340,6 +340,7 @@ dependencies = [
  "notify-rust",
  "ratatui",
  "rusqlite",
+ "serde",
  "serde_json",
  "sysinfo",
  "toml",

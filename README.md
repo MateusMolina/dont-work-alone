@@ -19,7 +19,7 @@ bb open                                        # requirements open: unstamped or
 
 ## Use
 
-With the Claude Code plugin (below) most of this happens without a command: opening `claude` starts a
+Once `dwa setup` has connected your agents (below), most of this happens without a command: opening `claude` starts a
 session, your first prompt gives it the focus and starts a focus unit, Claude asks for your goal once,
 and says when the day is done. In tmux, the sidebar comes along and shows the rest.
 
@@ -134,7 +134,7 @@ dwa runs import ~/.claude/delegate/ledger.jsonl   # the ledger of the delegate s
   the Claude plan is read from what your status line saves (`dwa config set claude-status <file>`,
   default `~/.claude/statusline-last.json`), and of the others from `agy usage`.
 - `models.toml`, beside `dwa.conf`, says which models make a tier. dwa writes it once; it is yours.
-- With the plugin, an agent started without a route is refused, and told what to run. A route holds for
+- In Claude Code, an agent started without a route is refused, and told what to run. A route holds for
   every agent of the same task, a swarm too, for 15 minutes after the latest start. Model, tokens and
   time are recorded when an agent stops; for `agy`, the tokens given with `dwa outcome --tokens`.
 
@@ -167,18 +167,24 @@ both are kept, and when the same value changed on both, the machine syncing keep
 other is in the repo's history). Nothing waits on dwa being closed, or reachable, elsewhere.
 `dwa config set machine <name>` names this machine (default: its host name).
 
-## Claude Code
-
-The repository is a plugin marketplace. Its plugin `dwa` (in [`claude/`](claude)) only runs `dwa hook
-<event>` on `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PermissionRequest`, `Stop`,
-`SubagentStop` and `SessionEnd`: that reports what the agent does, refuses agents started without a
-route, and prints a line for Claude only when it has something to do (`spec/agent.medl`). It fails in silence, does nothing where `dwa` is not installed, and ignores
-agents that a program runs. Install the `dwa` of the same checkout: an older one has no `dwa hook`, and records nothing.
+## Claude Code and agy
 
 ```sh
-claude plugin marketplace add MateusMolina/dont-work-alone   # or the path of a checkout
-claude plugin install dwa@dont-work-alone
+dwa setup            # says what it will write, and asks; --yes does not ask
+dwa setup --check    # whether the hooks are there, and as this dwa writes them
+dwa setup --remove   # takes them away; what dwa recorded stays
 ```
+
+This makes the agents of this machine run `dwa hook <event>` (`spec/setup.medl`): for Claude Code with a
+plugin in `~/.claude/skills/dwa` (the hooks are those in [`claude/`](claude)), for agy with an entry in
+`~/.gemini/config/hooks.json`. Nothing else of theirs is changed. If you installed the plugin from the
+marketplace before, `dwa setup` gives the command that removes it.
+
+The hooks report what the agent does and tell it something only when it has something to do
+(`spec/agent.medl`); in Claude Code they also refuse agents started without a route. They fail in
+silence, and ignore agents that a program runs, such as `claude -p` and `agy -p`. agy says neither that it
+waits for a permission nor that it ends: its session never shows `?`, and is closed within seconds of its
+end while the sidebar is shown, otherwise with your next command.
 
 ## Layout
 
@@ -190,7 +196,7 @@ test/inspections.medl  manual inspections for requirements no conformance case c
 crates/dwa-core        sessions, units, agents, days, reports, routing (no I/O)
 crates/dwa-store       the SQLite store
 crates/dwa-cli         the `dwa` command, the hooks, the sidebar, the models file, multiplexer integration, sync
-claude/                the Claude Code plugin (hooks; spec/agent.medl)
+claude/                the hooks of the Claude Code plugin that `dwa setup` writes (spec/agent.medl, spec/setup.medl)
 ```
 
 Parts of the sidebar come from [workmux](https://github.com/raine/workmux) (MIT, see

@@ -168,7 +168,7 @@ fn machine_name(c: ConfigCmd) -> Result<()> {
 
 pub fn run(svc: &Svc, cmd: Cmd) -> Result<()> {
     match cmd {
-        Cmd::Sync { .. } | Cmd::RunAgent { .. } | Cmd::Sidebar { .. } | Cmd::Hook { .. } | Cmd::Models => unreachable!("handled in main"),
+        Cmd::Sync { .. } | Cmd::RunAgent { .. } | Cmd::Sidebar { .. } | Cmd::Hook { .. } | Cmd::Models | Cmd::Setup(_) => unreachable!("handled in main"),
         Cmd::Start { goal, project, task, folder } => {
             let at = place::resolve(folder, project)?;
             let s = svc.start(Start { goal, project: at.project, task, folder: at.folder, branch: at.branch })?;

@@ -8,6 +8,7 @@ mod paths;
 mod place;
 mod programs;
 mod route;
+mod setup;
 mod shell;
 mod sidebar;
 mod status;
@@ -250,6 +251,8 @@ pub enum Cmd {
     /// Read or change settings (`due-length`, `break-length`, `min-unit-length`, `day-start`, `agent.<kind>.resume`; `data_dir`, `machine` and `claude-status` for this machine)
     #[command(subcommand)]
     Config(cmd::ConfigCmd),
+    /// Connect dwa to the agents of this machine: Claude Code and agy run it at each step
+    Setup(setup::Setup),
     /// Print where the state is stored
     Where,
     /// Sync the state through a git repo (`dwa sync init <url>`); alone, syncs now
@@ -341,6 +344,7 @@ fn main_result(cli: Cli) -> Result<()> {
         // `data_dir` lives outside the data, so it can be changed even when the data folder is missing.
         Some(Cmd::Config(c)) if cmd::is_machine_config(&c) => cmd::machine_config(c),
         Some(Cmd::Models) => route::list_models(),
+        Some(Cmd::Setup(s)) => setup::command(s),
         Some(Cmd::Sync { action, background }) => sync::command(action, background),
         None if sidebar::in_tmux() => sidebar::toggle(),
         command => run(command.unwrap_or(Cmd::Status { json: false })),

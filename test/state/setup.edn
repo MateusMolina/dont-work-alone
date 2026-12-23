@@ -1,0 +1,32 @@
+{["spec/setup.medl" :setup]
+ {:digest "sha256:186b895ccf4e7f6a2139be799b51f0f2010278bfecc8cf8faff609cc714d4264"
+  :deps {["spec/setup.medl" :connection] "sha256:89f00cae1c7cc0137386ad01fa8240b704e8ea11960c7aeb87de0575ad6e43f2"
+         ["spec/workspace.medl" :agent-kind] "sha256:01ed749ba78caa5acea95ca287e4e3bc48b95edc86bf16e15debc7867aa4a762"}}
+
+ ["spec/setup.medl" :setup-ask]
+ {:digest "sha256:984c4dcde26deaef419dee6bd35ab7849b5d86456f78d67d30f6296c641f562c"
+  :deps {["spec/dwa.medl" :person] "sha256:7a419209a4dcb2f46b2174d4cf26a0986f2a46bef23814733caa0c1a1d124b8a"}}
+
+ ["spec/setup.medl" :setup-old-plugin]
+ {:digest "sha256:d7a234caa24e18d3d06336f4e37bd482440f59a4235dece638b2c6185d61c2e4"
+  :deps {["spec/setup.medl" :connection] "sha256:89f00cae1c7cc0137386ad01fa8240b704e8ea11960c7aeb87de0575ad6e43f2"}}
+
+ ["spec/setup.medl" :setup-only-own]
+ {:digest "sha256:10152564ec2bb2f8ee6887867778c979ca4ef1c7adf803f4e51906d0021f2be1"
+  :deps {["spec/setup.medl" :connection] "sha256:89f00cae1c7cc0137386ad01fa8240b704e8ea11960c7aeb87de0575ad6e43f2"
+         ["spec/workspace.medl" :agent-kind] "sha256:01ed749ba78caa5acea95ca287e4e3bc48b95edc86bf16e15debc7867aa4a762"}}
+
+ ["spec/setup.medl" :setup-program]
+ {:digest "sha256:ef757d6b4e19970ccbf5cae0ea13bb17b308ae715e31765dbbcbb9f88a5f2ce3"
+  :deps {["spec/setup.medl" :connection] "sha256:89f00cae1c7cc0137386ad01fa8240b704e8ea11960c7aeb87de0575ad6e43f2"
+         ["spec/workspace.medl" :agent-kind] "sha256:01ed749ba78caa5acea95ca287e4e3bc48b95edc86bf16e15debc7867aa4a762"}}
+
+ ["spec/setup.medl" :setup-remove]
+ {:digest "sha256:3b5a1491ec0c303c393289f88f0adde15f71efcc83acdd51320682c96f3ba5a5"
+  :deps {["spec/dwa.medl" :state] "sha256:6749e0720d18f0d9d4a0a4c3f0c7a606d1bced24fc3339488110f48a3e7d4240"
+         ["spec/setup.medl" :connection] "sha256:89f00cae1c7cc0137386ad01fa8240b704e8ea11960c7aeb87de0575ad6e43f2"}}
+
+ ["spec/setup.medl" :setup-status]
+ {:digest "sha256:0b69c559c67ec88201c0e4a0376a88724396c588157aa8f4e3cca4ad74a453fa"
+  :deps {["spec/setup.medl" :connection] "sha256:89f00cae1c7cc0137386ad01fa8240b704e8ea11960c7aeb87de0575ad6e43f2"
+         ["spec/workspace.medl" :agent-kind] "sha256:01ed749ba78caa5acea95ca287e4e3bc48b95edc86bf16e15debc7867aa4a762"}}}
