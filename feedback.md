@@ -194,6 +194,12 @@ Known before, not collected here: the selection bar only while the sidebar is ac
 - **Tooling:** `mock.sh history` adds made-up past weeks and runs; a fresh mock has them.
 - **Seen once, not explained:** after a reload of the copy in a break, its sidebar pane was blank with tmux's `[0/0]`; about ten further reloads did not bring it back.
 
+## 27. Built
+- **Said:** "that is good. I think it has everything. Build it, merge to main, and push."
+- **Built:** the page (`model/model.medl`) in core, store and program; each of its cases is a test (`r_…`), and `crates/dwa-cli/tests/cli.rs` runs the program as agents, setup, updates and a second machine do. The specification, its corpus and tools are gone; so are sessions, goals, results, domains, tasks, units, `dwa models`, `dwa runs import`, `dwa revert`. The models file out of date is said by `dwa route`.
+- **Data:** a new format. The first start copies the old state beside it and begins an empty one. An older dwa refuses the new state (the live check found that it would have emptied it).
+- **Not tried yet:** a real sleep, `x` on a real Claude Code or agy, psmux.
+
 ## Handover from the orchestrating session (2026-12-23)
 It has wrapped up; the redesign stays here, with Mateus. This file is the list from now on, no longer the copy in its scratchpad. What it passed on:
 - `main` is at ac3817c (part 4, agy waiting, git access in worktrees); `ui/feedback` started from 740f0c7 and lacks it. Merged on 2026-12-23, with Mateus's yes.
