@@ -4,6 +4,9 @@
 
   No case reaches the programs dwa asks about the person's own quota (`agy`): they are off PATH.
 
+  The home folder of every case is `person` below its root, so none can read or write the
+  person's own configuration.
+
   A case file holds
     {:repos {\"notes\" {:origin \"https://github.com/alice/notes.git\"}  ; a git repository (branch: main, or :branch / :detached)
              \"bare\"  {}                                            ; one without a remote
@@ -27,7 +30,9 @@
             starts with \"#!\" can be run, and `bin` is the first folder of PATH, so that
             {\"bin/agy\" \"#!/bin/sh\\n...\"} stands in for a program
     :keep   names for what its standard output holds, each with a regular expression whose
-            group is it: {\"id\" \"run (\\\\w+)\"}; the following steps have it for {id}, in any string
+            group is it: {\"id\" \"run (\\\\w+)\"}; the following steps have it for {id}, in any string, and all
+            of them dwa's path for {dwa}
+    :holds  files that must then hold exactly this text, or nil: be missing, as :files names them
     :home   which state: a name, `main` unless given (each name is its own folder)
     :exit   :ok (default) or :fail (any non-zero status)
     :json   the exact JSON its standard output must hold
@@ -51,7 +56,7 @@
 
 (def ^:private outer
   "Variables of the environment the runner itself may run in, which would change what dwa does."
-  ["TMUX" "TMUX_PANE" "CLAUDE_CODE_SESSION_ID" "CLAUDE_CODE_ENTRYPOINT"])
+  ["TMUX" "TMUX_PANE" "CLAUDE_CODE_SESSION_ID" "CLAUDE_CODE_ENTRYPOINT" "CLAUDE_CONFIG_DIR"])
 
 (defn- path-without
   "PATH without the folders that hold `program`, and with `first` before them."
@@ -121,6 +126,13 @@
     (spit (str f) text)
     (when (str/starts-with? text "#!") (.setExecutable (fs/file f) true))))
 
+(defn- check-files [root files]
+  (for [[rel text] files
+        :let [f (fs/path root rel)
+              held (when (fs/exists? f) (slurp (str f)))]
+        :when (not= held text)]
+    (str rel " holds " (pr-str held) ", not " (pr-str text))))
+
 (defn- contains-json? [actual expected]
   (cond
     (and (map? expected) (map? actual))
@@ -153,7 +165,7 @@
   (let [root (fs/real-path (fs/create-temp-dir {:prefix "dwa-corpus-"}))]
     (try
       (make-folders root repos)
-      (loop [[step & more] steps, i 1, at nil, kept {}, fails []]
+      (loop [[step & more] steps, i 1, at nil, kept {"dwa" (bin)}, fails []]
         (if-not step
           fails
           (let [step (expand-kept kept (expand-root root step))
@@ -162,6 +174,8 @@
                 home (str (fs/path root (str "home-" (or (:home step) "main"))))
                 env (merge {"DWA_HOME" home
                             "PATH" (path-without "agy" (fs/path root "bin"))
+                            "HOME" (str (fs/path root "person"))
+                            "USERPROFILE" (str (fs/path root "person"))
                             "DWA" (bin)
                             "GIT_CEILING_DIRECTORIES" (str root)}
                            (when at {"DWA_NOW" at})
@@ -171,7 +185,7 @@
                       (sh (fs/path root (or (:in step) "_")) env (or (:exec step) (into [(bin)] (:run step)))
                           (let [in (:stdin step)] (if (map? in) (json/generate-string in) in))))
                 found (for [[k re] (:keep step)] [k (second (re-find (re-pattern re) (:out res)))])
-                errs (into (check-step step res) (for [[k v] found :when (nil? v)] (str "nothing to keep as " k ": " (str/trim (:out res)))))]
+                errs (into (into (check-step step res) (check-files root (:holds step))) (for [[k v] found :when (nil? v)] (str "nothing to keep as " k ": " (str/trim (:out res)))))]
             (recur more (inc i) at (into kept (filter second) found)
                    (into fails (map #(str group "/" name " step " i " (" (str/join " " (or (:exec step) (cons "dwa" (:run step)))) "): " %) errs))))))
       (finally (fs/delete-tree root {:force true})))))
