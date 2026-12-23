@@ -15,7 +15,7 @@ This document specifies how the @person's @machine|pl share one @state through a
     A git repository, set up on a @machine with `dwa sync init <url>`, through which the @machine|pl that set it up share the @state.
 
 [:def [#record]] Record
-    One thing the @state records: a @session, a span of moments at which a @session has the @focus, a @focus-unit with the @extension|pl of it and of the @break after it, a @pause, an @agent-session with the time of its latest prompt, what an @agent has been @told, a setting of the @person, the @domain of a @project, the @strategy of a @domain, the @default-target, or the @target of a @day.
+    One thing the @state records: a @session, a span of moments at which a @session has the @focus, a @focus-unit with the @extension|pl of it and of the @break after it, a @pause, an @agent-session with the time of its latest prompt, what an @agent has been @told, a setting of the @person, the @domain of a @project, the @strategy of a @domain, the @default-target, the @target of a @day, or a @run.
 
 [:def [#field]] Field
     One value a @record holds, such as the @goal of a @session or the end of a @focus-unit.
@@ -64,7 +64,7 @@ No @machine waits on another being closed or reachable.
     When both sides changed the same @field to different values, a @merge MUST keep this @machine's value.
 
 [:req [#merge-added]]
-    A @merge MUST keep every @session, @focus-unit and @pause either side added.
+    A @merge MUST keep every @session, @focus-unit, @pause and @run either side added.
 
 [:req [#merge-ids-keep]]
     A @merge MUST NOT change the @session-id of a @session the @sync-repo holds.
@@ -89,10 +89,10 @@ The @focus given to two @session|pl on two @machine|pl is two moves of the one a
     `dwa sync` MUST @sync, and MUST fail when it cannot reach the @sync-repo.
 
 [:req [#sync-before-write]]
-    A command that may change the @state, other than `dwa agent` and `dwa hook`, MUST first @merge the @sync-repo's @state when it can reach the @sync-repo.
+    A command that may change the @state, other than `dwa agent`, `dwa hook` and `dwa route`, MUST first @merge the @sync-repo's @state when it can reach the @sync-repo.
 
 [:req [#sync-after-write]]
-    A command that changed the @state, other than `dwa agent` and `dwa hook`, MUST @sync once it has succeeded, when it can reach the @sync-repo.
+    A command that changed the @state, other than `dwa agent`, `dwa hook` and `dwa route`, MUST @sync once it has succeeded, when it can reach the @sync-repo.
 
 [:req [#sync-offline]]
     A command other than `dwa sync` and `dwa sync init` MUST NOT fail because it cannot reach the @sync-repo, and MUST then act on this @machine's @state.
@@ -103,4 +103,4 @@ The @focus given to two @session|pl on two @machine|pl is two moves of the one a
 Bringing in the @sync-repo's @state before a command writes means the command acts on what the @person did on the other @machine, such as a @session started there, and a new @session gets the @session-id the next @machine would give it too.
 That @merge is the only time a command waits on the network, and only briefly: sending happens in the background.
 A change a command could not send goes out with the next @sync, which sends this @machine's whole @state.
-`dwa agent` and `dwa hook` are left out: an @agent runs them on every prompt and waits for them, so what they change goes out with the next @sync.
+`dwa agent`, `dwa hook` and `dwa route` are left out: an @agent runs them often and waits for them, so what they change goes out with the next @sync.

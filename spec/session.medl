@@ -238,7 +238,7 @@ A removal is undone with `dwa revert` (@revert) like any other @revertible-actio
     `dwa revert` MUST put back what the latest @revertible-action made on this @machine changed, and the @focus and the @focus-unit|pl as they were before it, remove each @session `dwa hook` started since for an @agent-session that an active @session then refers to as well, leave every other change `dwa agent` and `dwa hook` made since, and print the command that made the action and the @session-id of each @session it ended, changed or removed.
 
 [:req [#revert-fail]]
-    `dwa revert` MUST fail, changing nothing, when no @revertible-action has been made on this @machine, when that action was reverted already, when more than 10 minutes have passed since it, or when a command other than `dwa agent` and `dwa hook` has changed the @state since it.
+    `dwa revert` MUST fail, changing nothing, when no @revertible-action has been made on this @machine, when that action was reverted already, when more than 10 minutes have passed since it, or when a command other than `dwa agent`, `dwa hook`, `dwa route`, `dwa outcome` and `dwa runs` has changed the @state since it.
 
 A @revertible-action is one that loses something the @person cannot simply redo: a @focus-unit ended cannot be started again at the moment it started, and a @goal or @result overwritten is gone.
 Only the latest can be reverted, and only while it is still the latest change: reverting it once something else has changed, such as a @focus-unit started from another @frontend or a @session brought in from another @machine (@merge), would undo that too, or leave a @state no command made.

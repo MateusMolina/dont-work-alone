@@ -21,6 +21,7 @@ Each component has a document of its own, which states its concepts and its inte
 - `domain.medl`: the @target of a @day, and @domain|pl.
 - `alert.medl`: @alert|pl and @quiet.
 - `report.medl`: past @session|pl and the time spent, for a review.
+- `route.medl`: who does a task an orchestrator gives away, and the @run|pl that record it.
 - `status.medl`: the present @state in one JSON object, from which every @frontend and status line is built.
 - `sidebar.medl`: the @sidebar, in which the @person sees their @session|pl and their @day.
 - `agent.medl`: what an @agent's hooks report to dwa, and what dwa tells an @agent.
@@ -47,7 +48,7 @@ They are rationale, not requirements.
     The one human whose time dwa records.
 
 [:def [#state]] State
-    What dwa records: its @session|pl, with all they record, the @agent-session|pl they refer to, with their @agent-state|pl, latest prompts and @machine-name|pl, the @focus-unit|pl, what an @agent has been @told, the @domain of each @project, the @extension of each @focus-unit and @break, their @pause|pl, the @strategy of each @domain, the @default-target and the @target|pl, and the settings of the @person, its @agent-kind|pl among them.
+    What dwa records: its @session|pl, with all they record, the @agent-session|pl they refer to, with their @agent-state|pl, latest prompts and @machine-name|pl, the @focus-unit|pl, what an @agent has been @told, the @domain of each @project, the @extension of each @focus-unit and @break, their @pause|pl, the @strategy of each @domain, the @default-target and the @target|pl, the @run|pl with their @outcome|pl, and the settings of the @person, its @agent-kind|pl among them.
 
 [:def [#frontend]] Frontend
     A program that shows or changes the @state: the command line, the @sidebar, a status line.

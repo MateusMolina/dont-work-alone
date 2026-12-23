@@ -52,7 +52,7 @@ A prompt is the @person at work, so it is enough to start the clock when nothing
 [#telling]
 
 [:req [#agent-told-only]]
-    `dwa hook` MUST print nothing but what the requirements of this section say, and only on `UserPromptSubmit`.
+    `dwa hook` MUST print nothing but what the requirements of this section say, on `UserPromptSubmit`, and why it refuses an @agent-start (@start-routed), on `PreToolUse`.
 
 [:req [#agent-ask-goal]]
     The @agent of the @session that has the @focus, the prompt that gave it the @focus included, MUST be @told, once for each @session and only while it has no @goal, to ask the @person, before it does anything else, what they expect to have when the @session ends, to record the answer in the @person's own words with `dwa goal "<their words>"`, and to go on without one when they give none; but not on the prompt that started the @session when an ended @session refers to the same @agent-session.
