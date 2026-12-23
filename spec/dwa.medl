@@ -26,6 +26,7 @@ Each component has a document of its own, which states its concepts and its inte
 - `sidebar.medl`: the @sidebar, in which the @person sees their @session|pl and their @day.
 - `agent.medl`: what an @agent's hooks report to dwa, and what dwa tells an @agent.
 - `sync.medl`: sharing the @state between the @person's @machine|pl.
+- `setup.medl`: connecting dwa to the @agent|pl of a @machine, and updating it.
 - `usecases.medl`: the situations dwa is for.
 
 ## Principles

@@ -81,7 +81,7 @@ What an orchestrator starts itself, such as a subagent, is part of its @session 
     A command that names a @session by its @session-id MUST fail when no @session has it.
 
 [:req [#session-meant]]
-    `dwa goal` and `dwa end` MUST act on the @session of the @session-id given with `--session`; without it, when a @session refers to the @agent-session the environment variable `CLAUDE_CODE_SESSION_ID` names, on the active one of these; otherwise on the @session that has the @focus; and MUST fail when there is no such @session.
+    `dwa goal` and `dwa end` MUST act on the @session of the @session-id given with `--session`; without it, when a @session refers to the @agent-session the environment variable `CLAUDE_CODE_SESSION_ID` names, or else the @mark of the pane that `TMUX_PANE` names, on the active one of these; otherwise on the @session that has the @focus; and MUST fail when there is no such @session.
 
 An @agent that runs one of these commands so acts on its own @session, without having to know its @session-id.
 

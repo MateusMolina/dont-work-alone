@@ -30,7 +30,7 @@ The ids the multiplexer gives its panes and windows are no name for them: psmux 
 [#agent-kinds]
 
 [:req [#agent-kind-default]]
-    The @agent-kind `claude` MUST have the resume command `claude --resume {id}` until the @person sets another.
+    The @agent-kind `claude` MUST have the resume command `claude --resume {id}`, and `agy` `agy --conversation {id}`, until the @person sets another.
 
 [:req [#agent-kind-set]]
     `dwa config set agent.<kind>.resume <template>` MUST set the resume command of the @agent-kind of that name for every later command.

@@ -9,16 +9,16 @@ This document specifies how dwa and an @agent meet: the @agent's hooks report to
     A program that acts for the @person in one of their @project|pl, such as Claude Code.
 
 [:def [#hook-event]] Hook Event
-    A moment in an @agent-session of Claude Code at which it runs `dwa hook <event>` with a JSON object on standard input that names the @agent-session (`session_id`) and its folder (`cwd`): `<event>` is the name Claude Code gives it.
+    A moment in an @agent-session at which its @agent runs `dwa hook <event>`, or `dwa hook --agent agy <event>` for the @agent-kind `agy`, with a JSON object on standard input that names the @agent-session (`session_id`, for `agy` `conversationId`) and its folder (`cwd`): `<event>` is the name the @agent gives it.
 
 [:def [#told]] Told
-    An @agent is told a text when `dwa hook` prints it, which puts it in the @agent's context.
+    An @agent is told a text when `dwa hook` prints it, in the form its @agent-kind reads (@agy-output), which puts it in the @agent's context.
 
 ## What an agent knows of dwa
 [#principles-agent]
 
 An @agent knows nothing of dwa until it has something to do, and is then @told what, with the command that does it.
-What dwa tells is in the program that also answers the command, so the two cannot drift apart; there is no skill to install, and the plugin in `claude/` only runs `dwa hook`.
+What dwa tells is in the program that also answers the command, so the two cannot drift apart; there is no skill to install, and what `dwa setup` writes (@connection) only runs `dwa hook`.
 An @agent asked for anything else, such as a review of a week, finds it in `dwa --help`.
 
 ## Orchestrators
@@ -47,6 +47,30 @@ Clearing the conversation gives it a new id, but it is still the same work in th
     `dwa hook` MUST exit with status 0 and print nothing on standard error, whatever fails.
 
 A prompt is the @person at work, so it is enough to start the clock when nothing else has it; a prompt within the @break is not, since the body has not rested yet.
+
+## Agy
+[#agy]
+
+What the requirements above say of Claude Code holds for the @agent-kind `agy` only as far as this section says.
+
+[:req [#agy-orchestrator]]
+    `dwa hook --agent agy` MUST change nothing when the `agy` that runs it was started with `-p`, `--print` or `--prompt`, or when the `conversationId` of its input is not the `rootConversationId`.
+
+[:req [#agy-report]]
+    `dwa hook --agent agy` MUST do for the @agent-session of its input, with the @agent-kind `agy`, what `dwa agent` does (@workspace/reporting): for `SessionStart` as `done` and for `PreInvocation` as `working`, each with `--open`, and for a `Stop` whose input has `fullyIdle` true as `done`, without it.
+
+[:req [#agy-prompt]]
+    A `PreInvocation` of an @agent-session that was not `working` before it, or whose `lastUserInput` differs from that of the one before, MUST count as a `UserPromptSubmit` wherever this specification names one.
+
+[:req [#agy-closed]]
+    When the `agy` that ran `dwa hook` for an @agent-session on this @machine has ended, or runs another conversation the @person opened in it, dwa MUST report that @agent-session as `closed` and remove its @mark from the pane that has it, within 5 seconds while the @sidebar is shown and otherwise before the next command does anything; what that ends MUST end at the last @hook-event of that @agent-session when the @sidebar was not shown.
+
+[:req [#agy-output]]
+    `dwa hook --agent agy` MUST exit with status 0, print nothing on standard error and print one JSON object, whatever fails: `{}`, or, when the @agent is @told a text, one whose `injectSteps` holds it as a `systemMessage`.
+
+agy runs its hooks alike whether the @person opened it or a program did, so only how it was started tells the two apart.
+It has no @hook-event for a permission it waits for, so its @agent-session is never `waiting`, nor for its end.
+An @agent-start by `agy` itself is not checked (@start-routed): the @person gives work away from Claude Code.
 
 ## What an agent is told
 [#telling]

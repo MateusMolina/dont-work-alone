@@ -28,13 +28,13 @@ Its tiles, icons and handling of panes are borrowed from workmux (https://github
     While the @sidebar is shown, every window of the tmux server at least 100 columns wide, those opened later or moved out of another too, MUST have exactly one pane of it, 30 columns wide whatever the window is resized to, and every narrower window none; a zoomed window MUST get or lose its pane only once it is no longer zoomed.
 
 [:req [#sidebar-pane-kept]]
-    Showing or hiding the @sidebar MUST leave the active pane of each window active and the other panes in their arrangement, and hiding it MUST remove from the tmux server every pane, hook and option of it, and nothing else, but the record that it was hidden.
+    Showing or hiding the @sidebar MUST leave the active pane of each window active and the other panes in their arrangement, and hiding it MUST remove from the tmux server every pane, hook, option and key of it, and nothing else, but the record that it was hidden.
 
 [:req [#sidebar-alone]]
     When a pane of a window closes, a pane other than that of the @sidebar MUST become the active one, and when none is left, that of the @sidebar MUST close within 5 seconds.
 
 [:req [#window-icon]]
-    While the @sidebar is shown, the name of each window in the status line of tmux MUST be preceded by the @state-icon of each @agent-session that has its @mark on a pane of it, but in a window with a format of its own, and without any file of the @person being changed; while a @break lasts that is not @over, only that of the @session that has the @focus.
+    While the @sidebar is shown, the name of each window in the status line of tmux MUST be preceded by the @state-icon of each @agent-session that has its @mark on a pane of it, but in a window with a format of its own, and without any file of the @person being changed; while a @session has the @focus and a @break lasts that is not @over, only that of this @session.
 
 A configuration of tmux loaded again may remove what the @sidebar set there; the next @agent opened sets it again (@sidebar-auto).
 The first @agent the @person opens brings the @sidebar with it, so there is no command to remember and nothing to add to the configuration of tmux.
@@ -49,7 +49,7 @@ The first @agent the @person opens brings the @sidebar with it, so there is no c
     The @sidebar MUST show above that the length of the running @focus-unit beside the time it is meant to last (@due-length, @extension), or, while no @focus-unit runs, that of the @break until it is @over, and after that too while a @session has the @focus, and whether it is paused, and MUST make it stand out while the @focus-unit is @due or the @break is @over.
 
 [:req [#sidebar-tiles]]
-    The @sidebar MUST show one @tile for each active @session, the one that has the @focus first and marked, then, but while a @break lasts that is not @over, each @background-session in the order of @status-json.
+    The @sidebar MUST show one @tile for each active @session, the one that has the @focus first and marked, then, but while a @session has the @focus and a @break lasts that is not @over, each @background-session in the order of @status-json.
 
 [:req [#tile-lines]]
     A @tile MUST show the @state-icon, the last segment of the @project, or without one of the @folder, how many minutes the @agent-session has been `waiting` or `done`, the @goal, or without one the title of the pane that has its @mark, and the @machine-name of an @agent-session recorded on another @machine.
@@ -60,10 +60,13 @@ The first @agent the @person opens brings the @sidebar with it, so there is no c
 [:req [#sidebar-due-alert]]
     When a running @focus-unit becomes @due while the @sidebar is shown and dwa is not @quiet, dwa MUST give one @alert for it, however many panes the @sidebar has.
 
-Until a @break is @over nothing asks for the @person's attention, so the @background-session|pl are not shown (@uc-body).
+Until a @break is @over nothing asks for the @person's attention, so the @background-session|pl are not shown (@uc-body); once the @session that had the @focus has ended they are, so the @person can choose the next one.
 
 ## Keys
 [#keys]
+
+[:req [#sidebar-reach]]
+    While the @sidebar is shown, the prefix key of tmux followed by `a` MUST make the pane of the @sidebar in the current window the active one, unless the @person has given that key another meaning, and `Esc` in the @sidebar, while it asks nothing, the pane that was active before; in a window without such a pane the key MUST do nothing. The @sidebar MUST show that key.
 
 [:req [#sidebar-select]]
     In the @sidebar, `↓` and `j` MUST select the next @tile and `↑` and `k` the one before.

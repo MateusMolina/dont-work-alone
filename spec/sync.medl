@@ -78,6 +78,9 @@ No @machine waits on another being closed or reachable.
 [:req [#merge-newer]]
     When the @sync-repo holds a @state written by a newer dwa than this @machine's, a @merge MUST fail, saying to update dwa, and change nothing.
 
+[:req [#sync-unreleased]]
+    A dwa that is not that of a @release MUST NOT send a @state in a format newer than that of the @sync-repo, and MUST say so in `dwa sync status` and in the @sidebar, unless `dwa sync --new-format` is given.
+
 A @merge never asks the @person anything: every case has a rule, and @merge-clash picks the side the @person is at.
 A @session started on two @machine|pl before either synced gets two @session-id|pl apart; the one only this @machine knew moves (@merge-ids-move), so a @session-id that another @machine, or an @agent there, has already been told keeps naming the same @session.
 The @focus given to two @session|pl on two @machine|pl is two moves of the one attention: the later one is where it went (@merge-one).
