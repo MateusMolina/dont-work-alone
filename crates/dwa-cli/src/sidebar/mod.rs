@@ -27,6 +27,8 @@ use tmux::Snapshot;
 const TICK: Duration = Duration::from_secs(1);
 const SLOW: Duration = Duration::from_secs(4);
 const TURN: Duration = Duration::from_millis(120);
+/// How soon a pane notices that another window is looked at.
+const NOTICE: Duration = Duration::from_millis(50);
 
 #[derive(Subcommand)]
 pub enum SidebarCmd {
@@ -141,6 +143,11 @@ enum End {
     Renewed,
 }
 
+/// When `place` last ran.
+fn nudged() -> Option<SystemTime> {
+    std::fs::metadata(tmux::dir().ok()?.join("nudge")).ok()?.modified().ok()
+}
+
 fn me() -> String {
     env_nonempty("TMUX_PANE").unwrap_or_default()
 }
@@ -212,13 +219,15 @@ impl Pane {
                 }
                 terminal.draw(|f| view::draw(f, &self.app.view(&self.snapshot)))?;
             }
-            if event::poll(if turns { TURN } else { TICK })? {
+            if self.wait(if turns { TURN } else { TICK })? {
                 // Every key that waits is taken before the next drawing.
                 while event::poll(Duration::ZERO)? {
                     if let Event::Key(k) = event::read()? {
                         if k.kind != KeyEventKind::Release {
                             self.key(k.code, k.modifiers);
                             read = None;
+                            // Who types here looks at it: what the key did is drawn at once.
+                            self.asked = None;
                         }
                     }
                 }
@@ -226,9 +235,23 @@ impl Pane {
         }
     }
 
+    /// Waits for a key, or until `place` ran. Whether there is a key.
+    fn wait(&self, long: Duration) -> Result<bool> {
+        let start = Instant::now();
+        loop {
+            let left = long.saturating_sub(start.elapsed());
+            if event::poll(left.min(NOTICE))? {
+                return Ok(true);
+            }
+            if left.is_zero() || nudged() != self.nudge {
+                return Ok(false);
+            }
+        }
+    }
+
     /// Looks at tmux when `place` ran, and now and then. Whether it did.
     fn ask_tmux(&mut self) -> bool {
-        let nudge = tmux::dir().ok().and_then(|d| std::fs::metadata(d.join("nudge")).ok()?.modified().ok());
+        let nudge = nudged();
         if nudge == self.nudge && self.asked.is_some_and(|t| t.elapsed() < SLOW) {
             return false;
         }
