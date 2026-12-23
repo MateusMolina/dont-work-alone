@@ -47,9 +47,10 @@ pane to the left of every window at least 100 columns wide:
   ──────────────────────────
  dont-work-alone  ●○             a repository, and its circles today
  1 ⠹ Build the parser            window 1, its agent and what it is about
+     ⌥ main                      its branch, grey: nothing to push or pull
      48m today
  3   zsh                         a window without an agent
-     ⌥ fix-parser ↑2             its branch, with 2 commits not pushed
+     ⌥ fix-parser ↑2             another branch, with 2 commits not pushed
      □ parser                    and the folder of its worktree
   ──────────────────────────
  notes  ●○
@@ -68,8 +69,8 @@ show the same.
   (`+`), and any key in tmux ends it. The clock goes on where it stood.
 - After 5 minutes without input to the machine, in whatever app, the clock stands still until the next.
   A locked screen or sleep stops it at once. This is known on macOS only.
-- The git line shows where a window is not on the main branch, in the main folder and even with the remote:
-  `⌥` the branch, `↑` commits not pushed, `↓` commits of the remote that are not here, as of the last
+- The git line is all grey on the main branch, in the main folder and even with the remote, and has magenta
+  symbols otherwise: `⌥` the branch, `↑` commits not pushed, `↓` commits of the remote that are not here, as of the last
   `git fetch` (dwa does not fetch), `□` the folder of a worktree. Commits only: not changed files.
 - Hidden, it counts on. Without tmux nothing counts.
 

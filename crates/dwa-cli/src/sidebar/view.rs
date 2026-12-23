@@ -415,12 +415,10 @@ fn tile(v: &View, a: &Agent, focused: bool, number: &str, width: usize) -> Vec<L
 }
 
 /// A branch with what is not pushed and not pulled, and the folder of its worktree beside it, or
-/// below when it does not fit; nothing of one with nothing to say (r-git). The fonts of Terminal, Menlo, SF Mono and Fira Code have the symbols.
+/// below when it does not fit; all grey when nothing is special about it (r-git). The fonts of Terminal, Menlo, SF Mono and Fira Code have the symbols.
 fn branch(c: &Checkout, width: usize) -> Vec<Vec<Span<'static>>> {
-    if c.plain() {
-        return Vec::new();
-    }
-    let sign = |s: &'static str| Span::styled(s, Style::new().fg(Color::Magenta));
+    let style = if c.plain() { DIM } else { Style::new().fg(Color::Magenta) };
+    let sign = |s: &'static str| Span::styled(s, style);
     let arrows: String = [("↑", c.ahead), ("↓", c.behind)].iter().filter(|(_, n)| *n > 0).map(|(a, n)| format!(" {a}{n}")).collect();
     // A long name gives way to the arrows.
     let name = cut(&c.branch, width.saturating_sub(2 + columns(&arrows)));
@@ -621,7 +619,7 @@ mod tests {
     }
 
     #[test]
-    fn r_git_only_what_differs_from_the_main_branch() {
+    fn r_git_the_branch_grey_when_nothing_is_special() {
         let on = |branch: &str, main, worktree: Option<&str>, ahead, behind| Checkout { branch: branch.into(), main, worktree: worktree.map(str::to_string), ahead, behind };
         let done = |id, home| agent(id, home, AgentState::Done);
         let mut far = done("far", OWN);
@@ -634,10 +632,12 @@ mod tests {
         let titles = HashMap::from([("a", "Limits"), ("b", "Fix the login"), ("c", "Cart")]);
         let v = View { git: Some(git), titles, windows: &windows, ..view(&st) };
         let shown = [
-            " 0 ✓ Limits", " 1 ✓ Fix the login", "     ⌥ fix-login ↑2", "     □ api-login", " 2   zsh", "     ⌥ main ↑1", "   ✓ claude", "     ⌥ far-away", "     on desk",
+            " 0 ✓ Limits", "     ⌥ main", " 1 ✓ Fix the login", "     ⌥ fix-login ↑2", "     □ api-login", " 2   zsh", "     ⌥ main ↑1", "   ✓ claude", "     ⌥ far-away", "     on desk",
             RULE, " web", " 3 ✓ Cart", "     ⌥ feature/keep-t… ↑1 ↓3",
         ];
-        assert_eq!(lines(&v, 24)[4..17], shown);
+        assert_eq!(lines(&v, 24)[4..18], shown);
+        let b = buffer(&v, 24);
+        assert_eq!([5, 7, 10].map(|y| b[(5, y)].fg), [Color::DarkGray, Color::Magenta, Color::Magenta]);
         assert!(!lines(&View { git: None, ..v }, 24).concat().contains('⌥'));
         let short = on("fix", false, Some("api"), 0, 0);
         assert_eq!(branch(&short, 23).len(), 1, "beside it where it fits");
