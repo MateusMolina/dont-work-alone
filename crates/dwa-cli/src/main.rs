@@ -7,6 +7,7 @@ mod notify;
 mod paths;
 mod place;
 mod route;
+mod running;
 mod shell;
 mod sidebar;
 mod status;

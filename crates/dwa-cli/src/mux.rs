@@ -134,6 +134,12 @@ pub fn find_window(agent_session_id: &str) -> Option<Window> {
     None
 }
 
+/// Every pane of every multiplexer session, with its terminal (@workspace/go-running).
+pub fn terminals() -> Vec<(Window, String)> {
+    let out = tmux(&["list-panes", "-a", "-F", "#{pane_tty}\t#{session_name}\t#{window_index}\t#{pane_index}"]).unwrap_or_default();
+    out.lines().filter_map(|l| l.split_once('\t')).filter_map(|(tty, w)| Some((parse_window(w).ok()?, tty.to_string()))).collect()
+}
+
 fn parse_window(out: &str) -> Result<Window> {
     let line = out.lines().next().unwrap_or("");
     let mut parts = line.splitn(3, '\t');
