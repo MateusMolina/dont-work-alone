@@ -79,13 +79,29 @@ fn icon_style(state: Option<AgentState>) -> Style {
     }
 }
 
-/// The sessions that have a tile, in the order they started, whichever has the focus: a tile
-/// stays where it is.
+/// The sessions that have a tile, those of one repository together; the repositories, and the
+/// sessions in each, in the order they started, whichever has the focus: a tile stays where it is.
 pub fn tiles(st: &StatusView) -> Vec<(&Session, Option<&AgentSession>)> {
     let focus = st.focus.iter().map(|f| (&f.session, f.agent.as_ref()));
     let mut all: Vec<_> = focus.chain(st.background.iter().map(|b| (&b.session, b.agent.as_ref()))).collect();
     all.sort_by_key(|(s, _)| (s.started_at, s.id));
-    all
+    let mut groups: Vec<Vec<(&Session, Option<&AgentSession>)>> = Vec::new();
+    for t in all {
+        match groups.iter_mut().find(|g| same_place(g[0].0, t.0)) {
+            Some(g) => g.push(t),
+            None => groups.push(vec![t]),
+        }
+    }
+    groups.into_iter().flatten().collect()
+}
+
+/// Whether two sessions are in one repository, or without one in one folder.
+fn same_place(a: &Session, b: &Session) -> bool {
+    match (&a.project, &b.project) {
+        (Some(a), Some(b)) => a == b,
+        (None, None) => a.folder.is_some() && a.folder == b.folder,
+        _ => false,
+    }
 }
 
 pub fn draw(f: &mut Frame, v: &View) {
@@ -162,35 +178,57 @@ fn count(st: &StatusView) -> u32 {
     (total(st) / st.full) as u32
 }
 
-/// `secs` of focus in circles: the full ones, and for the rest one half full from its half on,
-/// empty before.
-fn filled(secs: i64, full: i64) -> String {
-    let rest = match secs % full {
-        0 => "",
-        r if r * 2 >= full => "◐",
-        _ => "○",
-    };
-    "●".repeat((secs / full) as usize) + rest
+/// `secs` of focus in circles, at least `least` of them: the full ones, one half full when the
+/// rest is a half or more, and empty ones. The half one is a full one in grey: many fonts lack
+/// `◐`, and that of another font stands higher or lower than the others.
+fn circles(secs: i64, full: i64, least: usize, style: Style) -> Vec<Span<'static>> {
+    let (whole, rest) = ((secs / full) as usize, secs % full);
+    let half = usize::from(rest * 2 >= full);
+    let empty = usize::from(rest > 0 && half == 0).max(least.saturating_sub(whole + half));
+    let parts = [("●", whole, style), ("●", half, DIM), ("○", empty, style)];
+    parts.into_iter().filter(|(_, n, _)| *n > 0).map(|(c, n, style)| Span::styled(c.repeat(n), style)).collect()
 }
 
 /// The day in circles, with empty ones for those that miss to the target.
-pub fn circles(st: &StatusView) -> String {
-    let filled = filled(total(st), st.full);
-    let short = (st.day.target as usize).saturating_sub(filled.chars().count());
-    format!("{filled}{}  {}/{}", "○".repeat(short), count(st), st.day.target).trim_start().to_string()
+pub fn day_circles(st: &StatusView, style: Style) -> Vec<Span<'static>> {
+    let mut spans = circles(total(st), st.full, st.day.target as usize, style);
+    let gap = if spans.is_empty() { "" } else { "  " };
+    spans.push(Span::styled(format!("{gap}{}/{}", count(st), st.day.target), style));
+    spans
 }
 
 /// @sidebar/sidebar-day, @sidebar/sidebar-done
 fn day(st: &StatusView, width: usize) -> Vec<Line<'static>> {
     let done = st.day.target > 0 && count(st) >= st.day.target;
     let style = Style::new().fg(if done { Color::Green } else { Color::Reset });
-    let all = circles(st);
-    let room = width.saturating_sub(4).max(1);
-    let mut lines = if columns(&all) <= room { vec![all] } else { words(&all, room) };
+    let mut lines: Vec<Line> = fold(day_circles(st, style), width.saturating_sub(4).max(1)).into_iter().map(indented).collect();
     if done {
-        lines.push("the day is done".into());
+        lines.push(Line::styled("   the day is done", style));
     }
-    lines.into_iter().map(|l| Line::styled(format!("   {l}"), style)).collect()
+    lines
+}
+
+fn indented(mut spans: Vec<Span<'static>>) -> Line<'static> {
+    spans.insert(0, Span::raw("   "));
+    Line::from(spans)
+}
+
+/// `spans` in lines of `width` columns, broken anywhere.
+fn fold(spans: Vec<Span<'static>>, width: usize) -> Vec<Vec<Span<'static>>> {
+    let mut lines = vec![Vec::new()];
+    let mut used = 0;
+    for s in spans {
+        for c in s.content.chars() {
+            let c = Span::styled(c.to_string(), s.style);
+            if used > 0 && used + c.width() > width {
+                lines.push(Vec::new());
+                used = 0;
+            }
+            used += c.width();
+            lines.last_mut().expect("there is a line").push(c);
+        }
+    }
+    lines
 }
 
 fn draw_tiles(f: &mut Frame, area: Rect, v: &View, st: &StatusView) {
@@ -200,8 +238,11 @@ fn draw_tiles(f: &mut Frame, area: Rect, v: &View, st: &StatusView) {
     let mut lines: Vec<Line> = Vec::new();
     // Where the lines of the selected tile end: they are always in view.
     let mut reach = 0;
-    for (s, agent) in &tiles {
-        lines.push(Line::styled(format!("  {}", "─".repeat(width.saturating_sub(4))), DIM));
+    for (i, (s, agent)) in tiles.iter().enumerate() {
+        if i == 0 || !same_place(tiles[i - 1].0, s) {
+            lines.push(Line::styled(format!("  {}", "─".repeat(width.saturating_sub(4))), DIM));
+            lines.push(Line::raw(format!(" {}", cut(&name(s), width.saturating_sub(3)))));
+        }
         lines.extend(tile(v, s, *agent, focused == Some(s.id), width));
         if v.here == Some(s.id) {
             reach = lines.len();
@@ -224,36 +265,42 @@ fn tile(v: &View, s: &Session, agent: Option<&AgentSession>, focused: bool, widt
     let quiet = matches!(state, Some(AgentState::Done | AgentState::Closed)) && !focused;
     let text = if quiet { DIM } else { Style::new() };
 
-    let name = cut(&name(s), width.saturating_sub(5));
-    let title = agent.and_then(|a| v.titles.get(a.id.as_str())).copied();
-    let mut below: Vec<(String, Style)> = Vec::new();
-    if let Some(what) = title.filter(|t| !t.trim().is_empty()) {
-        let mut all = words(what, width.saturating_sub(5));
-        if all.len() > 2 {
-            all.truncate(2);
-            all[1] = cut(&format!("{}…", all[1]), width.saturating_sub(5));
-        }
-        below.extend(all.into_iter().map(|l| (l, text)));
+    let room = width.saturating_sub(5);
+    let title = agent.and_then(|a| v.titles.get(a.id.as_str())).copied().filter(|t| !t.trim().is_empty());
+    // One without a title goes by its branch.
+    let title = title.or(s.branch.as_deref()).map_or_else(|| format!("session {}", s.id), str::to_string);
+    let mut title = words(&title, room);
+    if title.len() > 2 {
+        title.truncate(2);
+        title[1] = cut(&format!("{}…", title[1]), room);
     }
+    let bold = text.add_modifier(if focused { Modifier::BOLD } else { Modifier::empty() });
+    let mut title = title.into_iter().map(|l| Span::styled(l, bold));
+    let first = title.next().unwrap_or_default();
+    let mut below: Vec<Vec<Span>> = title.map(|l| vec![l]).collect();
     let had = v.status.and_then(|st| Some((st.focused.get(&s.id).copied()?, st.full)));
     if let Some((secs, full)) = had.filter(|(secs, _)| focused || *secs >= 60) {
-        let time = if focused { format!("  {} today", hours(secs)) } else { String::new() };
-        below.push((cut(&format!("{}{time}", filled(secs, full)), width.saturating_sub(5)), text));
+        // Not in grey with the rest of a quiet one: a grey circle is a half one.
+        let mut line = circles(secs, full, 0, Style::new());
+        if focused {
+            line.push(Span::raw(format!("  {} today", hours(secs))));
+        }
+        below.extend(fold(line, room.max(1)));
     }
     if state == Some(AgentState::Waiting) {
         let since = agent.map_or(0, |a| (v.now - a.since).max(0));
-        below.push((format!("waiting for you · {}", hours(since)), icon_style(state)));
+        below.push(vec![Span::styled(format!("waiting for you · {}", hours(since)), icon_style(state))]);
     }
     if let Some(m) = agent.and_then(|a| a.machine.as_deref()).filter(|m| *m != v.machine) {
-        below.push((cut(&format!("on {m}"), width.saturating_sub(5)), DIM));
+        below.push(vec![Span::styled(cut(&format!("on {m}"), room), DIM)]);
     }
 
     let mut lines = vec![Line::from(vec![
         Span::raw(" "),
         Span::styled(format!("{icon} "), icon_style(state)),
-        Span::styled(name, text.add_modifier(if focused { Modifier::BOLD } else { Modifier::empty() })),
+        first,
     ])];
-    lines.extend(below.into_iter().map(|(l, style)| Line::from(vec![Span::raw("   "), Span::styled(l, style)])));
+    lines.extend(below.into_iter().map(indented));
     if v.here == Some(s.id) {
         for l in &mut lines {
             let rest = width.saturating_sub(l.width());
@@ -419,15 +466,15 @@ mod tests {
             lines(&v, 15),
             [
                 "   23:00 / 45",
-                "   ●●◐○○○○○  2/8",
+                "   ●●●○○○○○  2/8",
                 "   1h53 in 2 sessions",
                 "  ──────────────────────────",
-                " ⠹ dont-work-alone",
-                "   all three tasks done.",
+                " dont-work-alone",
+                " ⠹ all three tasks done.",
                 "   ●○  48m today",
                 "  ──────────────────────────",
-                " ? notes",
-                "   Fix the parser",
+                " notes",
+                " ? Fix the parser",
                 "   ●○",
                 "   waiting for you · 6m",
                 "  ──────────────────────────",
@@ -436,8 +483,24 @@ mod tests {
             ]
         );
         let b = buffer(&v, 15);
-        assert_eq!(b[(5, 4)].bg, SELECTED);
-        assert_eq!(b[(5, 8)].bg, Color::Reset);
+        assert_eq!((b[(5, 4)].bg, b[(5, 5)].bg, b[(5, 9)].bg), (Color::Reset, SELECTED, Color::Reset));
+        // The half one is the grey one.
+        assert_eq!([b[(4, 1)].fg, b[(5, 1)].fg, b[(6, 1)].fg], [Color::Reset, Color::DarkGray, Color::Reset]);
+    }
+
+    #[test]
+    fn the_sessions_of_a_repository_are_together() {
+        let mut st = status(0);
+        let of = |id, project, at| SessionView { session: Session { started_at: at, branch: Some(format!("b{id}")), ..session(id, project, None) }, agent: None };
+        st.background = vec![of(2, Some("x/web"), 1), of(3, Some("Me/dont-work-alone"), 2), of(4, Some("y/web"), 3), of(5, None, 4), of(6, None, 5)];
+        let ids: Vec<Id> = tiles(&st).iter().map(|(s, _)| s.id).collect();
+        assert_eq!(ids, [1, 3, 2, 4, 5, 6]);
+        let l = lines(&view(&st), 22);
+        assert_eq!(l[3..5], [" dont-work-alone", " ⠋ session 1"]);
+        assert_eq!(l[5], " · b3");
+        assert_eq!(l[7..9], [" web", " · b2"]);
+        assert_eq!(l[10..12], [" web", " · b4"], "of another owner");
+        assert_eq!(l[13..16], [" notes", " · b5", " · b6"]);
     }
 
     #[test]
@@ -447,7 +510,7 @@ mod tests {
         st.focus.as_mut().unwrap().running = None;
         assert_eq!(lines(&view(&st), 9)[1], "   ●●●○○○○○  3/8");
         *st.focused.get_mut(&1).unwrap() += 5 * 60;
-        assert_eq!(lines(&view(&st), 9)[1], "   ●●●◐○○○○  3/8", "from its half on");
+        assert_eq!(lines(&view(&st), 9)[1], "   ●●●●○○○○  3/8", "from its half on");
         st.day.target = 0;
         st.focused.clear();
         assert_eq!(lines(&view(&st), 9)[1], "   0/0");
@@ -469,8 +532,8 @@ mod tests {
         st.focus.as_mut().unwrap().agent = None;
         st.background[0].agent = agent("b", AgentState::Closed, 6).map(|a| AgentSession { machine: Some("desk".into()), ..a });
         let l = lines(&view(&st), 12);
-        assert_eq!(l[3], " · dont-work-alone");
-        assert_eq!(l[5..7], [" ○ notes", "   on desk"]);
+        assert_eq!(l[3..5], [" dont-work-alone", " · session 1"]);
+        assert_eq!(l[6..9], [" notes", " ○ session 2", "   on desk"]);
     }
 
     #[test]
@@ -480,8 +543,8 @@ mod tests {
         s.project = Some("Me/a-project-with-quite-a-long-name".into());
         let title = "a title of so many words that three lines would not be enough for it";
         let l = lines(&View { titles: HashMap::from([("a", title)]), ..view(&st) }, 12);
-        assert_eq!(l[3], " ⠋ a-project-with-quite-a-l…");
-        assert_eq!(l[4..6], ["   a title of so many words", "   that three lines would…"]);
+        assert_eq!(l[3], " a-project-with-quite-a-lon…");
+        assert_eq!(l[4..6], [" ⠋ a title of so many words", "   that three lines would…"]);
         assert_eq!(cut("日本語", 5), "日本…");
         assert_eq!(cells("日本語", 4), ["日本", "語"]);
     }

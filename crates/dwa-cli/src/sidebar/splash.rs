@@ -92,7 +92,7 @@ fn draw(f: &mut Frame, st: &StatusView, failed: &str) {
     let secs = if b.over { b.length } else { b.meant - b.length };
     lines.extend(large(secs.max(0)).into_iter().map(|l| Line::styled(l, Style::new().fg(color))));
     let under = if b.over { format!("away, of {} min", b.meant / 60) } else { format!("left of {} min", b.meant / 60) };
-    lines.extend([Line::raw(""), Line::styled(under, dim), Line::raw(""), Line::raw(view::circles(st)), Line::raw("")]);
+    lines.extend([Line::raw(""), Line::styled(under, dim), Line::raw(""), Line::from(view::day_circles(st, Style::new())), Line::raw("")]);
     lines.push(Line::styled("+ -  5 min more, less   ·   Space  go on   ·   Esc  hide this", dim));
     lines.push(Line::styled(failed.to_string(), Style::new().fg(Color::Red)));
     let area = f.area();

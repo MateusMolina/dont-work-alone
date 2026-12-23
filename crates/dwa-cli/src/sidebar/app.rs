@@ -47,7 +47,7 @@ pub struct App {
 /// Ends the break: focus goes on, in the session that had it or else in `here`.
 pub fn go_on(svc: &Svc, st: &StatusView, here: Option<Id>) -> dwa_core::Result<()> {
     if st.focus.is_none() {
-        if let Some(id) = here.or_else(|| view::tiles(st).last().map(|(s, _)| s.id)) {
+        if let Some(id) = here.or_else(|| view::tiles(st).iter().map(|(s, _)| (s.started_at, s.id)).max().map(|(_, id)| id)) {
             svc.focus_on(id)?;
             if svc.focus()?.is_some_and(|f| f.running.is_some()) {
                 return Ok(());
