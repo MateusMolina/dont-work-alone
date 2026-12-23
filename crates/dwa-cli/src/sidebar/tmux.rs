@@ -10,6 +10,7 @@
 //! licence; see THIRD_PARTY_LICENSES.
 
 use super::layout;
+use super::outer::Told;
 use super::view::Window;
 use crate::place::Place;
 use crate::mux::{env_nonempty, self_command_path, tmux, MARK};
@@ -171,10 +172,12 @@ pub fn select(window: &str) -> Result<()> {
     tmux(&["select-window", "-t", window]).map(|_| ())
 }
 
-/// The clients that show something, by name.
+/// The clients that show something, by name, but for those in a window of another tmux, which has
+/// its own.
 pub fn clients() -> Result<Vec<String>> {
-    let out = tmux(&["list-clients", "-F", "#{client_control_mode}\t#{client_name}"])?;
-    Ok(out.lines().filter_map(|l| l.strip_prefix("0\t")).map(str::to_string).collect())
+    let out = tmux(&["list-clients", "-F", "#{client_control_mode}\t#{client_termtype}\t#{client_name}"])?;
+    let named = out.lines().filter_map(|l| l.strip_prefix("0\t")?.split_once('\t'));
+    Ok(named.filter(|(kind, _)| !kind.starts_with("tmux")).map(|(_, name)| name.to_string()).collect())
 }
 
 /// Opens the screen of a break on `client`; tmux answers only once it is closed.
@@ -411,6 +414,9 @@ pub struct Pane {
     /// The name of its window, or the program in it when tmux names the window itself.
     pub name: String,
     pub folder: String,
+    /// The program in it, and the path it gave its terminal.
+    pub program: String,
+    pub path: String,
     pub title: String,
 }
 
@@ -421,6 +427,16 @@ pub struct Snapshot {
     /// The prefix key, when it and `KEY` lead to the sidebar.
     pub prefix: String,
     pub panes: Vec<Pane>,
+    pub clients: Vec<Client>,
+}
+
+/// A terminal that shows a tmux session.
+#[derive(Clone, Debug, Default)]
+pub struct Client {
+    pub session: String,
+    pub tty: String,
+    /// Whether that terminal is a window of another tmux.
+    pub inside: bool,
 }
 
 impl Snapshot {
@@ -453,7 +469,9 @@ impl Snapshot {
         let window = |(number, panes): (u32, Vec<&Pane>)| {
             let main = panes.iter().min_by_key(|p| (!p.active, !p.last))?;
             let marks = panes.iter().filter(|p| !p.mark.is_empty()).map(|p| p.mark.clone()).collect();
-            Some(Window { id: main.window.clone(), number, marks, name: main.name.clone(), place: place(&main.folder) })
+            let told = Told::read(&main.path, &main.program);
+            let at = told.as_ref().map_or_else(|| place(&main.folder), |t| t.place.clone());
+            Some(Window { id: main.window.clone(), number, marks, name: main.name.clone(), place: at, told })
         };
         windows.into_iter().filter_map(window).collect()
     }
@@ -466,29 +484,51 @@ impl Snapshot {
         others.filter_map(|p| p.numbers.first().map(|(s, n)| (p.mark.clone(), format!("{s}:{n}")))).collect()
     }
 
+    /// The terminals that show the tmux session of the pane `id`, when they are all windows of
+    /// another tmux, where the clock is then; or none.
+    pub fn outer(&self, id: &str) -> Vec<String> {
+        let Some(me) = self.pane(id) else { return Vec::new() };
+        let own: Vec<&Client> = self.clients.iter().filter(|c| me.numbers.iter().any(|(s, _)| *s == c.session)).collect();
+        if own.iter().all(|c| c.inside) { own.iter().map(|c| c.tty.clone()).collect() } else { Vec::new() }
+    }
+
     pub fn attached(&self) -> bool {
         self.panes.iter().any(|p| p.attached)
+    }
+}
+
+const CLIENT: &str = "client #{client_control_mode}\t#{session_name}\t#{client_tty}\t#{client_termtype}";
+
+/// Whether this pane is shown over ssh in windows of another tmux only.
+pub fn over_ssh_inside() -> bool {
+    let ssh = std::env::var_os("SSH_CONNECTION").is_some_and(|v| !v.is_empty());
+    ssh && env_nonempty("TMUX").is_some() && {
+        let clients = tmux(&["list-clients", "-F", CLIENT]).map(|o| parse_snapshot(&o).clients).unwrap_or_default();
+        !clients.is_empty() && clients.iter().all(|c| c.inside)
     }
 }
 
 /// Reads it in one call of tmux.
 pub fn snapshot() -> Result<Snapshot> {
     let format = format!(
-        "#{{pane_id}}\t#{{window_id}}\t#{{session_name}}:#{{window_index}}\t#{{window_active}}\t#{{?pane_active,active,#{{?pane_last,last,}}}}\t#{{session_attached}}\t#{{{PANE}}}\t#{{window_zoomed_flag}}\t#{{{MARK}}}\t#{{{ICON}}}\t#{{?automatic-rename,#{{pane_current_command}},#{{window_name}}}}\t#{{pane_current_path}}\t#{{?#{{==:#{{pane_title}},#{{host}}}},,#{{pane_title}}}}"
+        "#{{pane_id}}\t#{{window_id}}\t#{{session_name}}:#{{window_index}}\t#{{window_active}}\t#{{?pane_active,active,#{{?pane_last,last,}}}}\t#{{session_attached}}\t#{{{PANE}}}\t#{{window_zoomed_flag}}\t#{{{MARK}}}\t#{{{ICON}}}\t#{{?automatic-rename,#{{pane_current_command}},#{{window_name}}}}\t#{{pane_current_path}}\t#{{pane_current_command}}\t#{{pane_path}}\t#{{?#{{==:#{{pane_title}},#{{host}}}},,#{{pane_title}}}}"
     );
     let key = format!("prefix #{{?{BOUND},#{{prefix}},}}");
-    let out = tmux(&["show-options", "-sqv", STATE, ";", "display-message", "-p", &key, ";", "list-panes", "-a", "-F", &format])?;
+    let out = tmux(&["show-options", "-sqv", STATE, ";", "display-message", "-p", &key, ";", "list-panes", "-a", "-F", &format, ";", "list-clients", "-F", CLIENT])?;
     Ok(parse_snapshot(&out))
 }
 
 fn parse_snapshot(out: &str) -> Snapshot {
     let mut s = Snapshot::default();
     for line in out.lines() {
-        let f: Vec<&str> = line.splitn(13, '\t').collect();
-        let [id, window, number, current, turn, clients, sidebar, zoomed, mark, icon, name, folder, title] = f[..] else {
+        let f: Vec<&str> = line.splitn(15, '\t').collect();
+        let [id, window, number, current, turn, clients, sidebar, zoomed, mark, icon, name, folder, program, path, title] = f[..] else {
             s.shown |= line == "shown";
             if let Some(key) = line.strip_prefix("prefix ") {
                 s.prefix = key.trim().to_string();
+            }
+            if let Some(["0", session, tty, kind]) = line.strip_prefix("client ").map(|l| l.split('\t').collect::<Vec<_>>()).as_deref() {
+                s.clients.push(Client { session: session.to_string(), tty: tty.to_string(), inside: kind.starts_with("tmux") });
             }
             continue;
         };
@@ -516,6 +556,8 @@ fn parse_snapshot(out: &str) -> Snapshot {
             icon: icon.into(),
             name: name.into(),
             folder: folder.into(),
+            program: program.into(),
+            path: path.into(),
             title: title.into(),
         });
     }
@@ -721,10 +763,11 @@ mod tests {
 
     #[test]
     fn a_snapshot_joins_a_window_shown_in_two_sessions() {
+        let path = "dwa://server/project/Me%2Fx#working";
         let row = |id: &str, window: &str, number: &str, current: u8, clients: u8, sidebar: &str| {
-            format!("{id}\t{window}\t{number}\t{current}\tactive\t{clients}\t{sidebar}\t0\tm-{id}\t\tn-{id}\t/x\ta\ttitle")
+            format!("{id}\t{window}\t{number}\t{current}\tactive\t{clients}\t{sidebar}\t0\tm-{id}\t\tn-{id}\t/x\tssh\t{path}\ta\ttitle")
         };
-        let s = parse_snapshot(&["shown".into(), "prefix C-b".into(), row("%1", "@1", "a:4", 1, 0, ""), row("%1", "@1", "b:7", 0, 1, ""), row("%2", "@2", "b:2", 1, 1, "1"), row("%3", "@3", "c:0", 1, 0, "")].join("\n"));
+        let s = parse_snapshot(&["shown".into(), "prefix C-b".into(), row("%1", "@1", "a:4", 1, 0, ""), row("%1", "@1", "b:7", 0, 1, ""), row("%2", "@2", "b:2", 1, 1, "1"), row("%3", "@3", "c:0", 1, 0, ""), "client 0\tb\t/dev/a\ttmux 3.7c".into(), "client 0\ta\t/dev/b\t".into(), "client 1\tb\t\t".into()].join("\n"));
         assert_eq!(s.prefix, "C-b");
         assert!(s.shown && s.attached() && s.alone("%2") && !s.alone("%1"));
         let p = s.pane("%1").unwrap();
@@ -736,6 +779,9 @@ mod tests {
             s.windows(id, place).into_iter().map(|w| (w.number, w.name)).collect()
         };
         assert_eq!((of("%2"), of("%1")), (vec![(7, "n-%1".into())], vec![(4, "n-%1".into())]), "as its own tmux session numbers them");
+        assert_eq!((s.outer("%2"), s.outer("%1"), s.outer("%3")), (vec!["/dev/a".to_string()], vec![], vec![]), "only where no terminal is direct");
+        let w = &s.windows("%2", |_| Place::default())[0];
+        assert_eq!((w.place.project.as_deref(), w.told.as_ref().map(|t| t.working)), (Some("Me/x"), Some(true)));
         assert_eq!(s.elsewhere("%2"), HashMap::from([("m-%3".into(), "c:0".into())]));
         assert!(!parse_snapshot("hidden").shown);
     }

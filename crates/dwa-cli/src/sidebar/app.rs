@@ -6,7 +6,7 @@ use super::view::{self, Key, Question, Row, View, Window};
 use crate::Svc;
 use anyhow::Result;
 use dwa_core::model::{AgentState, Id};
-use dwa_core::service::StatusView;
+use dwa_core::service::{SessionView, StatusView};
 use dwa_core::time::Ts;
 use ratatui::crossterm::event::{KeyCode, KeyModifiers};
 use std::collections::HashMap;
@@ -27,7 +27,7 @@ pub enum Then {
 }
 
 pub struct App {
-    machine: String,
+    pub machine: String,
     status: Option<StatusView>,
     now: Ts,
     /// Whether the person is in this pane, and the agent session of its window.
@@ -36,6 +36,8 @@ pub struct App {
     /// The windows of this tmux session, and the one this pane is in.
     pub windows: Vec<Window>,
     pub window: Option<String>,
+    /// Whether the clock is that of the dwa around this one (`outer`).
+    pub inner: bool,
     /// Where the agent sessions in other tmux sessions are.
     pub elsewhere: HashMap<String, String>,
     /// Where the arrows moved the bar, while the person is in this pane.
@@ -67,7 +69,7 @@ pub fn go_on(svc: &Svc, st: &StatusView, here: Option<Id>) -> dwa_core::Result<(
 
 impl App {
     pub fn new(machine: String) -> App {
-        App { machine, status: None, now: 0, active: false, beside: None, windows: Vec::new(), window: None, elsewhere: HashMap::new(), moved: None, sure: None, ask: None, said: None, help: false, turn: 0, notice: None }
+        App { machine, status: None, now: 0, active: false, beside: None, windows: Vec::new(), window: None, inner: false, elsewhere: HashMap::new(), moved: None, sure: None, ask: None, said: None, help: false, turn: 0, notice: None }
     }
 
     pub fn status(&self) -> Option<&StatusView> {
@@ -80,7 +82,14 @@ impl App {
         let status = svc.status();
         self.now = svc.now();
         svc.look_away();
-        self.status = Some(status?);
+        let mut status = status?;
+        if self.inner {
+            // Sessions only: whatever time there is here is not the one that counts.
+            let had = status.focus.take().map(|f| SessionView { session: f.session, agent: f.agent });
+            status.background.extend(had);
+            status.focused.clear();
+        }
+        self.status = Some(status);
         Ok(())
     }
 
@@ -157,6 +166,7 @@ impl App {
             asks: self.ask.as_ref().map(|answer| Question { prompt: "target for today", answer }),
             said: self.notice.as_deref().map(|s| (s, false)).or(self.said.as_ref().map(|(s, failed)| (s.as_str(), *failed))),
             help: self.help,
+            inner: self.inner,
             prefix: &s.prefix,
         }
     }
@@ -223,6 +233,7 @@ impl App {
                 }
             }
             KeyCode::Char('?') => self.help = !help,
+            KeyCode::Char('t' | ' ') if self.inner => self.say("the clock is in the sidebar around this one".into(), false),
             KeyCode::Char('t') => self.ask = Some(String::new()),
             KeyCode::Char(' ') => {
                 // By what there is now, not a second ago.

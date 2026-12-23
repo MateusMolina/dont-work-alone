@@ -7,6 +7,7 @@
 use dwa_core::model::{AgentSession, AgentState, Id, Session};
 use dwa_core::service::StatusView;
 use dwa_core::time::{fmt_clock, Ts};
+use super::outer::Told;
 use crate::place::Place;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -61,6 +62,8 @@ pub struct View<'a> {
     /// What a key did, or why it failed.
     pub said: Option<(&'a str, bool)>,
     pub help: bool,
+    /// Whether the clock is that of the dwa around this one.
+    pub inner: bool,
     /// The prefix key of tmux, when it and `a` lead here (@sidebar/sidebar-reach).
     pub prefix: &'a str,
 }
@@ -102,6 +105,8 @@ pub struct Window {
     pub marks: Vec<String>,
     pub name: String,
     pub place: Place,
+    /// What a dwa inside it tells, over ssh or in a tmux there.
+    pub told: Option<Told>,
 }
 
 /// What a tile is of, which the bar and the keys go by.
@@ -219,7 +224,7 @@ pub fn draw(f: &mut Frame, v: &View) {
         let reach = if v.prefix.is_empty() { String::new() } else { format!(" · {} a comes here", v.prefix) };
         foot.push(Line::styled(cut(&format!(" ? keys{reach}"), width), DIM));
     }
-    let head = v.status.map(|st| head(st, width)).unwrap_or_default();
+    let head = v.status.filter(|_| !v.inner).map(|st| head(st, width)).unwrap_or_default();
     let heights = [Constraint::Length(head.len() as u16), Constraint::Fill(1), Constraint::Length(foot.len() as u16)];
     let [top, middle, bottom] = Layout::vertical(heights).areas(area);
     f.render_widget(Paragraph::new(head), top);
@@ -399,7 +404,9 @@ fn place(st: &StatusView, row: &Row, width: usize) -> Vec<Line<'static>> {
 /// A window without an agent: its name, and while it is looked at the time spent so in its
 /// repository.
 fn plain_tile(v: &View, st: &StatusView, w: &Window, number: &str, width: usize) -> Vec<Line<'static>> {
-    let mut lines = vec![Line::styled(format!(" {number}  {}", cut(&w.name, width.saturating_sub(5 + number.len()))), DIM)];
+    let on = w.told.as_ref().map(|t| t.machine.as_str()).filter(|m| *m != v.machine);
+    let name = on.map_or_else(|| w.name.clone(), |m| format!("{} · {m}", w.name));
+    let mut lines = vec![Line::styled(format!(" {number}  {}", cut(&name, width.saturating_sub(5 + number.len()))), DIM)];
     let has_focus = |s: &&Session| v.window == Some(w.id.as_str()) && st.focus.as_ref().is_some_and(|f| f.session.id == s.id);
     if let Some(secs) = plain(st, w).filter(has_focus).and_then(|s| st.focused.get(&s.id)) {
         lines.push(Line::raw(format!("   {}{} today", " ".repeat(number.len()), hours(*secs))));
@@ -680,6 +687,7 @@ mod tests {
             marks: marks.iter().map(|m| m.to_string()).collect(),
             name: "zsh".into(),
             place: Place { project: project.map(str::to_string), folder: Some("/x/notes".into()), branch: None },
+            told: None,
         };
         let windows = [at(1, own, &["c"]), at(2, None, &["e"]), at(3, None, &["b"]), at(12, None, &["a"])];
         let ids: Vec<Id> = rows(&st, &windows).iter().map(id).collect();
@@ -711,6 +719,10 @@ mod tests {
             ]
         );
         assert_eq!(lines(&v, 14)[10], " 2   zsh");
+        let mut there = windows.clone();
+        there[0].told = Some(Told { machine: "server".into(), place: Place::default(), working: false });
+        assert_eq!(lines(&View { windows: &there, ..view(&st) }, 14)[5], " 0   zsh · server");
+        assert_eq!(lines(&View { inner: true, windows: &windows, ..view(&st) }, 14)[0], "  ──────────────────────────");
         let b = buffer(&v, 14);
         assert_eq!((b[(5, 5)].bg, b[(5, 5)].fg, b[(5, 7)].bg), (SELECTED, Color::DarkGray, Color::Reset));
     }
