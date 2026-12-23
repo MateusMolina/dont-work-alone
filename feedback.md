@@ -84,11 +84,12 @@ Known before, not collected here: the selection bar only while the sidebar is ac
 - **Model B, proposed by the agent, not yet answered or built:** (1) a focus unit is all focus between two full breaks, however long; (2) only a full break (10 min) ends it, after a shorter one it goes on; (3) at 45 min a break starts by itself, and cut short it comes back after 10 more min of focus; (4) a unit that ends with at least the minimum length is a circle, a shorter one leaves only its time. One clock instead of two. A session shows its time, and the circle of a unit it had most of. The agent recommends B.
 
 - **Model B rejected:** "Model B introduces strange concepts like "long circle". Model A keeps it simple: circle = focus unit. Any other model you can suggest?"
-- **Model C, proposed by the agent, not yet answered or built:** (1) a circle is a focus unit, 45 min of focus; (2) a break, of any length, stops it, and it goes on where it stood; (3) a full one starts a break. No full or short break, one clock. A break cut short comes back with the next circle, not after 10 min. Cost: after lunch at minute 40 a break comes 5 min later. The agent recommends C.
+- **Model C, agreed to be tried ("yes"); prototype 19d380d, checked in a copy of the mock, not yet judged by Mateus:** (1) a circle is a focus unit, 45 min of focus; (2) a break, of any length, stops it, and it goes on where it stood; (3) a full one starts a break. No full or short break, one clock. A break cut short comes back with the next circle, not after 10 min. Cost: after lunch at minute 40 a break comes 5 min later. It replaces what was settled above on a full break and the 10 min.
+- **Follows in the prototype:** the top line is how full the circle is; the circles of the day come from its whole time, those of a session from its own, so those of the sessions may add up to fewer; a day starts with an empty circle.
 
 ## Handover from the orchestrating session (2026-12-23)
 It has wrapped up; the redesign stays here, with Mateus. This file is the list from now on, no longer the copy in its scratchpad. What it passed on:
-- `main` is at ac3817c (part 4, agy waiting, git access in worktrees); `ui/feedback` started from 740f0c7 and lacks it. Not merged yet: Mateus's brief for this branch says no merging, so he is asked first.
+- `main` is at ac3817c (part 4, agy waiting, git access in worktrees); `ui/feedback` started from 740f0c7 and lacks it. Merged on 2026-12-23, with Mateus's yes.
 - Order of work: specification first, reviewed by an agent that did not draft it, agreed by Mateus, then unfold. spec/ may be taken over once Mateus wants the rules written.
 - @sidebar/sidebar-selected on main is written but not built; points 8 and 9 replace it.
 - A push to main with a new version in Cargo.toml publishes a release. The new format (point 7) needs a new version, and the sync repository and other machines emptied with it. Ask Mateus before pushing or wiping.
