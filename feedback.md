@@ -1,0 +1,98 @@
+# Feedback on dwa's sidebar and commands (Mateus, from 2026-12-23)
+
+For each point: what Mateus said, what we settled on, whether it was tried in the mock (commit on `ui/feedback`), what is open.
+
+Known before, not collected here: the selection bar only while the sidebar is active; agy shown as waiting for a permission.
+
+## 1. Enter on handbook goes to shop-web
+- **Said:** "why hitting enter in handbook goes to shop-web?"
+- **Found:** Not reproduced as such: in a copy of the mock, Enter always went to the tile really selected. But after switching windows a key counted at once and was drawn only about 1 s later, so the bar showed another tile than the one Enter would take. Likely the cause, not confirmed. Each window also keeps a selection of its own, so the bar jumps when changing windows (the rule in @sidebar-selected covers this).
+- **Prototype:** e109231: a key is drawn at once (about 0.05 s, measured in the copy). Not yet tried by Mateus.
+- **Open:** whether it still happens to Mateus with the prototype.
+
+## 2. The cyan bar says nothing
+- **Said:** "I don't know what the cyan bar mean."
+- **Found:** it marks the session that has the focus.
+- **Prototype:** d93fcc9: no bar; that tile says "in focus · 56m today" instead. In the open mock since the reload.
+- **Open:** whether the words are clear.
+
+## 3. No background concept; time in focus per session, units counted globally
+- **Said:** "I would like to simplify the FU and FS and BU. So Background is not a concept anymore, i think. We can just track the time a given session is focused. And track FUs+FS globally. Isn't it simpler?"
+- **Read as:** FU = focus unit, BU = background unit, FS = focus session (the term of the earlier specification); to be confirmed. A session is just a session; it has a time in focus. Focus units belong to the day, not to a session. For the day: the units, and how many sessions had the focus.
+- **Already so:** one timer that goes on when the focus moves, and each moment of a unit recorded with the session in focus; no new data is needed.
+- **Would go:** background unit and background session as terms, and `background` in `dwa status`, `dwa time` and the domains.
+- **Prototype:** d93fcc9, sidebar only: each tile shows its time in focus today, the head the total and the number of sessions. The commands still count background units.
+- **Settled:** "yes makes more sense": this model, and work that never had the focus is not counted.
+- **Open:** how a unit counts for a `free` domain; gone if domains go (5).
+
+## 4. The minutes at the right of a tile
+- **Said:** "what does 14m dmean there? and how is different to 56m in focus?"
+- **Found:** it was how long the agent had been done or waiting; nothing said so.
+- **Prototype:** ce48a67: gone from the right; only a waiting agent shows it, in words: "waiting for you · 19m". A done one shows no time.
+- **Open:** whether Mateus misses the time for a done agent.
+
+## 5. No goals, perhaps no domains; what else can go
+- **Said:** "I think we should even stop tracking goals or even domains. This can simplify it even further. What else can go too?"
+- **Prototype:** ce48a67, sidebar only: no goal and no key `g`; a tile shows the title the agent gives its pane. The agents' question for a goal and the commands are unchanged.
+- **Settled ("fine with me"):** goals, results, domains and tasks go. With them: results (`goal`, `result`, awaiting a result, `end --cancel`, the question to the person); tasks; with domains `strategy`, `project`, `projects`; `edit` reduced to the times.
+- **Settled:** `route` stays: "route is core of this tool" (I had proposed moving it out). `outcome` stays, for agents only, out of the main help: route learns from it. `models` goes as a command: `route` says when the models file is out of date.
+- **Prototype:** bd6aa2f: `x` ends the session at once, `U` brings it back. Not yet tried by Mateus.
+- **Lost by it:** comparing what was expected with what came (@uc-expect); time per task (@uc-time); a hobby that does not count towards the target (@uc-hobby, @uc-domain).
+- **Open:** the use cases that lose their requirements (above) need rewording.
+
+## 6. The data of the runs stays
+- **Said:** "i just want to make sure the data stays, since it will be useful for stats and to retune the routing model"
+- **Settled:** every run stays recorded, with its kind, route answer, tier, model, pool, agents, tokens, times and outcome. That is from now on: what is recorded already may go (7).
+- **Follows from it (proposed by the agent, told to Mateus):** `runs` with `--json` stays as the way to read them, out of the main help like `outcome`; `runs import` goes.
+- **Checked:** no statement in crates/dwa-store deletes a run, that of `dwa delete` on a session included.
+- **Open:** not recorded today, and perhaps useful to retune: how much the task had to read (`--reading`) and what was left of each pool when it was routed.
+
+## 7. No legacy
+- **Said:** "you can wipe the db from my side. No legacy changes required. dont-work-alone is in brainstorming process tbh."
+- **Settled:** the new format starts with an empty database: no migration, no old commands or keys kept for compatibility. Fields and tables of what goes are removed, not left unused.
+- **Not done here:** ~/dwa-data was not touched; the wipe comes with the build of the new format. The sync repository and other machines hold the old state too, so they need the same, or a sync could bring it back.
+
+## 8. The grey bar reads as "the session I am in"
+- **Said:** "in the mock, i have shop-web active, but notes is active i presume, since its session is grayed"
+- **Found:** the bar left behind, known already. But Mateus reads it as where he is, so the rule written (@sidebar-selected: shown only while the sidebar is active) should change.
+- **Prototype:** 5a8e615: the bar is always at the session of the window; in the sidebar it starts there and the keys move it; leaving puts it back. A window without a session has none. Needs the tmux hook `window-pane-changed`. Checked in a copy of the mock, not yet judged by Mateus.
+- **Open:** Mateus's judgement of the bar.
+
+## 9. The focus is the window
+- **Said:** "no. keep it simple. focus is whichever screen is active, no more f or separate tracking focus" (I had proposed that a prompt moves the focus.)
+- **Settled:** the session of the window looked at has the focus; no key `f`, no `dwa focus`.
+- **Prototype:** 1c0b313: so in the sidebar, "in focus" is no longer written (the bar says it), a tile shows "1h10 today". Checked in a copy of the mock; not yet judged by Mateus.
+- **Chosen by the agent, to be confirmed:** a window without a session leaves the time with the session before; tiles stay in the order they started instead of the focused one first; ending a session no longer ends the focus unit; the first prompt of the day still starts the clock, looking does not; a session with less than a minute is not counted in the head.
+- **Not solved in the prototype:** the pane of the sidebar does the tracking, so nothing moves while it is hidden or the window is under 100 columns; outside tmux there is no window to go by; with two clients the window changed last wins; time away from the terminal goes on counting; `dwa focus` still exists.
+- **Break:** only the session of the current window shows; hiding the others is not yet judged by Mateus.
+
+## 10. One break, circles, no focus unit
+- **Said:** "also no j,k,f,x,u,+,-. I will explain. Also break and pause should be unified. I will call it just break for now on. Space manually starts break. After 45min (settable) or more of continuous focus, a break starts. Shows as a splash screen. +,- adds/reduces mins to the break. Every 45min of continuous focus anywhere shows as a circle. (in the sessions too). Also focus unit concept should change as well. It is just a configurable amount of time, which can be used to easily set the target."
+- **Settled:** keys j k f x u go, + and - are only on the break's screen; pause and break are one; Space starts a break; one starts by itself after the focus length, on a screen of its own; a circle is one focus length without a break; the focus length is a setting, and the target is a number of them.
+- **Prototype:** aed3e80: all of it, in the sidebar; the commands are unchanged (`dwa pause`, `stop`, `unit`, `extend`). Checked in a copy of the mock; not yet judged by Mateus.
+- **Chosen by the agent, to be confirmed:** the break starts right at the focus length; it does not end by itself: at its end the screen says so and waits for Space, so time away is never counted; Esc hides the screen and the break goes on; keys on the screen count only after 1.5 s without typing; a circle shows at the session that had most of that stretch; stretches cut short earn no circle but their time counts; Enter and U went with the keys that gave them a purpose; Space needs the sidebar active (prefix a, then Space); all sessions stay in the sidebar during a break.
+- **Settled:** a session leaves the sidebar when its agent closes ("yes"). Prototype: 515a056.
+- **Open:** what is typed at the moment a break starts is lost; "or more" in "45min or more": may one go on past it?; how a closed session is opened again without Enter (`dwa go`).
+
+## 11. An interruption should not cost the circle
+- **Said:** "Oh, we need to brainstorm a way to make this more flexible." (of a call at minute 40 that costs the circle)
+- **Settled ("yes"):** a circle is 45 min of focus however it is split, each session by its own time; the clock to the next break starts again only after a full break; a break skipped comes back after 10 min.
+- **Said then:** "So maybe a Focus unit has a meaning a bit more complex than just "45min". This is not bad, it brings a bit of the previous model. What simple rules would you propose to fit that?"
+- **Proposed by the agent, not yet answered or built:** (1) a focus unit is 45 min of focus, however split; it fills while a session's window is looked at and no break lasts; full, it is a circle; (2) a break stops the unit and never empties it; (3) a break is due after 45 min of focus since the last full one; (4) only a full break (10 min) is rest: after a shorter one the clock goes on where it stood, and when a break was due it comes back after 10 min of focus; (5) a new day starts with an empty unit. A session has time and circles of its own time, no units; a unit has no start, end, owner or command.
+
+- **Said then:** "ok let us call this model A. Give me a Model B with simple rules where focus unit means not exactly 45min but can vary."
+- **Model B, proposed by the agent, not yet answered or built:** (1) a focus unit is all focus between two full breaks, however long; (2) only a full break (10 min) ends it, after a shorter one it goes on; (3) at 45 min a break starts by itself, and cut short it comes back after 10 more min of focus; (4) a unit that ends with at least the minimum length is a circle, a shorter one leaves only its time. One clock instead of two. A session shows its time, and the circle of a unit it had most of. The agent recommends B.
+
+- **Model B rejected:** "Model B introduces strange concepts like "long circle". Model A keeps it simple: circle = focus unit. Any other model you can suggest?"
+- **Model C, proposed by the agent, not yet answered or built:** (1) a circle is a focus unit, 45 min of focus; (2) a break, of any length, stops it, and it goes on where it stood; (3) a full one starts a break. No full or short break, one clock. A break cut short comes back with the next circle, not after 10 min. Cost: after lunch at minute 40 a break comes 5 min later. The agent recommends C.
+
+## Handover from the orchestrating session (2026-12-23)
+It has wrapped up; the redesign stays here, with Mateus. This file is the list from now on, no longer the copy in its scratchpad. What it passed on:
+- `main` is at ac3817c (part 4, agy waiting, git access in worktrees); `ui/feedback` started from 740f0c7 and lacks it. Not merged yet: Mateus's brief for this branch says no merging, so he is asked first.
+- Order of work: specification first, reviewed by an agent that did not draft it, agreed by Mateus, then unfold. spec/ may be taken over once Mateus wants the rules written.
+- @sidebar/sidebar-selected on main is written but not built; points 8 and 9 replace it.
+- A push to main with a new version in Cargo.toml publishes a release. The new format (point 7) needs a new version, and the sync repository and other machines emptied with it. Ask Mateus before pushing or wiping.
+- In psmux on Windows the sidebar draws nothing and squeezes the shell. Turning it off there was proposed to Mateus, not answered.
+
+## Tooling
+`mock.sh reload` puts the program built last into the open mock, windows and data kept.
