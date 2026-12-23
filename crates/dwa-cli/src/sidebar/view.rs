@@ -20,12 +20,13 @@ const SELECTED: Color = Color::Indexed(236);
 const WARN: Style = Style::new().fg(Color::Black).bg(Color::Yellow).add_modifier(Modifier::BOLD);
 const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
-const KEYS: [(&str, &str); 10] = [
+const KEYS: [(&str, &str); 11] = [
     ("↑ ↓", "move the bar"),
     ("Enter", "go to that window"),
     ("x", "close that agent"),
     ("Space", "break, and go on"),
     ("s", "stats"),
+    ("b", "branches, or not"),
     ("t", "today's target"),
     ("Esc", "back to your pane"),
     ("q", "hide the sidebar"),
@@ -53,6 +54,8 @@ pub struct View<'a> {
     pub window: Option<&'a str>,
     /// Where the agents in other tmux sessions are.
     pub elsewhere: Option<&'a HashMap<String, String>>,
+    /// What is checked out where, by agent and by window, when that is shown.
+    pub branches: Option<&'a HashMap<String, String>>,
     /// What has the bar.
     pub here: Option<Key>,
     /// Counts up while a spinner turns.
@@ -328,6 +331,10 @@ fn place(st: &Status, row: &Row, width: usize) -> Vec<Line<'static>> {
 /// repository.
 fn plain_tile(v: &View, st: &Status, w: &Window, number: &str, width: usize) -> Vec<Line<'static>> {
     let mut lines = vec![Line::styled(format!(" {number}  {}", cut(&w.name, width.saturating_sub(5 + number.len()))), DIM)];
+    if let Some(b) = v.branches.and_then(|b| b.get(&w.id)) {
+        let by = " ".repeat(number.len());
+        lines.extend(branch(b, width.saturating_sub(5 + number.len())).into_iter().map(|l| Line::styled(format!("   {by}{l}"), DIM)));
+    }
     let looked_at = v.window == Some(w.id.as_str()) && st.running.as_ref().is_some_and(|s| s.agent.is_none() && s.home == w.home);
     if looked_at {
         let secs = st.spent.iter().filter(|s| s.agent.is_none() && s.home == w.home).map(|s| s.secs).sum();
@@ -363,7 +370,7 @@ fn tile(v: &View, a: &Agent, focused: bool, number: &str, width: usize) -> Vec<L
     let room = width.saturating_sub(5 + columns(&first_by).max(number.len()));
     let title = v.titles.get(a.id.as_str()).copied().filter(|t| !t.trim().is_empty());
     // One without a title goes by its branch.
-    let title = title.or(a.branch.as_deref()).unwrap_or(&a.kind);
+    let title = title.or(a.branch.as_deref().filter(|_| v.branches.is_none())).unwrap_or(&a.kind);
     let mut title = words(title, room);
     if title.len() > 2 {
         title.truncate(2);
@@ -373,6 +380,9 @@ fn tile(v: &View, a: &Agent, focused: bool, number: &str, width: usize) -> Vec<L
     let mut title = title.into_iter().map(|l| Span::styled(l, bold));
     let first = title.next().unwrap_or_default();
     let mut below: Vec<Vec<Span>> = title.map(|l| vec![l]).collect();
+    if let Some(b) = v.branches.and_then(|b| b.get(&a.id).map(String::as_str).or(a.branch.as_deref())) {
+        below.extend(branch(b, room).into_iter().map(|l| vec![Span::styled(l, DIM)]));
+    }
     if let Some(st) = v.status.filter(|_| focused) {
         let secs = st.spent.iter().filter(|s| s.agent.as_ref() == Some(&a.id)).map(|s| s.secs).sum();
         below.push(vec![Span::raw(format!("{} today", hours(secs)))]);
@@ -394,6 +404,16 @@ fn tile(v: &View, a: &Agent, focused: bool, number: &str, width: usize) -> Vec<L
         l.insert(0, Span::raw(by.clone()));
         indented(l)
     }));
+    lines
+}
+
+/// A branch in at most two lines.
+fn branch(b: &str, width: usize) -> Vec<String> {
+    let mut lines = words(b, width);
+    if lines.len() > 2 {
+        lines.truncate(2);
+        lines[1] = cut(&format!("{}…", lines[1]), width);
+    }
     lines
 }
 

@@ -26,6 +26,8 @@ pub enum Then {
     Leave,
     Hide,
     Stats,
+    /// Show the branches, or no longer.
+    Branches,
 }
 
 pub struct App {
@@ -40,6 +42,8 @@ pub struct App {
     pub window: Option<String>,
     /// Where the agents in other tmux sessions are.
     pub elsewhere: HashMap<String, String>,
+    /// What is checked out where, by agent and by window; nothing while that is not shown.
+    pub branches: Option<HashMap<String, String>>,
     /// Where the arrows moved the bar, while the person is in this pane.
     moved: Option<Key>,
     /// The agent `x` was pressed on while it was busy: once more closes it.
@@ -56,7 +60,7 @@ pub struct App {
 
 impl App {
     pub fn new(machine: String) -> App {
-        App { machine, status: None, now: 0, active: false, beside: None, windows: Vec::new(), window: None, elsewhere: HashMap::new(), moved: None, sure: None, ask: None, said: None, help: false, turn: 0, notice: None }
+        App { machine, status: None, now: 0, active: false, beside: None, windows: Vec::new(), window: None, elsewhere: HashMap::new(), branches: None, moved: None, sure: None, ask: None, said: None, help: false, turn: 0, notice: None }
     }
 
     /// Reads the state again.
@@ -125,6 +129,7 @@ impl App {
             windows: &self.windows,
             window: self.window.as_deref(),
             elsewhere: Some(&self.elsewhere),
+            branches: self.branches.as_ref(),
             here: self.bar(),
             turn: self.turn,
             asks: self.ask.as_ref().map(|answer| Question { prompt: "target for today", answer }),
@@ -195,6 +200,7 @@ impl App {
             }
             KeyCode::Char('?') => self.help = !help,
             KeyCode::Char('s') => return Then::Stats,
+            KeyCode::Char('b') => return Then::Branches,
             KeyCode::Char('t') => self.ask = Some(String::new()),
             KeyCode::Char(' ') => {
                 match svc.space(&self.machine) {

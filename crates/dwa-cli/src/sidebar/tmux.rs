@@ -486,6 +486,23 @@ impl Snapshot {
         others.filter_map(|p| p.numbers.first().map(|(s, n)| (p.mark.clone(), format!("{s}:{n}")))).collect()
     }
 
+    /// What is checked out where each agent and each window is, asked of git every time.
+    pub fn branches(&self) -> HashMap<String, String> {
+        let mut known: HashMap<&str, Option<String>> = HashMap::new();
+        let mut all = HashMap::new();
+        let mut panes: Vec<&Pane> = self.panes.iter().filter(|p| !p.sidebar).collect();
+        // The one used last speaks for its window.
+        panes.sort_by_key(|p| (!p.active, !p.last));
+        for p in panes {
+            let Some(b) = known.entry(&p.folder).or_insert_with(|| crate::place::checkout(p.folder.as_ref())) else { continue };
+            if !p.mark.is_empty() {
+                all.entry(p.mark.clone()).or_insert_with(|| b.clone());
+            }
+            all.entry(p.window.clone()).or_insert_with(|| b.clone());
+        }
+        all
+    }
+
     pub fn attached(&self) -> bool {
         self.panes.iter().any(|p| p.attached)
     }
