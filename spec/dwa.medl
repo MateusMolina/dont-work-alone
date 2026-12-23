@@ -47,7 +47,7 @@ They are rationale, not requirements.
     The one human whose time dwa records.
 
 [:def [#state]] State
-    What dwa records: its @session|pl, with all they record, the @agent-session|pl they refer to, with their @agent-state|pl, latest prompts and @machine-name|pl, the @focus-unit|pl, what an @agent has been @told of them, the @domain of each @project, the @extension of each @focus-unit and @break, their @pause|pl, the @strategy of each @domain, the @default-target and the @target|pl, and the settings of the @person, its @agent-kind|pl among them.
+    What dwa records: its @session|pl, with all they record, the @agent-session|pl they refer to, with their @agent-state|pl, latest prompts and @machine-name|pl, the @focus-unit|pl, what an @agent has been @told, the @domain of each @project, the @extension of each @focus-unit and @break, their @pause|pl, the @strategy of each @domain, the @default-target and the @target|pl, and the settings of the @person, its @agent-kind|pl among them.
 
 [:def [#frontend]] Frontend
     A program that shows or changes the @state: the command line, the @sidebar, a status line.

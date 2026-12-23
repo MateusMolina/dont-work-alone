@@ -57,13 +57,11 @@ A prompt is the @person at work, so it is enough to start the clock when nothing
 [:req [#agent-ask-goal]]
     The @agent of the @session that has the @focus, the prompt that gave it the @focus included, MUST be @told, once for each @session and only while it has no @goal, to ask the @person, before it does anything else, what they expect to have when the @session ends, to record the answer in the @person's own words with `dwa goal "<their words>"`, and to go on without one when they give none; but not on the prompt that started the @session when an ended @session refers to the same @agent-session.
 
-[:req [#agent-due]]
-    The @agent of the @session that has the @focus MUST be @told, while the running @focus-unit is @due, once and again after each change of its @extension, that it is, for how many minutes it has been, that `dwa stop` ends it, and, when ending it would make the @day @day-done, that it is the last one for the @day.
-
 [:req [#agent-day-done]]
     While the @day is @day-done and no @session has the @focus, the @agent of a `UserPromptSubmit` MUST be @told, once for each @day and not when an @agent ran the command that said so (@day-done-said), how many @focus-unit|pl count towards its @target, to tell the @person that the @day is done, and that `dwa focus <id>`, with the @session-id of its own @session, goes on if they want to.
 
 The @goal is the @person's: having to state what they expect is the moment they notice they started without a plan (@uc-expect), so no @agent supplies one.
 The first prompt after a @session ended in the same conversation is often still about that one, such as "undo that", so the @agent does not ask on it.
 It is asked for once, where the @person's attention is; a @background-session needs none until it gets the @focus.
+That a @focus-unit is @due is for the @sidebar to show (@sidebar-clock, @sidebar-due-alert), not for the @agent to bring into the work.
 A @day that is done takes no @focus by itself: going on is for the @person to ask for.

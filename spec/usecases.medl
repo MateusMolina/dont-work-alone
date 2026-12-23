@@ -12,7 +12,7 @@ They are rationale: each requirement of the specification should serve at least 
 [:usecase [#uc-shared]] The person and the agents share one record
     The @person opens a terminal multiplexer, goes to a folder and opens an @agent, and never has to open dwa: the @session is there, and the first prompt of the @day starts the clock.
     The @sidebar beside every window shows them what has their @focus, what waits for them and how far the @day is.
-    What dwa needs to say reaches them where they are, through the @agent they are talking to, and costs that @agent no context until then.
+    What dwa needs from them, and that the @day is done, reaches them where they are, through the @agent they are talking to, and costs that @agent no context until then; that a @focus-unit is @due, the @sidebar shows.
     They go to the @window of any @session's @agent, which dwa opens again, resuming its conversation, when it was closed.
     Without any @agent, the command line does everything.
 
