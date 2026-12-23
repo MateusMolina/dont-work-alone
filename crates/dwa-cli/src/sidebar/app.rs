@@ -149,10 +149,16 @@ impl App {
             (KeyCode::Down | KeyCode::Char('j'), _) => self.select(1),
             (KeyCode::Up | KeyCode::Char('k'), _) => self.select(-1),
             (KeyCode::Enter, Some(id)) => return Then::Go(id),
-            (KeyCode::Char('f'), Some(id)) => {
-                self.did(svc.focus_on(id).map(|s| format!("session {} has the focus", s.id)));
-            }
             (KeyCode::Char('x'), Some(id)) => {
+                // A unit is of the day, and goes on without the session: the next one has the
+                // focus until another window is looked at.
+                let had = st.focus.as_ref().is_some_and(|f| f.session.id == id);
+                if let Some(next) = view::tiles(st).iter().map(|(s, _)| s.id).find(|s| had && *s != id) {
+                    if let Err(e) = svc.focus_on(next) {
+                        self.say(e.to_string(), true);
+                        return Then::Nothing;
+                    }
+                }
                 let ended = svc.end(Some(id), None, Some(String::new()), false, false);
                 self.did(ended.map(|(s, day)| with_day(format!("ended {}, U brings it back", view::name(&s)), day)));
             }
@@ -254,17 +260,15 @@ mod tests {
 
     #[test]
     fn the_keys_of_a_tile() {
-        // The latest started has the focus: 3, then 1 and 2.
+        // In the order they started, whichever has the focus.
         let mut t = T::new(&["one", "two", "three"]);
-        assert_eq!((t.focus(), t.app.selected), (Some(3), Some(3)));
+        assert_eq!((t.focus(), t.app.selected), (Some(3), Some(1)));
         t.keys("k");
-        assert_eq!(t.app.selected, Some(3), "the first");
+        assert_eq!(t.app.selected, Some(1), "the first");
         t.keys("jjjj");
-        assert_eq!(t.app.selected, Some(2), "the last");
+        assert_eq!(t.app.selected, Some(3), "the last");
         t.key(KeyCode::Up);
-        assert_eq!(t.key(KeyCode::Enter), Then::Go(1));
-        t.keys("f");
-        assert_eq!((t.focus(), t.app.selected), (Some(1), Some(1)));
+        assert_eq!(t.key(KeyCode::Enter), Then::Go(2));
 
         // Keys go into the answer, also those that do something.
         t.keys("t q?");
@@ -275,14 +279,17 @@ mod tests {
         t.key(KeyCode::Esc);
         assert!(t.app.ask.is_none());
 
-        t.keys("jx");
+        t.keys("x");
         assert_eq!(t.svc.session(2).map(|s| (s.is_active(), s.result)).unwrap(), (false, None));
         assert_eq!(t.app.selected, Some(3), "the tile that took its place");
         t.keys("U");
         assert!(t.svc.session(2).unwrap().is_active());
         t.keys("kkkx");
         assert!(!t.svc.session(1).unwrap().is_active());
-        assert_eq!((t.focus(), t.app.selected), (None, Some(2)), "the next one to choose");
+        assert_eq!((t.focus(), t.app.selected), (Some(3), Some(2)), "the next one");
+        t.keys("jx");
+        assert_eq!(t.focus(), Some(2));
+        assert!(t.app.status.as_ref().unwrap().focus.as_ref().unwrap().running.is_some(), "the unit goes on");
     }
 
     #[test]
@@ -342,7 +349,7 @@ mod tests {
         t.key(KeyCode::Enter);
         assert!(t.said().1);
         // Without a tile its keys do nothing, and ask nothing.
-        t.keys("fgx");
+        t.keys("x");
         assert_eq!(t.key(KeyCode::Enter), Then::Nothing);
         assert!(t.said() == ("", false) && t.app.ask.is_none());
     }

@@ -183,12 +183,14 @@ struct Pane {
     renewed: String,
     /// When a release was last looked for, or found not to be due.
     looked: Option<Instant>,
+    /// The agent session of this window while it is looked at.
+    here: Option<String>,
 }
 
 impl Pane {
     fn open() -> Result<Pane> {
         let app = App::new(crate::sync::machine());
-        Ok(Pane { svc: programs::open()?, app, snapshot: Snapshot::default(), lead: None, asked: None, nudge: None, renewed: tmux::renewed(), looked: None })
+        Ok(Pane { svc: programs::open()?, app, snapshot: Snapshot::default(), lead: None, asked: None, nudge: None, renewed: tmux::renewed(), looked: None, here: None })
     }
 
     fn seen(&self) -> bool {
@@ -260,11 +262,34 @@ impl Pane {
             Ok(s) => {
                 let me = me();
                 self.app.at(s.pane(&me).is_some_and(|p| p.active), s.mark_beside(&me));
+                let here = s.pane(&me).filter(|p| p.seen).and_then(|_| s.mark_beside(&me)).map(str::to_string);
                 self.snapshot = s;
+                if here != self.here {
+                    self.here = here;
+                    if let Err(e) = self.follow() {
+                        self.app.say(format!("{e:#}"), true);
+                    }
+                }
             }
             Err(_) => return false,
         }
         true
+    }
+
+    /// The session of the window that is looked at has the focus. While none has it, as before
+    /// the first prompt of the day, looking gives it to none: a prompt does, and starts the clock.
+    fn follow(&mut self) -> Result<()> {
+        let Some(here) = &self.here else { return Ok(()) };
+        let session = self.svc.session_of(here)?.filter(|s| s.is_active());
+        let focus = self.svc.focus()?.map(|f| f.session.id);
+        if let (Some(s), Some(had)) = (session, focus) {
+            if s.id != had {
+                self.svc.focus_on(s.id)?;
+                self.app.read(&self.svc)?;
+            }
+        }
+        self.svc.look_away();
+        Ok(())
     }
 
     /// Takes the lock when no other pane of this server has it.

@@ -20,10 +20,9 @@ const SELECTED: Color = Color::Indexed(236);
 const WARN: Style = Style::new().fg(Color::Black).bg(Color::Yellow).add_modifier(Modifier::BOLD);
 const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
-const KEYS: [(&str, &str); 13] = [
+const KEYS: [(&str, &str); 12] = [
     ("j k", "next, previous"),
     ("Enter", "go to it"),
-    ("f", "give it the focus"),
     ("x", "end it"),
     ("u", "stop, start a unit"),
     ("Space", "pause, resume"),
@@ -88,11 +87,14 @@ pub fn resting(st: &StatusView) -> bool {
     st.focus.is_some() && st.brk.is_some_and(|b| !b.over)
 }
 
-/// The sessions that have a tile, in order (@sidebar/sidebar-tiles).
+/// The sessions that have a tile, in the order they started, whichever has the focus: a tile
+/// stays where it is.
 pub fn tiles(st: &StatusView) -> Vec<(&Session, Option<&AgentSession>)> {
     let focus = st.focus.iter().map(|f| (&f.session, f.agent.as_ref()));
     let background: &[SessionView] = if resting(st) { &[] } else { &st.background };
-    focus.chain(background.iter().map(|b| (&b.session, b.agent.as_ref()))).collect()
+    let mut all: Vec<_> = focus.chain(background.iter().map(|b| (&b.session, b.agent.as_ref()))).collect();
+    all.sort_by_key(|(s, _)| (s.started_at, s.id));
+    all
 }
 
 pub fn draw(f: &mut Frame, v: &View) {
@@ -130,7 +132,9 @@ pub fn draw(f: &mut Frame, v: &View) {
 fn head(st: &StatusView, width: usize) -> Vec<Line<'static>> {
     let mut lines = vec![clock(st)];
     lines.extend(day(st, width));
-    let (n, secs) = (st.focused.len(), st.focused.values().sum());
+    // One only passed through is not counted.
+    let n = st.focused.values().filter(|secs| **secs >= 60).count();
+    let secs = st.focused.values().sum();
     if n > 0 {
         lines.push(Line::styled(format!("   {} in {n} session{}", hours(secs), if n == 1 { "" } else { "s" }), DIM));
     }
@@ -224,10 +228,8 @@ fn tile(v: &View, s: &Session, agent: Option<&AgentSession>, focused: bool, widt
         below.extend(all.into_iter().map(|l| (l, text)));
     }
     let had = v.status.and_then(|st| st.focused.get(&s.id)).copied();
-    match (focused, had) {
-        (true, _) => below.push((format!("in focus · {} today", hours(had.unwrap_or(0))), Style::new().fg(FOCUS))),
-        (false, Some(secs)) => below.push((format!("{} today", hours(secs)), DIM)),
-        _ => {}
+    if let Some(secs) = had.filter(|secs| focused || *secs >= 60) {
+        below.push((format!("{} today", hours(secs)), text));
     }
     if state == Some(AgentState::Waiting) {
         let since = agent.map_or(0, |a| (v.now - a.since).max(0));
@@ -411,7 +413,7 @@ mod tests {
                 "  ──────────────────────────",
                 " ⠹ dont-work-alone",
                 "   all three tasks done.",
-                "   in focus · 48m today",
+                "   48m today",
                 "  ──────────────────────────",
                 " ? notes",
                 "   Fix the parser",
@@ -425,7 +427,6 @@ mod tests {
         let b = buffer(&v, 15);
         assert_eq!(b[(5, 4)].bg, SELECTED);
         assert_eq!(b[(5, 8)].bg, Color::Reset);
-        assert_eq!(b[(5, 6)].fg, FOCUS);
     }
 
     #[test]
@@ -478,7 +479,7 @@ mod tests {
         st.background[0].agent = agent("b", AgentState::Closed, 6).map(|a| AgentSession { machine: Some("desk".into()), ..a });
         let l = lines(&view(&st), 12);
         assert_eq!(l[3], " · dont-work-alone");
-        assert_eq!(l[6..8], [" ○ notes", "   on desk"]);
+        assert_eq!(l[5..7], [" ○ notes", "   on desk"]);
     }
 
     #[test]
@@ -505,7 +506,7 @@ mod tests {
         let v = View { said: Some(("no focus unit is running, so there is none to stop", true)), help: true, ..view(&st) };
         let l = lines(&v, 20);
         assert_eq!(l[2], " j k   next, previous");
-        assert_eq!(l[11], " Esc   back to your pane");
+        assert_eq!(l[10], " Esc   back to your pane");
         assert_eq!(l[17..], [" no focus unit is running, so", " there is none to stop", " ? keys"]);
     }
 
