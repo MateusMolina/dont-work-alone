@@ -317,15 +317,12 @@ impl Pane {
             self.looked = Some(Instant::now());
             update::look(update::Why::Day);
         }
-        // @sidebar/sidebar-due-alert
         if self.snapshot.shown {
-            if let Some((s, u)) = self.svc.take_due_alert()? {
-                notify::alert("Time for a break", &format!("{} minutes on {}", u.length / 60, s.title()));
-            }
-            // A break starts by itself, and has a screen.
-            if self.app.status().and_then(|st| st.focus.as_ref()?.running).is_some_and(|u| u.due) {
+            // A full circle starts a break, which has a screen.
+            if self.app.status().is_some_and(|st| st.break_due && st.focus.as_ref().is_some_and(|f| f.running.is_some())) {
                 self.svc.stop_unit(false)?;
                 self.app.read(&self.svc)?;
+                notify::alert("Time for a break", "A circle is full");
             }
             let brk = self.app.status().filter(|st| !view::tiles(st).is_empty()).and_then(|st| st.brk).map(|b| b.after.id);
             if brk != lead.splash.0 {

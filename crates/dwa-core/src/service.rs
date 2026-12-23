@@ -198,9 +198,10 @@ pub struct StatusView {
     pub background: Vec<SessionView>,
     /// The seconds of the units of today, the running one too, that belong to each session.
     pub focused: BTreeMap<Id, i64>,
-    /// How many times today the due length went by without a break, by the session that had the
-    /// focus longest meanwhile.
-    pub circles: BTreeMap<Id, u32>,
+    /// The seconds of focus that fill a circle, for the day and for each session.
+    pub full: i64,
+    /// Whether a circle got full since the latest break.
+    pub break_due: bool,
     pub day: DayView,
     pub domains: Vec<DomainDay>,
     /// The sessions awaiting a result, the most recently ended first.
@@ -1310,33 +1311,32 @@ impl<S: Store> Service<S> {
             .collect())
     }
 
-    fn focused_today(&self) -> Result<(BTreeMap<Id, i64>, BTreeMap<Id, u32>)> {
+    /// The seconds of focus of today by session, and those of all before the latest break.
+    fn focused_today(&self) -> Result<(BTreeMap<Id, i64>, i64)> {
         let start = self.today()?.start;
         let t = self.timeline(start, self.now())?;
-        let full = self.due_minutes()? * 60;
-        let (mut by, mut circles) = (BTreeMap::new(), BTreeMap::new());
+        let (mut by, mut before) = (BTreeMap::new(), 0);
         for u in t.units.iter().filter(|u| u.started_at >= start) {
-            let shares = t.shares(u);
-            let n = (t.length(u) / full.max(60)) as u32;
-            if let Some((id, _)) = shares.first().filter(|_| n > 0) {
-                *circles.entry(*id).or_default() += n;
-            }
-            for (id, secs) in shares {
+            for (id, secs) in t.shares(u) {
                 *by.entry(id).or_default() += secs;
+                before += if u.is_running() { 0 } else { secs };
             }
         }
         by.retain(|_, secs| *secs > 0);
-        Ok((by, circles))
+        Ok((by, before))
     }
 
     pub fn status(&self) -> Result<StatusView> {
-        let (focused, circles) = self.focused_today()?;
+        let (focused, before) = self.focused_today()?;
+        let full = (self.due_minutes()? * 60).max(60);
+        let break_due = focused.values().sum::<i64>() / full > before / full;
         Ok(StatusView {
             focus: self.focus()?,
             brk: self.current_break()?,
             background: self.background()?,
             focused,
-            circles,
+            full,
+            break_due,
             day: self.day_view(&self.today()?)?,
             domains: self.domains()?,
             awaiting_result: self.store.awaiting_results()?,
