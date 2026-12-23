@@ -1,0 +1,9 @@
+{:cases
+ [{:name "outside-tmux-dwa-alone-prints-the-status"
+   :satisfy [sidebar/sidebar-toggle]
+   :steps [{:at "2026-12-03T09:00:00Z" :run ["start" "--goal" "Read ch. 1"]}
+           {:at "2026-12-03T09:20:00Z" :run ["status"] :out-has ["20:00" "Read ch. 1"]}
+           {:run [] :out-has ["20:00" "Read ch. 1"]}
+           {:run [] :env {"TMUX" ""} :out-has ["20:00" "Read ch. 1"]}
+           ;; one that does not answer is no reason to print something else
+           {:run [] :env {"TMUX" "{root}/no-server,1,0"} :out "" :exit :fail :err? true}]}]}

@@ -425,7 +425,7 @@ mod tests {
         for p in [&b, &r] {
             let c = Connection::open(p).unwrap();
             c.execute_batch(
-                "ALTER TABLE agent_session DROP COLUMN prompted_at; ALTER TABLE unit DROP COLUMN due_told; ALTER TABLE unit ADD COLUMN extended INTEGER;
+                "ALTER TABLE agent_session DROP COLUMN prompted_at; ALTER TABLE unit ADD COLUMN extended INTEGER;
                  ALTER TABLE session ADD COLUMN kind TEXT; DROP TABLE focus; DROP TABLE day_told; CREATE TABLE target (domain TEXT);
                  PRAGMA user_version = 7;",
             )

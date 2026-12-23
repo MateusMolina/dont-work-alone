@@ -189,6 +189,8 @@ pub struct DomainDay {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StatusView {
     pub focus: Option<FocusView>,
+    /// The break that lasts, whether a session has the focus or not (@session/break).
+    pub brk: Option<BreakView>,
     /// The other active sessions, in the order they started (@session/background-session).
     pub background: Vec<SessionView>,
     pub day: DayView,
@@ -826,9 +828,8 @@ impl<S: Store> Service<S> {
             if let Some(u) = self.store.running_unit()? {
                 let extension = u.extension + m;
                 let length = meant(self.due_minutes()? + extension)?;
-                // A unit extended is due anew, and said to be once more (@agent/agent-due).
-                let (alerted, due_told) = (u.alerted && m == 0, u.due_told && m == 0);
-                self.store.put_unit(&Unit { extension, alerted, due_told, ..u })?;
+                // A unit extended is due anew, and alerted of once more.
+                self.store.put_unit(&Unit { extension, alerted: u.alerted && m == 0, ..u })?;
                 return Ok((true, length));
             }
             let u = self.store.last_ended_unit()?.ok_or_else(|| Error::invalid("there is no break to extend"))?;
@@ -924,7 +925,6 @@ impl<S: Store> Service<S> {
     /// The person prompted the agent of the active session `s`, which that prompt `started`:
     /// what it does to the focus and the units, and what the agent is told.
     fn prompted(&self, s: Session, started: bool) -> Result<Vec<String>> {
-        let now = self.now();
         let today = self.today()?;
         let day = self.day_view(&today)?;
         // @agent/agent-takes-focus
@@ -968,29 +968,7 @@ impl<S: Store> Service<S> {
                     .to_string(),
             );
         }
-        // @agent/agent-due
-        if let Some(u) = self.store.running_unit()?.filter(|u| !u.due_told) {
-            let v = self.unit_view(u)?;
-            if v.due {
-                self.store.put_unit(&Unit { due_told: true, ..u })?;
-                let ended = DayView { count: day.count + u32::from(self.would_count(&u, now)?), ..day };
-                let last = if !day.done() && ended.done() { " It is the last one for the day: with it, the day is done." } else { "" };
-                told.push(format!(
-                    "dwa: the running focus unit is due, for {} min now: time for a break. Tell the person; `dwa stop` ends it.{last}",
-                    minutes(v.due_for)
-                ));
-            }
-        }
         Ok(told)
-    }
-
-    /// Whether the running unit `u` would count towards the target if it ended now.
-    fn would_count(&self, u: &Unit, now: Ts) -> Result<bool> {
-        let t = self.timeline(u.started_at, now)?;
-        Ok(match t.counted(u) {
-            Some(id) => self.counts_towards_target(&self.session(id)?, &self.strategies()?),
-            None => false,
-        })
     }
 
     /// The session `dwa go` goes to and its agent session (@workspace/go, @workspace/go-fail).
@@ -1166,6 +1144,16 @@ impl<S: Store> Service<S> {
         Ok(BreakView { after, length, meant, over, over_for, paused, paused_for: paused.map_or(0, |p| p.length(now)) })
     }
 
+    /// The break after the latest unit, until the next one starts or the day ends.
+    fn current_break(&self) -> Result<Option<BreakView>> {
+        if self.store.running_unit()?.is_some() {
+            return Ok(None);
+        }
+        let today = self.today()?;
+        let last = self.store.last_ended_unit()?.filter(|u| u.ended_at.is_some_and(|at| at >= today.start));
+        last.map(|u| self.break_view(u)).transpose()
+    }
+
     pub fn focus(&self) -> Result<Option<FocusView>> {
         let Some(f) = self.store.focus()? else { return Ok(None) };
         let session = self.session(f.session)?;
@@ -1276,6 +1264,7 @@ impl<S: Store> Service<S> {
     pub fn status(&self) -> Result<StatusView> {
         Ok(StatusView {
             focus: self.focus()?,
+            brk: self.current_break()?,
             background: self.background()?,
             day: self.day_view(&self.today()?)?,
             domains: self.domains()?,

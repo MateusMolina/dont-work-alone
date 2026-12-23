@@ -5,7 +5,7 @@
 //! A file system without locks (some USB drives) gets no locking rather than no dwa.
 
 use anyhow::{Context, Result};
-use std::fs::{File, OpenOptions};
+use std::fs::{File, OpenOptions, TryLockError};
 use std::io::ErrorKind;
 use std::path::Path;
 
@@ -21,5 +21,15 @@ pub fn exclusive(path: &Path) -> Result<Lock> {
     match f.lock() {
         Err(e) if !unsupported(&e) => Err(e).with_context(|| format!("locking {}", path.display())),
         _ => Ok(Lock(f)),
+    }
+}
+
+/// The lock, unless another process holds it.
+pub fn try_exclusive(path: &Path) -> Option<Lock> {
+    let f = OpenOptions::new().create(true).truncate(false).read(true).write(true).open(path).ok()?;
+    match f.try_lock() {
+        Ok(()) => Some(Lock(f)),
+        Err(TryLockError::Error(e)) if unsupported(&e) => Some(Lock(f)),
+        Err(_) => None,
     }
 }

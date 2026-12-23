@@ -171,7 +171,7 @@ pub fn revert(store: &impl Store, now: Ts) -> Result<Reverted> {
     }
     for u in &a.units {
         let told = units.get(&u.id).filter(|n| n.started_at == u.started_at);
-        store.put_unit(&Unit { due_told: told.map_or(u.due_told, |n| n.due_told), alerted: told.map_or(u.alerted, |n| n.alerted), ..*u })?;
+        store.put_unit(&Unit { alerted: told.map_or(u.alerted, |n| n.alerted), ..*u })?;
     }
     for p in &a.pauses {
         store.put_pause(p)?;

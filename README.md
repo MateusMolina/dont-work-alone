@@ -21,10 +21,11 @@ bb open                                        # requirements open: unstamped or
 
 With the Claude Code plugin (below) most of this happens without a command: opening `claude` starts a
 session, your first prompt gives it the focus and starts a focus unit, Claude asks for your goal once,
-and it tells you when a break is due and when the day is done.
+and says when the day is done. In tmux, the sidebar comes along and shows the rest.
 
 ```sh
-dwa                    # the state in one line, as `dwa status`; --json there for scripts and agents
+dwa                    # in tmux: hide the sidebar, or show it; elsewhere the state, as `dwa status`
+dwa status             # the state in one line; --json for scripts and agents
 dwa goal "Three assumptions Real & Crespo make about the network"
                        # the goal of this agent's session, or of the one that has the focus
 dwa focus 2            # give session 2 the focus; the running unit or break goes along
@@ -71,6 +72,43 @@ dwa delete 1           # remove an ended session and its units (dwa revert bring
   folders and branches; `dwa time --from ... --to ...` sums focus minutes and background
   units per project and task. Both take `--json`.
 
+## The sidebar
+
+The first agent you open in tmux brings a 30-column pane to the left of every window at least 100
+columns wide (`spec/sidebar.medl`):
+
+```
+   18:20 / 45                    the focus unit, or the break, and the time it is meant to last
+   ●●●◐○○○○  3/8                 the day: units that count, the running one, those to the target
+  ──────────────────────────
+▌⠹ dont-work-alone        2m     the session that has the focus
+▌  all three tasks done.
+  ──────────────────────────
+ ? mm-core                6m     the others, hidden during a break
+   Fix the parser
+   waiting for you
+```
+
+`⠹` is an agent at work, `?` one that waits for you, `✓` done, `○` closed, `·` no agent; the names of
+windows show the same. When a focus unit is due, you get one alert.
+
+| Key | |
+| --- | --- |
+| `j` `k` `↓` `↑` | select a session |
+| `Enter` | go to it |
+| `f` | give it the focus |
+| `g` `x` | its goal; end it, with a result or none |
+| `u` | end the focus unit, or start the next |
+| `Space` | pause, resume |
+| `+` `-` | 5 minutes more, or less |
+| `t` | today's target |
+| `U` | revert |
+| `?` `q` | the keys; hide the sidebar |
+
+Hidden (`q`, or `dwa`), it leaves nothing on the tmux server and stays hidden until you run `dwa` or
+restart tmux. No file of yours is changed. If you load your tmux configuration again, it may drop what
+the sidebar set; the next agent you open sets it again.
+
 ## Status lines
 
 dwa ships none. `dwa status --json` gives everything one is built from: `focus`, `background`, `day`
@@ -94,7 +132,8 @@ dwa sync status
 
 Each machine works on its own copy (`spec/sync.medl`). A command that writes first brings in
 the repo's changes, then sends its own in the background; what the hooks record goes out with the
-next sync. Changes made on two machines are merged field by field:
+next sync. While you look at the tmux the sidebar is in, it syncs every minute and soon after a
+change. Changes made on two machines are merged field by field:
 both are kept, and when the same value changed on both, the machine syncing keeps its own (the
 other is in the repo's history). Nothing waits on dwa being closed, or reachable, elsewhere.
 `dwa config set machine <name>` names this machine (default: its host name).
@@ -121,6 +160,9 @@ test/state/            requirement stamps (medl workflow)
 test/inspections.medl  manual inspections for requirements no conformance case can drive
 crates/dwa-core        sessions, units, agents, days, reports (no I/O)
 crates/dwa-store       the SQLite store
-crates/dwa-cli         the `dwa` command, the hooks, multiplexer integration, sync
+crates/dwa-cli         the `dwa` command, the hooks, the sidebar, multiplexer integration, sync
 claude/                the Claude Code plugin (hooks; spec/agent.medl)
 ```
+
+Parts of the sidebar come from [workmux](https://github.com/raine/workmux) (MIT, see
+[`THIRD_PARTY_LICENSES`](THIRD_PARTY_LICENSES)).

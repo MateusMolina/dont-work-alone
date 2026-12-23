@@ -40,6 +40,16 @@ impl Fnv {
 /// snapshot, a restored copy and the live file hash the same when they hold the same data.
 /// None if the file doesn't exist.
 pub fn content_hash(path: &Path) -> Result<Option<u64>> {
+    hash_but(path, &[])
+}
+
+/// The same, for all but what agents do from one moment to the next (@workspace/agent-state).
+pub fn hash_but_agent_states(path: &Path) -> Result<Option<u64>> {
+    hash_but(path, &[("agent_session", "state"), ("agent_session", "since"), ("agent_session", "prompted_at")])
+}
+
+/// All but these columns: (table, column).
+fn hash_but(path: &Path, but: &[(&str, &str)]) -> Result<Option<u64>> {
     if !path.exists() {
         return Ok(None);
     }
@@ -70,12 +80,14 @@ pub fn content_hash(path: &Path) -> Result<Option<u64>> {
             Ok(st) => st,
             Err(_) => c.prepare(&format!("SELECT * FROM {quoted}"))?,
         };
-        let n = st.column_count();
+        let columns: Vec<usize> = (0..st.column_count())
+            .filter(|i| !st.column_name(*i).is_ok_and(|c| but.contains(&(t.as_str(), c))))
+            .collect();
         let mut rows = st.query([])?;
         h.field(b't', t.as_bytes());
         while let Some(r) = rows.next()? {
             h.bytes(b"r");
-            for i in 0..n {
+            for &i in &columns {
                 match r.get_ref(i)? {
                     ValueRef::Null => h.field(b'0', &[]),
                     ValueRef::Integer(v) => h.field(b'i', &v.to_le_bytes()),

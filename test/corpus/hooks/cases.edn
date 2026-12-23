@@ -52,27 +52,13 @@
            {:run ["status" "--json"] :json-has {"focus" {"id" 2 "goal" nil "unit" nil "break" {"minutes" 1}}}}
            {:at "2026-12-03T09:32:00Z" :run ["hook" "UserPromptSubmit"] :stdin {"session_id" "a" "cwd" "{root}/notes"} :out-has ["ask the person" "dwa goal"]}]}
 
-  {:name "a-unit-due-is-told-once-and-after-each-extension"
-   :satisfy [agent/agent-due session/extend]
-   :steps [{:at "2026-12-03T09:00:00Z" :run ["hook" "UserPromptSubmit"] :stdin {"session_id" "a" "cwd" "{root}/notes"}}
-           {:run ["goal" "G"]}
-           {:at "2026-12-03T09:44:00Z" :run ["hook" "UserPromptSubmit"] :stdin {"session_id" "a" "cwd" "{root}/notes"} :out ""}
-           {:at "2026-12-03T09:48:00Z" :run ["hook" "UserPromptSubmit"] :stdin {"session_id" "a" "cwd" "{root}/notes"} :out-has ["due" "3 min" "dwa stop"] :out-lacks "last one"}
-           {:at "2026-12-03T09:49:00Z" :run ["hook" "UserPromptSubmit"] :stdin {"session_id" "a" "cwd" "{root}/notes"} :out ""}
-           {:run ["extend" "10"]}
-           {:at "2026-12-03T09:54:00Z" :run ["hook" "UserPromptSubmit"] :stdin {"session_id" "a" "cwd" "{root}/notes"} :out ""}
-           {:at "2026-12-03T09:56:00Z" :run ["hook" "UserPromptSubmit"] :stdin {"session_id" "a" "cwd" "{root}/notes"} :out-has ["due" "1 min" "dwa stop"]}
-           {:run ["hook" "UserPromptSubmit"] :stdin {"session_id" "a" "cwd" "{root}/notes"} :out ""}
-           ;; an agent in the background is told nothing of it
-           {:run ["extend" "-5"]}
-           {:run ["hook" "UserPromptSubmit"] :stdin {"session_id" "b" "cwd" "{root}/notes"} :out ""}]}
-
-  {:name "the-last-unit-and-the-day-done"
-   :satisfy [agent/agent-due agent/agent-day-done agent/agent-takes-focus domain/day-done-said]
+  {:name "a-unit-due-is-not-told-and-the-day-done-once"
+   :satisfy [agent/agent-day-done agent/agent-takes-focus domain/day-done-said]
    :steps [{:at "2026-12-03T09:00:00Z" :run ["target" "1"]}
            {:run ["hook" "UserPromptSubmit"] :stdin {"session_id" "a" "cwd" "{root}/notes"}}
            {:run ["goal" "G"]}
-           {:at "2026-12-03T09:46:00Z" :run ["hook" "UserPromptSubmit"] :stdin {"session_id" "a" "cwd" "{root}/notes"} :out-has ["due" "last one"]}
+           ;; that the unit is due is for the sidebar to show
+           {:at "2026-12-03T09:46:00Z" :run ["hook" "UserPromptSubmit"] :stdin {"session_id" "a" "cwd" "{root}/notes"} :out ""}
            {:run ["stop"] :out-has "day is done"}
            ;; the person ran it: an agent is told, once for the day, and nothing takes the focus
            {:at "2026-12-03T10:10:00Z" :run ["hook" "UserPromptSubmit"] :stdin {"session_id" "b" "cwd" "{root}/notes"} :out-has ["1" "day is done" "dwa focus 2"]}
@@ -151,7 +137,10 @@
            {:run ["hook"] :out "" :err? false}
            {:run ["hook" "Unheard"] :stdin {"session_id" "a" "cwd" "{root}/notes"} :out "" :err? false}
            {:run ["hook" "UserPromptSubmit"] :stdin {"session_id" "a" "cwd" "{root}/notes"} :env {"DWA_NOW" "garbage"} :out "" :err? false}
-           {:run ["status" "--json"] :json {"focus" nil "background" [] "day" {"target" 8 "count" 0 "done" false} "domains" [] "awaiting_result" [] "quiet_until" nil}}]}
+           {:run ["status" "--json"] :json {"focus" nil "background" [] "day" {"target" 8 "count" 0 "done" false} "domains" [] "awaiting_result" [] "quiet_until" nil}}
+           ;; the sidebar it cannot show in a tmux that is gone
+           {:run ["hook" "SessionStart"] :stdin {"session_id" "a" "cwd" "{root}/notes"} :env {"TMUX" "{root}/no-server,1,0" "TMUX_PANE" "%0"} :out "" :err? false}
+           {:run ["status" "--json"] :json-has {"background" [{"id" 1}]}}]}
 
   {:name "clearing-the-conversation-closes-nothing-in-a-multiplexer"
    :satisfy [agent/agent-clear]

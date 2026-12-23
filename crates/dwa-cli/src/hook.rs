@@ -24,6 +24,7 @@ pub fn event() -> Option<String> {
 /// @agent/agent-hook-quiet: whatever fails, a panic included, it says nothing and succeeds.
 pub fn run(event: &str) {
     std::panic::set_hook(Box::new(|_| {}));
+    mux::wait_at_most(std::time::Duration::from_secs(1));
     if let Ok(Ok(told)) = std::panic::catch_unwind(|| handle(event)) {
         let mut out = std::io::stdout();
         for line in told {
@@ -79,5 +80,8 @@ fn handle(event: &str) -> Result<Vec<String>> {
     let open = if open && svc.session_of(id)?.is_none() { Some(place::opening(text("cwd").map(str::to_string))?) } else { None };
     let told = svc.report(Report { agent: id, kind: keys::CLAUDE, state, open, prompt })?;
     mux::mark_current_pane(id, state == AgentState::Closed);
+    if event == "SessionStart" {
+        crate::sidebar::auto();
+    }
     Ok(told)
 }

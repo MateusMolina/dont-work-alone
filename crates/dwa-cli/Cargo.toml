@@ -19,6 +19,7 @@ clap.workspace = true
 anyhow.workspace = true
 directories.workspace = true
 chrono.workspace = true
+ratatui.workspace = true
 serde_json.workspace = true
 rusqlite = { workspace = true, features = ["backup"] }
 notify-rust = { workspace = true, optional = true }

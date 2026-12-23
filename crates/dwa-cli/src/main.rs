@@ -3,10 +3,10 @@
 mod cmd;
 mod hook;
 mod mux;
-#[allow(dead_code)] // for a frontend that keeps running; the command line gives no alert
 mod notify;
 mod paths;
 mod place;
+mod sidebar;
 mod status;
 mod style;
 mod sync;
@@ -220,6 +220,12 @@ pub enum Cmd {
     /// Start an agent in its window (run by the window dwa opens; see mux::window_command)
     #[command(name = "run-agent", hide = true)]
     RunAgent { hex: String },
+    /// The sidebar in tmux (run by dwa and its tmux hooks; `dwa` alone shows and hides it)
+    #[command(hide = true)]
+    Sidebar {
+        #[command(subcommand)]
+        what: sidebar::SidebarCmd,
+    },
 }
 
 /// Commands that only read: nothing to push after them (@workspace/go-attention).
@@ -278,12 +284,16 @@ fn main_result(cli: Cli) -> Result<()> {
     if let Some(Cmd::RunAgent { hex }) = &cli.command {
         return mux::run_agent(hex);
     }
+    if let Some(Cmd::Sidebar { what }) = cli.command {
+        return sidebar::command(what);
+    }
     // Every command fails on an invalid DWA_NOW, before it touches anything (@dwa/test-now).
     clock()?;
     match cli.command {
         // `data_dir` lives outside the data, so it can be changed even when the data folder is missing.
         Some(Cmd::Config(c)) if cmd::is_machine_config(&c) => cmd::machine_config(c),
         Some(Cmd::Sync { action, background }) => sync::command(action, background),
+        None if sidebar::in_tmux() => sidebar::toggle(),
         command => run(command.unwrap_or(Cmd::Status { json: false })),
     }
 }

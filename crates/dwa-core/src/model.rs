@@ -81,8 +81,6 @@ pub struct Unit {
     pub break_extension: i64,
     /// Whether the person was alerted that it is due, since its extension last changed.
     pub alerted: bool,
-    /// Whether an agent was told so, since its extension last changed (@agent/agent-due).
-    pub due_told: bool,
 }
 
 impl Unit {
