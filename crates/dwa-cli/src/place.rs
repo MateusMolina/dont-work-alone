@@ -66,7 +66,8 @@ pub fn repository_of(dir: &Path) -> Option<String> {
 
 /// The git branch checked out in `dir`, or `None` outside a git repository or on detached HEAD.
 pub fn branch_of(dir: &Path) -> Option<String> {
-    git(dir, &["symbolic-ref", "--short", "-q", "HEAD"])
+    // Not `--short`, which says `heads/main` when a tag has that name too.
+    git(dir, &["symbolic-ref", "-q", "HEAD"])?.strip_prefix("refs/heads/").map(str::to_string)
 }
 
 /// What is checked out in a folder.
@@ -107,17 +108,15 @@ pub fn checkout(dir: &Path) -> Option<Checkout> {
     let branch = branch_of(dir).or_else(|| git(dir, &["rev-parse", "--short", "HEAD"]).map(|c| format!("commit {c}")))?;
     let worktree = Path::new(root).file_name().filter(|_| own != common).map(|f| f.to_string_lossy().into_owned());
     let count = |s: &str| s.parse().unwrap_or(0);
-    let (ahead, behind) = match git(dir, &["rev-list", "--left-right", "--count", "HEAD...@{upstream}"]) {
-        Some(n) => n.split_once('\t').map_or((0, 0), |(a, b)| (count(a), count(b))),
-        // A branch that was never pushed: what no branch of a remote has, if anything ever came from one.
-        None if git(dir, &["for-each-ref", "--count=1", "refs/remotes"]).is_some() => {
-            (git(dir, &["rev-list", "--count", "HEAD", "--not", "--remotes"]).map_or(0, |n| count(&n)), 0)
-        }
-        None => (0, 0),
-    };
+    // Pushed is what any branch of a remote has: that a branch follows is often `origin/main`, which has not
+    // what was pushed to a branch of its own. Without a remote there is nothing to push to.
+    let remote = git(dir, &["for-each-ref", "--count=1", "refs/remotes"]).is_some();
+    let ahead = if remote { git(dir, &["rev-list", "--count", "HEAD", "--not", "--remotes"]) } else { None };
+    let behind = git(dir, &["rev-list", "--count", "HEAD..@{upstream}"]);
+    let [ahead, behind] = [ahead, behind].map(|n| n.map_or(0, |n| count(&n)));
     // The one a clone has checked out first, where git knows it.
-    let main = match git(dir, &["symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD"]) {
-        Some(head) => head.strip_prefix("origin/") == Some(&branch),
+    let main = match git(dir, &["symbolic-ref", "-q", "refs/remotes/origin/HEAD"]) {
+        Some(head) => head.strip_prefix("refs/remotes/origin/") == Some(&branch),
         None => usual_main(&branch),
     };
     Some(Checkout { branch, main, worktree, ahead, behind })
@@ -195,6 +194,12 @@ mod tests {
         commit("tree", "5");
         std::fs::create_dir_all(root.join("tree/sub")).unwrap();
         assert_eq!(at("tree/sub"), is("fix", false, Some("tree"), 1, 0));
+        // It follows the main branch, and is pushed to one of its own.
+        run("tree", &["branch", "-q", "--set-upstream-to", "origin/trunk"]);
+        run("tree", &["push", "-q", "origin", "fix"]);
+        assert_eq!(at("tree"), is("fix", false, Some("tree"), 0, 0));
+        run("clone", &["tag", "trunk"]);
+        assert_eq!(at("clone"), is("trunk", true, None, 2, 1), "a tag of the same name");
         run("tree", &["checkout", "-q", "--detach"]);
         assert!(at("tree").unwrap().branch.starts_with("commit "));
         let _ = std::fs::remove_dir_all(&root);

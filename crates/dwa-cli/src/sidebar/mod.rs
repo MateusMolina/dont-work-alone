@@ -223,7 +223,7 @@ impl Pane {
             let turns = self.seen() && self.app.turns();
             if self.seen() {
                 if self.app.shows_git {
-                    self.app.git.look(self.snapshot.folders().into_iter().map(|(_, folder)| folder).collect());
+                    self.app.git.look(self.snapshot.folders().into_values().collect());
                 }
                 if turns {
                     self.app.turn = self.app.turn.wrapping_add(1);
