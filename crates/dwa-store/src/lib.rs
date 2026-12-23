@@ -80,6 +80,9 @@ CREATE TABLE run_agent (
 /// state is copied beside itself, and a new one begun.
 pub const VERSION: i64 = 9;
 pub const FIRST: i64 = 9;
+/// `PRAGMA application_id` of a dwa database ("dwa1"). A dwa before 9 empties a file without it,
+/// where one with it is a newer dwa's, which it refuses.
+const APP_ID: i64 = 0x6477_6131;
 
 /// The programs of agents are this machine's alone: in the attached `local` database, which sync
 /// never carries.
@@ -231,6 +234,7 @@ impl SqliteStore {
                     tx.execute_batch(&format!("DROP TABLE \"{}\";", t.replace('"', "\"\""))).q()?;
                 }
                 tx.execute_batch(SCHEMA).q()?;
+                tx.pragma_update(None, "application_id", APP_ID).q()?;
                 tx.pragma_update(None, "user_version", VERSION).q()?;
             }
             tx.commit().q()?;
@@ -434,6 +438,7 @@ mod tests {
         let (s, kept) = SqliteStore::open_keeping(&d.db(), Some(&copy)).unwrap();
         assert_eq!(kept, Some(copy(8)));
         assert_eq!(count(&copy(8), "SELECT id FROM session"), 7);
+        assert_eq!(count(&d.db(), "PRAGMA application_id"), APP_ID, "or an older dwa empties it");
         assert_eq!(count(&d.db(), "SELECT count(*) FROM sqlite_master WHERE name = 'session'"), 0);
         s.set_setting("day-start", Some("5")).unwrap();
         drop(s);
