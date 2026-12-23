@@ -155,6 +155,14 @@ Known before, not collected here: the selection bar only while the sidebar is ac
 - **Open:** two machines that sync and both show the sidebar: the one left alone would stop the clock of the other (belongs to "one clock", 20); an app that always keeps the display on, such as Amphetamine, turns this off; whether 5 min should be a setting.
 - **Follows:** time in a browser or editor goes on counting for the window looked at last in tmux.
 
+## 22. One clock: ssh, tmux in tmux, two machines
+- **Said:** "yes." (to working out simple rules before building)
+- **Proposed by the agent, not yet answered or built:** (1) the clock runs on the machine whose keyboard the person uses; (2) a dwa reached through another terminal, over ssh or in a tmux in a tmux, never counts: it tells the outer one the repository of its current window, which gets the time as after a `cd`; its sidebar shows windows and agents, but no clock, circles or breaks; (3) of two machines that sync, the one with the latest input has the clock, and one left alone never stops the clock of the other.
+- **Replaces:** the title of the terminal as the way to tell (20), and typing over ssh as input (21).
+- **Checked:** tmux takes an OSC 7 message from the inner terminal as `#{pane_path}` and leaves the title alone, between two tmux on this machine; not over ssh. It stays after the inner tmux ended, so it may count only while ssh or tmux runs in that pane.
+- **Cost:** over ssh from a device without dwa, such as a phone, no time counts. Without sync the agents there still show only in the sidebar there. Changing machines takes effect with the next sync, up to about a minute.
+- **Open:** whether Mateus connects from a device without dwa.
+
 ## Handover from the orchestrating session (2026-12-23)
 It has wrapped up; the redesign stays here, with Mateus. This file is the list from now on, no longer the copy in its scratchpad. What it passed on:
 - `main` is at ac3817c (part 4, agy waiting, git access in worktrees); `ui/feedback` started from 740f0c7 and lacks it. Merged on 2026-12-23, with Mateus's yes.
