@@ -22,3 +22,9 @@
 - **Chosen by the agent:** the arrows in the normal text colour; a long branch name gives way to them. ↑ of a branch that was never pushed counts the commits that no branch of the remote has. A repository that never had anything from a remote shows none.
 - **Follows:** ↓ is only as fresh as the last `git fetch`: dwa does not fetch.
 - **Open:** changed files that are not committed are not shown. Agents on other machines show only their branch.
+
+## 4. Only when it says something; built
+- **Said:** "lgtm. implement mock, merge in main and push"
+- **Settled:** no line on the main branch, in the main folder, even with the remote.
+- **Built:** the rule `r-git` on the page, tests, the setting `show-git`; git is asked beside the drawing, so keys never wait for it. This list goes with the merge and stays in the history.
+- **Chosen by the agent:** the main branch is the one the remote has as such, or `main`/`master` where git does not know.

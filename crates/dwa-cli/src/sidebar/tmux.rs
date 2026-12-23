@@ -9,7 +9,6 @@
 //! src/command/sidebar/tmux/{hooks,panes}.rs: Copyright (c) 2025 workmux contributors, MIT
 //! licence; see THIRD_PARTY_LICENSES.
 
-use crate::place::{checkout, Checkout};
 use super::layout;
 use super::view::Window;
 use crate::mux::{env_nonempty, self_command_path, tmux, MARK};
@@ -487,21 +486,17 @@ impl Snapshot {
         others.filter_map(|p| p.numbers.first().map(|(s, n)| (p.mark.clone(), format!("{s}:{n}")))).collect()
     }
 
-    /// What is checked out where each agent and each window is, asked of git every time.
-    pub fn git(&self) -> HashMap<String, Checkout> {
-        let mut known: HashMap<&str, Option<Checkout>> = HashMap::new();
-        let mut all = HashMap::new();
+    /// The folder of each agent, and of each window that of the pane used last in it.
+    pub fn folders(&self) -> HashMap<&str, &str> {
         let mut panes: Vec<&Pane> = self.panes.iter().filter(|p| !p.sidebar).collect();
-        // The one used last speaks for its window.
         panes.sort_by_key(|p| (!p.active, !p.last));
+        let mut folders = HashMap::new();
         for p in panes {
-            let Some(b) = known.entry(&p.folder).or_insert_with(|| checkout(p.folder.as_ref())) else { continue };
-            if !p.mark.is_empty() {
-                all.entry(p.mark.clone()).or_insert_with(|| b.clone());
+            for of in [&p.mark, &p.window].into_iter().filter(|of| !of.is_empty()) {
+                folders.entry(of.as_str()).or_insert(p.folder.as_str());
             }
-            all.entry(p.window.clone()).or_insert_with(|| b.clone());
         }
-        all
+        folders
     }
 
     pub fn attached(&self) -> bool {

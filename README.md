@@ -49,6 +49,8 @@ pane to the left of every window at least 100 columns wide:
  1 ⠹ Build the parser            window 1, its agent and what it is about
      48m today
  3   zsh                         a window without an agent
+     ⌥ fix-parser ↑2             its branch, with 2 commits not pushed
+     □ parser                    and the folder of its worktree
   ──────────────────────────
  notes  ●○
  2 ? Fix the links
@@ -66,6 +68,9 @@ show the same.
   (`+`), and any key in tmux ends it. The clock goes on where it stood.
 - After 5 minutes without input to the machine, in whatever app, the clock stands still until the next.
   A locked screen or sleep stops it at once. This is known on macOS only.
+- The git line shows where a window is not on the main branch, in the main folder and even with the remote:
+  `⌥` the branch, `↑` commits not pushed, `↓` commits of the remote that are not here, as of the last
+  `git fetch` (dwa does not fetch), `□` the folder of a worktree. Commits only: not changed files.
 - Hidden, it counts on. Without tmux nothing counts.
 
 The prefix key of tmux and `a` go to it from any pane, unless you use that key for something else.
@@ -77,6 +82,7 @@ There:
 | `x` | close that agent; a busy one at the second `x` |
 | `Space` | take a break, or go on |
 | `s` | the time by repository and the runs, by days, weeks and months |
+| `g` | hide what git says of each window, or show it (`dwa config set show-git off`) |
 | `t` | today's target |
 | `Esc` | back to the pane you came from |
 | `?` `q` | the keys; hide the sidebar |

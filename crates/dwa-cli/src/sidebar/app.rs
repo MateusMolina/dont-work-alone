@@ -1,13 +1,13 @@
 //! What one pane of the sidebar keeps, and its keys. It knows nothing of tmux:
 //! what a key does there is for its caller.
 
+use super::git::Git;
 use super::tmux::Snapshot;
 use super::view::{self, Key, Question, Row, View, Window};
-use crate::place::Checkout;
 use crate::Svc;
 use anyhow::Result;
 use dwa_core::model::AgentState;
-use dwa_core::service::Status;
+use dwa_core::service::{keys, Status};
 use dwa_core::time::Ts;
 use ratatui::crossterm::event::{KeyCode, KeyModifiers};
 use std::collections::HashMap;
@@ -16,7 +16,7 @@ use std::collections::HashMap;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Then {
     Nothing,
-    /// A break began or ended.
+    /// The other panes have something new to show.
     Tell,
     /// Go to the window of an agent.
     Go(String),
@@ -27,8 +27,6 @@ pub enum Then {
     Leave,
     Hide,
     Stats,
-    /// Show what git says of each window, or no longer.
-    Git,
 }
 
 pub struct App {
@@ -43,8 +41,9 @@ pub struct App {
     pub window: Option<String>,
     /// Where the agents in other tmux sessions are.
     pub elsewhere: HashMap<String, String>,
-    /// What is checked out where, by agent and by window; nothing while that is not shown.
-    pub git: Option<HashMap<String, Checkout>>,
+    /// Whether what git says of the windows is shown, and what it says.
+    pub shows_git: bool,
+    pub git: Git,
     /// Where the arrows moved the bar, while the person is in this pane.
     moved: Option<Key>,
     /// The agent `x` was pressed on while it was busy: once more closes it.
@@ -61,13 +60,14 @@ pub struct App {
 
 impl App {
     pub fn new(machine: String) -> App {
-        App { machine, status: None, now: 0, active: false, beside: None, windows: Vec::new(), window: None, elsewhere: HashMap::new(), git: None, moved: None, sure: None, ask: None, said: None, help: false, turn: 0, notice: None }
+        App { machine, status: None, now: 0, active: false, beside: None, windows: Vec::new(), window: None, elsewhere: HashMap::new(), shows_git: false, git: Git::default(), moved: None, sure: None, ask: None, said: None, help: false, turn: 0, notice: None }
     }
 
     /// Reads the state again.
     pub fn read(&mut self, svc: &Svc) -> Result<()> {
         self.now = svc.now();
         self.status = Some(svc.status()?);
+        self.shows_git = svc.shows_git()?;
         Ok(())
     }
 
@@ -130,7 +130,7 @@ impl App {
             windows: &self.windows,
             window: self.window.as_deref(),
             elsewhere: Some(&self.elsewhere),
-            git: self.git.as_ref(),
+            git: self.shows_git.then(|| s.folders().into_iter().filter_map(|(of, folder)| Some((of, self.git.of(folder)?))).collect()),
             here: self.bar(),
             turn: self.turn,
             asks: self.ask.as_ref().map(|answer| Question { prompt: "target for today", answer }),
@@ -201,7 +201,12 @@ impl App {
             }
             KeyCode::Char('?') => self.help = !help,
             KeyCode::Char('s') => return Then::Stats,
-            KeyCode::Char('g') => return Then::Git,
+            KeyCode::Char('g') => {
+                match svc.set_setting(keys::GIT, Some(if self.shows_git { "off" } else { "on" })) {
+                    Ok(()) => return Then::Tell,
+                    Err(e) => self.say(e.to_string(), true),
+                }
+            }
             KeyCode::Char('t') => self.ask = Some(String::new()),
             KeyCode::Char(' ') => {
                 match svc.space(&self.machine) {
@@ -244,6 +249,16 @@ mod tests {
         for rests in [true, false, true] {
             assert_eq!(app.key(&svc, KeyCode::Char(' '), KeyModifiers::NONE), Then::Tell);
             assert_eq!(svc.status().unwrap().rest.is_some(), rests);
+        }
+    }
+
+    #[test]
+    fn r_git_g_hides_it_and_shows_it() {
+        let (svc, mut app) = new(&[]);
+        for shows in [true, false, true] {
+            app.read(&svc).unwrap();
+            assert_eq!(app.shows_git, shows);
+            assert_eq!(app.key(&svc, KeyCode::Char('g'), KeyModifiers::NONE), Then::Tell);
         }
     }
 

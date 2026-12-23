@@ -56,7 +56,7 @@ pub struct View<'a> {
     /// Where the agents in other tmux sessions are.
     pub elsewhere: Option<&'a HashMap<String, String>>,
     /// What is checked out where, by agent and by window, when that is shown.
-    pub git: Option<&'a HashMap<String, Checkout>>,
+    pub git: Option<HashMap<&'a str, &'a Checkout>>,
     /// What has the bar.
     pub here: Option<Key>,
     /// Counts up while a spinner turns.
@@ -332,7 +332,7 @@ fn place(st: &Status, row: &Row, width: usize) -> Vec<Line<'static>> {
 /// repository.
 fn plain_tile(v: &View, st: &Status, w: &Window, number: &str, width: usize) -> Vec<Line<'static>> {
     let mut lines = vec![Line::styled(format!(" {number}  {}", cut(&w.name, width.saturating_sub(5 + number.len()))), DIM)];
-    if let Some(b) = v.git.and_then(|g| g.get(&w.id)) {
+    if let Some(b) = v.git.as_ref().and_then(|g| g.get(w.id.as_str())) {
         let by = " ".repeat(number.len());
         lines.extend(branch(b, width.saturating_sub(5 + number.len())).into_iter().map(|mut l| {
             l.insert(0, Span::raw(by.clone()));
@@ -384,10 +384,11 @@ fn tile(v: &View, a: &Agent, focused: bool, number: &str, width: usize) -> Vec<L
     let mut title = title.into_iter().map(|l| Span::styled(l, bold));
     let first = title.next().unwrap_or_default();
     let mut below: Vec<Vec<Span>> = title.map(|l| vec![l]).collect();
-    if let Some(git) = v.git {
-        // Of one on another machine only the branch is known that it opened with.
-        let opened = || a.branch.clone().map(|branch| Checkout { branch, ..Checkout::default() });
-        below.extend(git.get(&a.id).cloned().or_else(opened).iter().flat_map(|c| branch(c, room)));
+    if let Some(git) = &v.git {
+        // One on another machine has no folder here.
+        let opened = || a.branch.as_deref().filter(|_| a.machine != v.machine).map(Checkout::opened_with);
+        let checkout = git.get(a.id.as_str()).map(|c| (*c).clone()).or_else(opened);
+        below.extend(checkout.iter().flat_map(|c| branch(c, room)));
     }
     if let Some(st) = v.status.filter(|_| focused) {
         let secs = st.spent.iter().filter(|s| s.agent.as_ref() == Some(&a.id)).map(|s| s.secs).sum();
@@ -414,8 +415,11 @@ fn tile(v: &View, a: &Agent, focused: bool, number: &str, width: usize) -> Vec<L
 }
 
 /// A branch with what is not pushed and not pulled, and the folder of its worktree beside it, or
-/// below when it does not fit. The fonts of Terminal, Menlo, SF Mono and Fira Code have the symbols.
+/// below when it does not fit; nothing of one with nothing to say (r-git). The fonts of Terminal, Menlo, SF Mono and Fira Code have the symbols.
 fn branch(c: &Checkout, width: usize) -> Vec<Vec<Span<'static>>> {
+    if c.plain() {
+        return Vec::new();
+    }
     let sign = |s: &'static str| Span::styled(s, Style::new().fg(Color::Magenta));
     let arrows: String = [("↑", c.ahead), ("↓", c.behind)].iter().filter(|(_, n)| *n > 0).map(|(a, n)| format!(" {a}{n}")).collect();
     // A long name gives way to the arrows.
@@ -614,6 +618,29 @@ mod tests {
         let elsewhere = HashMap::from([("d".into(), "other:0".into())]);
         let l = lines(&View { windows: &windows, elsewhere: Some(&elsewhere), ..view(&st) }, 24);
         assert_eq!(l[3..11], [RULE, " dont-work-alone  ○", " 1  ✓ b-c", " 12 ✓ b-a", "      10m today", RULE, " gone", " other:0 ✓ b-d"]);
+    }
+
+    #[test]
+    fn r_git_only_what_differs_from_the_main_branch() {
+        let on = |branch: &str, main, worktree: Option<&str>, ahead, behind| Checkout { branch: branch.into(), main, worktree: worktree.map(str::to_string), ahead, behind };
+        let done = |id, home| agent(id, home, AgentState::Done);
+        let mut far = done("far", OWN);
+        (far.machine, far.branch) = ("desk".into(), Some("far-away".into()));
+        let st = status(vec![], vec![done("a", OWN), done("b", OWN), done("c", "x/web"), far]);
+        let windows = [window(0, OWN, &["a"]), window(1, OWN, &["b"]), window(2, OWN, &[]), window(3, "x/web", &["c"])];
+        let (main, fix, one) = (on("main", true, None, 0, 0), on("fix-login", false, Some("api-login"), 2, 0), on("main", true, None, 1, 0));
+        let long = on("feature/keep-the-cart-between-visits", false, None, 1, 3);
+        let git = HashMap::from([("a", &main), ("b", &fix), ("@2", &one), ("c", &long)]);
+        let titles = HashMap::from([("a", "Limits"), ("b", "Fix the login"), ("c", "Cart")]);
+        let v = View { git: Some(git), titles, windows: &windows, ..view(&st) };
+        let shown = [
+            " 0 ✓ Limits", " 1 ✓ Fix the login", "     ⌥ fix-login ↑2", "     □ api-login", " 2   zsh", "     ⌥ main ↑1", "   ✓ claude", "     ⌥ far-away", "     on desk",
+            RULE, " web", " 3 ✓ Cart", "     ⌥ feature/keep-t… ↑1 ↓3",
+        ];
+        assert_eq!(lines(&v, 24)[4..17], shown);
+        assert!(!lines(&View { git: None, ..v }, 24).concat().contains('⌥'));
+        let short = on("fix", false, Some("api"), 0, 0);
+        assert_eq!(branch(&short, 23).len(), 1, "beside it where it fits");
     }
 
     #[test]

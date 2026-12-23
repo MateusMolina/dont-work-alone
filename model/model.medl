@@ -82,6 +82,10 @@ Each rule has a case with its result, which a test checks.
     The @sidebar lists every @window of its tmux session, with its number, in their order, but those of one @repository together where the first of them is. Of other tmux sessions and synced machines it lists only the @agent|pl, and where they are.
     [:case] Windows 0 `shop-api`, 1 `shop-web`, 2 `notes`, 3 `shop-api` are listed as 0, 3, 1, 2.
 
+[:rule [#r-git]]
+    Below a @window stands where its folder is in git, when that is not the main branch, in the main folder, even with the remote: `⌥` the branch, `↑` commits not pushed, `↓` those of the remote that are not here, and `□` the folder of a worktree. `g` hides it, and shows it again.
+    [:case] You commit twice in the worktree `api-login` on the branch `fix-login`, which was never pushed: it shows `⌥ fix-login ↑2` and `□ api-login`. A window on `main` with everything pushed shows nothing.
+
 [:rule [#r-close]]
     An @agent leaves the @sidebar when it closes, and a @repository with its last @window; the time stays in that of the @day. `x` closes an @agent, a busy one only at the second `x`, and nothing else.
     [:case] The only agent of `handbook` closes after 50 minutes of focus: `handbook` keeps its circles and a grey line for the shell, until that is closed too.
@@ -117,6 +121,7 @@ Each rule has a case with its result, which a test checks.
 - **Not counted:** on a tmux server started anew, what comes before the first agent opens or you run `dwa`: dwa changes no file of tmux that would start it earlier.
 - **Can be lost:** what is typed at the moment a break starts.
 - **Not known:** what agents on a server do that is reached over ssh.
-- **Off by a little:** a `cd` or a moved window shows after about 4 seconds; another machine, after about a minute.
+- **Known to git only since the last fetch:** what `↓` counts. dwa does not fetch. Changed files that are not committed are not shown.
+- **Off by a little:** a `cd`, a commit or a moved window shows after about 4 seconds; another machine, after about a minute.
 - **Not tried yet:** a real sleep of the machine, `x` on a real Claude Code or agy.
 - **Only on macOS:** noticing that you are away. In psmux on Windows the sidebar draws nothing.

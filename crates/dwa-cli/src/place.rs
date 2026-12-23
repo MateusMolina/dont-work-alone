@@ -74,6 +74,8 @@ pub fn branch_of(dir: &Path) -> Option<String> {
 pub struct Checkout {
     /// The branch, or the commit without one.
     pub branch: String,
+    /// Whether that is the main branch of the repository.
+    pub main: bool,
     /// The folder, when it is a linked worktree.
     pub worktree: Option<String>,
     /// Commits that are not pushed, and those of the remote that are not here, as far as the last
@@ -82,6 +84,23 @@ pub struct Checkout {
     pub behind: u32,
 }
 
+impl Checkout {
+    /// What is known of an agent on another machine: the branch it opened with.
+    pub fn opened_with(branch: &str) -> Checkout {
+        Checkout { branch: branch.into(), main: usual_main(branch), ..Checkout::default() }
+    }
+
+    /// Whether there is nothing to say of it: the main branch, in the main folder, as the remote has it.
+    pub fn plain(&self) -> bool {
+        self.main && self.worktree.is_none() && self.ahead == 0 && self.behind == 0
+    }
+}
+
+fn usual_main(branch: &str) -> bool {
+    matches!(branch, "main" | "master")
+}
+
+/// What is checked out in `dir`, or `None` outside a git repository and before a first commit on no branch.
 pub fn checkout(dir: &Path) -> Option<Checkout> {
     let dirs = git(dir, &["rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir", "--show-toplevel"])?;
     let [own, common, root] = dirs.lines().collect::<Vec<_>>()[..] else { return None };
@@ -96,7 +115,12 @@ pub fn checkout(dir: &Path) -> Option<Checkout> {
         }
         None => (0, 0),
     };
-    Some(Checkout { branch, worktree, ahead, behind })
+    // The one a clone has checked out first, where git knows it.
+    let main = match git(dir, &["symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD"]) {
+        Some(head) => head.strip_prefix("origin/") == Some(&branch),
+        None => usual_main(&branch),
+    };
+    Some(Checkout { branch, main, worktree, ahead, behind })
 }
 
 /// Where an agent is that reports from `folder`, or from the working directory.
@@ -135,6 +159,44 @@ mod tests {
         let resolved = existing_folder(&sub.to_string_lossy()).unwrap();
         assert!(resolved.is_absolute());
         assert!(!clean(resolved).starts_with(r"\\?\"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn what_is_checked_out() {
+        let root = std::env::temp_dir().join(format!("dwa-checkout-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("plain")).unwrap();
+        let run = |dir: &str, args: &[&str]| {
+            let set = ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"];
+            assert!(Command::new("git").arg("-C").arg(root.join(dir)).args(set).args(args).output().unwrap().status.success(), "{args:?}");
+        };
+        let commit = |dir: &str, what: &str| run(dir, &["commit", "-q", "--allow-empty", "-m", what]);
+        let at = |dir: &str| checkout(&root.join(dir));
+        let is = |branch: &str, main, worktree: Option<&str>, ahead, behind| Some(Checkout { branch: branch.into(), main, worktree: worktree.map(str::to_string), ahead, behind });
+        assert_eq!(at("plain"), None);
+        run("", &["init", "-q", "-b", "main", "own"]);
+        assert_eq!(at("own"), is("main", true, None, 0, 0), "before the first commit");
+        commit("own", "1");
+        assert_eq!(at("own"), is("main", true, None, 0, 0), "without a remote nothing counts as not pushed");
+        // The main branch is the one the remote has as such, whatever its name.
+        run("own", &["branch", "-m", "trunk"]);
+        run("", &["clone", "-q", "own", "clone"]);
+        assert!(at("clone").unwrap().plain());
+        commit("own", "2");
+        commit("clone", "3");
+        commit("clone", "4");
+        assert_eq!(at("clone"), is("trunk", true, None, 2, 0), "as far as the last fetch knows");
+        run("clone", &["fetch", "-q"]);
+        assert_eq!(at("clone"), is("trunk", true, None, 2, 1));
+        // A branch that was never pushed, in a worktree.
+        run("clone", &["worktree", "add", "-q", "-b", "fix", "../tree", "origin/trunk", "--no-track"]);
+        assert_eq!(at("tree"), is("fix", false, Some("tree"), 0, 0));
+        commit("tree", "5");
+        std::fs::create_dir_all(root.join("tree/sub")).unwrap();
+        assert_eq!(at("tree/sub"), is("fix", false, Some("tree"), 1, 0));
+        run("tree", &["checkout", "-q", "--detach"]);
+        assert!(at("tree").unwrap().branch.starts_with("commit "));
         let _ = std::fs::remove_dir_all(&root);
     }
 

@@ -19,8 +19,9 @@ pub mod keys {
     pub const DAY_START: &str = "day-start";
     /// Full circles a day should have (set by `dwa target`).
     pub const TARGET: &str = "target";
-    /// The settings that hold a whole number.
-    pub const USER: &[&str] = &[CIRCLE, BREAK, DAY_START];
+    /// Whether the sidebar shows what git says of each window: `on` or `off`.
+    pub const GIT: &str = "show-git";
+    pub const USER: &[&str] = &[CIRCLE, BREAK, DAY_START, GIT];
     pub const CLAUDE: &str = "claude";
     pub const AGY: &str = "agy";
 
@@ -30,6 +31,7 @@ pub mod keys {
             BREAK => Some("10"),
             DAY_START => Some("4"),
             TARGET => Some("8"),
+            GIT => Some("on"),
             "agent.claude.resume" => Some("claude --resume {id}"),
             "agent.agy.resume" => Some("agy --conversation {id}"),
             _ => None,
@@ -222,6 +224,10 @@ impl<S: Store> Service<S> {
                 value.map(str::to_string)
             }
             _ if !keys::USER.contains(&key) => return Err(Self::unknown(key)),
+            Some(v) if key == keys::GIT => match v.trim() {
+                v @ ("on" | "off") => Some(v.to_string()),
+                _ => return Err(Error::invalid(format!("{key} is on or off, not '{v}'"))),
+            },
             Some(v) => {
                 let n: u32 = v.trim().parse().map_err(|_| Error::invalid(format!("{key} must be a whole number, not '{v}'")))?;
                 match key {
@@ -240,6 +246,10 @@ impl<S: Store> Service<S> {
         let v = self.store.setting(key)?;
         let default = keys::default_of(key).unwrap_or("0");
         Ok(v.and_then(|v| v.parse().ok()).unwrap_or_else(|| default.parse().unwrap_or(0)))
+    }
+
+    pub fn shows_git(&self) -> Result<bool> {
+        Ok(self.store.setting(keys::GIT)?.as_deref() != Some("off"))
     }
 
     /// The seconds in a circle.

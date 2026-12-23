@@ -3,6 +3,7 @@
 
 mod app;
 mod away;
+mod git;
 mod layout;
 pub mod notice;
 mod splash;
@@ -159,13 +160,6 @@ fn nudged() -> Option<SystemTime> {
     std::fs::metadata(tmux::dir().ok()?.join("nudge")).ok()?.modified().ok()
 }
 
-/// Prototype: this file stands for the setting.
-const NO_GIT: &str = "no-git";
-
-fn git_shown() -> bool {
-    tmux::dir().is_ok_and(|d| !d.join(NO_GIT).exists())
-}
-
 fn me() -> String {
     env_nonempty("TMUX_PANE").unwrap_or_default()
 }
@@ -228,6 +222,9 @@ impl Pane {
             }
             let turns = self.seen() && self.app.turns();
             if self.seen() {
+                if self.app.shows_git {
+                    self.app.git.look(self.snapshot.folders().into_iter().map(|(_, folder)| folder).collect());
+                }
                 if turns {
                     self.app.turn = self.app.turn.wrapping_add(1);
                 }
@@ -280,9 +277,6 @@ impl Pane {
                 let places = &mut self.places;
                 self.app.windows = s.windows(&me, |folder| places.entry(folder.to_string()).or_insert_with(|| place::home(folder)).clone());
                 self.app.elsewhere = s.elsewhere(&me);
-                if s.pane(&me).is_none_or(|p| p.seen) {
-                    self.app.git = git_shown().then(|| s.git());
-                }
                 self.app.window = s.pane(&me).map(|p| p.window.clone());
                 self.snapshot = s;
             }
@@ -320,13 +314,6 @@ impl Pane {
             Then::Nothing => {}
             Then::Leave => tmux::leave(&me()),
             Then::Tell => tmux::nudge(),
-            Then::Git => {
-                if let Ok(d) = tmux::dir() {
-                    let off = d.join(NO_GIT);
-                    let _ = if git_shown() { std::fs::write(off, "") } else { std::fs::remove_file(off) };
-                }
-                tmux::nudge();
-            }
             Then::Stats => {
                 if let Err(e) = tmux::stats() {
                     self.app.say(format!("{e:#}"), true);

@@ -217,8 +217,9 @@ fn an_empty_day_and_the_settings() {
     let st = m.json(&["status", "--json"]);
     assert_eq!((&st["day"]["target"], &st["clock"]["of"]), (&json!(3), &json!(3000)));
     m.dwa(&["status"]).has(&["00:00 / 50 · standing still · 0/3"]);
+    m.dwa(&["config", "set", "show-git", "off"]).has(&["show-git = off"]);
     m.dwa(&["config", "unset", "circle-length"]).has(&["45 (default)"]);
-    for bad in [["config", "set", "circle-length", "0"], ["config", "set", "day-start", "24"], ["config", "set", "break-length", "x"], ["config", "set", "goal", "1"]] {
+    for bad in [["config", "set", "circle-length", "0"], ["config", "set", "day-start", "24"], ["config", "set", "break-length", "x"], ["config", "set", "show-git", "1"], ["config", "set", "goal", "1"]] {
         m.dwa(&bad).fails();
     }
     m.dwa(&["target", "many"]).fails();
