@@ -528,6 +528,25 @@ impl<S: Store> Service<S> {
         })
     }
 
+    /// The session without an agent that the time spent in a repository, or without one in a
+    /// folder, belongs to: a new one when there is none. It does not get the focus here.
+    pub fn place_session(&self, project: Option<String>, folder: Option<String>, branch: Option<String>) -> Result<Session> {
+        let find = || -> Result<Option<Session>> {
+            let there = |s: &Session| s.agent_session.is_none() && s.project == project && (project.is_some() || s.folder == folder);
+            Ok(self.store.active_sessions()?.into_iter().find(there))
+        };
+        if let Some(s) = find()? {
+            return Ok(s);
+        }
+        self.command(|| {
+            if let Some(s) = find()? {
+                return Ok(s);
+            }
+            let new = NewSession { project: project.clone(), task: None, folder: folder.clone(), branch: branch.clone(), goal: None, agent_session: None };
+            self.store.add_session(&new, self.now())
+        })
+    }
+
     /// `dwa focus <id>`: @session/focus-give
     pub fn focus_on(&self, id: Id) -> Result<Session> {
         self.command(|| {

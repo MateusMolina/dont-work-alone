@@ -11,6 +11,7 @@ mod tmux;
 mod view;
 
 use crate::mux::env_nonempty;
+use crate::place::{self, Place};
 use crate::sync::lock::{self, Lock};
 use crate::sync::Live;
 use crate::{cmd, notify, paths, programs, update, Svc};
@@ -21,6 +22,7 @@ use dwa_core::model::{AgentState, Id};
 use dwa_core::service::Report;
 use ratatui::crossterm::event::{self, Event, KeyEventKind};
 use ratatui::DefaultTerminal;
+use std::collections::HashMap;
 use std::time::{Duration, Instant, SystemTime};
 use tmux::Snapshot;
 
@@ -190,14 +192,22 @@ struct Pane {
     renewed: String,
     /// When a release was last looked for, or found not to be due.
     looked: Option<Instant>,
-    /// The agent session of this window while it is looked at.
-    here: Option<String>,
+    /// This window while it is looked at, and the session its time belongs to.
+    here: Option<(String, Id)>,
+    /// Where the folders of the windows belong, as git told.
+    places: HashMap<String, Place>,
+}
+
+/// Where a folder belongs: to its repository, or to itself.
+fn belongs(folder: &str) -> Place {
+    let itself = || Place { folder: Some(folder.to_string()), project: None, branch: None };
+    place::resolve(Some(folder.to_string()), None).unwrap_or_else(|_| itself())
 }
 
 impl Pane {
     fn open() -> Result<Pane> {
         let app = App::new(crate::sync::machine());
-        Ok(Pane { svc: programs::open()?, app, snapshot: Snapshot::default(), lead: None, asked: None, nudge: None, renewed: tmux::renewed(), looked: None, here: None })
+        Ok(Pane { svc: programs::open()?, app, snapshot: Snapshot::default(), lead: None, asked: None, nudge: None, renewed: tmux::renewed(), looked: None, here: None, places: HashMap::new() })
     }
 
     fn seen(&self) -> bool {
@@ -272,14 +282,12 @@ impl Pane {
             Ok(s) => {
                 let me = me();
                 self.app.at(s.pane(&me).is_some_and(|p| p.active), s.mark_beside(&me));
-                self.app.windows = s.windows(&me);
-                let here = s.pane(&me).filter(|p| p.seen).and_then(|_| s.mark_beside(&me)).map(str::to_string);
+                let places = &mut self.places;
+                self.app.windows = s.windows(&me, |folder| places.entry(folder.to_string()).or_insert_with(|| belongs(folder)).clone());
+                self.app.window = s.pane(&me).map(|p| p.window.clone());
                 self.snapshot = s;
-                if here != self.here {
-                    self.here = here;
-                    if let Err(e) = self.follow() {
-                        self.app.say(format!("{e:#}"), true);
-                    }
+                if let Err(e) = self.follow() {
+                    self.app.say(format!("{e:#}"), true);
                 }
             }
             Err(_) => return false,
@@ -287,17 +295,33 @@ impl Pane {
         true
     }
 
-    /// The session of the window that is looked at has the focus. While none has it, as before
+    /// The session of the window that is looked at has the focus: that of its agent, or without
+    /// one that of the place. While none has it, as before
     /// the first prompt of the day, looking gives it to none: a prompt does, and starts the clock.
     fn follow(&mut self) -> Result<()> {
-        let Some(here) = &self.here else { return Ok(()) };
-        let session = self.svc.session_of(here)?.filter(|s| s.is_active());
-        let focus = self.svc.focus()?.map(|f| f.session.id);
-        if let (Some(s), Some(had)) = (session, focus) {
-            if s.id != had {
-                self.svc.focus_on(s.id)?;
-                self.app.read(&self.svc)?;
+        let me = me();
+        let window = self.app.windows.iter().find(|w| Some(&w.id) == self.app.window.as_ref());
+        let Some(window) = window.filter(|_| self.snapshot.pane(&me).is_some_and(|p| p.seen)) else {
+            self.here = None;
+            return Ok(());
+        };
+        let agent = match self.snapshot.mark_beside(&me) {
+            Some(mark) => self.svc.session_of(mark)?.filter(|s| s.is_active()),
+            None => None,
+        };
+        // That of the place is there before it is needed: the clock goes on when the agent closes.
+        let Place { project, folder, branch } = window.place.clone();
+        let plain = self.svc.place_session(project, folder, branch)?;
+        let here = Some((window.id.clone(), agent.unwrap_or(plain).id));
+        if here != self.here {
+            self.here = here;
+            let had = self.svc.focus()?.map(|f| f.session.id);
+            if let (Some((_, id)), Some(had)) = (&self.here, had) {
+                if *id != had {
+                    self.svc.focus_on(*id)?;
+                }
             }
+            self.app.read(&self.svc)?;
         }
         self.svc.look_away();
         Ok(())
@@ -420,6 +444,10 @@ impl Pane {
                 }
                 tmux::nudge();
             }
+            Then::Window(id) => match tmux::select(&id) {
+                Ok(()) => tmux::leave(&me()),
+                Err(e) => self.app.say(format!("{e:#}"), true),
+            },
             Then::Go(id) => {
                 match cmd::go(&self.svc, Some(id)) {
                     // The next time this window is looked at, its own pane is the active one.

@@ -10,10 +10,12 @@
 //! licence; see THIRD_PARTY_LICENSES.
 
 use super::layout;
+use super::view::Window;
+use crate::place::Place;
 use crate::mux::{env_nonempty, self_command_path, tmux, MARK};
 use crate::sync::lock::{self, Lock};
 use anyhow::{Context, Result};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 /// The width of the sidebar, and of the narrowest window that has one.
@@ -155,6 +157,11 @@ fn agent_among(ps: &str, kind: &str) -> Option<String> {
         let runs = words.take(2).any(|w| w.rsplit('/').next().is_some_and(|name| name.contains(kind)));
         (stat.contains('+') && runs).then(|| pid.to_string())
     })
+}
+
+/// Goes to a window of this tmux session.
+pub fn select(window: &str) -> Result<()> {
+    tmux(&["select-window", "-t", window]).map(|_| ())
 }
 
 /// The clients that show something, by name.
@@ -394,6 +401,9 @@ pub struct Pane {
     /// The agent session it is marked with, or nothing.
     pub mark: String,
     pub icon: String,
+    /// The name of its window, or the program in it when tmux names the window itself.
+    pub name: String,
+    pub folder: String,
     pub title: String,
 }
 
@@ -423,11 +433,22 @@ impl Snapshot {
         marked.min_by_key(|p| (!p.active, !p.last)).map(|p| p.mark.as_str())
     }
 
-    /// The agent sessions in the tmux session of the pane `id`, and the number of their window.
-    pub fn windows(&self, id: &str) -> HashMap<String, u32> {
-        let Some((own, _)) = self.pane(id).and_then(|p| p.numbers.first()) else { return HashMap::new() };
-        let marked = self.panes.iter().filter(|p| !p.mark.is_empty());
-        marked.filter_map(|p| Some((p.mark.clone(), p.numbers.iter().find(|(s, _)| s == own)?.1))).collect()
+    /// The windows of the tmux session of the pane `id`, by their numbers; `place` tells where a
+    /// folder belongs.
+    pub fn windows(&self, id: &str, mut place: impl FnMut(&str) -> Place) -> Vec<Window> {
+        let Some((own, _)) = self.pane(id).and_then(|p| p.numbers.first()) else { return Vec::new() };
+        let mut windows: BTreeMap<u32, Vec<&Pane>> = BTreeMap::new();
+        for p in self.panes.iter().filter(|p| !p.sidebar) {
+            if let Some((_, n)) = p.numbers.iter().find(|(s, _)| s == own) {
+                windows.entry(*n).or_default().push(p);
+            }
+        }
+        let window = |(number, panes): (u32, Vec<&Pane>)| {
+            let main = panes.iter().min_by_key(|p| (!p.active, !p.last))?;
+            let marks = panes.iter().filter(|p| !p.mark.is_empty()).map(|p| p.mark.clone()).collect();
+            Some(Window { id: main.window.clone(), number, marks, name: main.name.clone(), place: place(&main.folder) })
+        };
+        windows.into_iter().filter_map(window).collect()
     }
 
     pub fn attached(&self) -> bool {
@@ -438,7 +459,7 @@ impl Snapshot {
 /// Reads it in one call of tmux.
 pub fn snapshot() -> Result<Snapshot> {
     let format = format!(
-        "#{{pane_id}}\t#{{window_id}}\t#{{session_id}} #{{window_index}}\t#{{window_active}}\t#{{?pane_active,active,#{{?pane_last,last,}}}}\t#{{session_attached}}\t#{{{PANE}}}\t#{{window_zoomed_flag}}\t#{{{MARK}}}\t#{{{ICON}}}\t#{{?#{{==:#{{pane_title}},#{{host}}}},,#{{pane_title}}}}"
+        "#{{pane_id}}\t#{{window_id}}\t#{{session_id}} #{{window_index}}\t#{{window_active}}\t#{{?pane_active,active,#{{?pane_last,last,}}}}\t#{{session_attached}}\t#{{{PANE}}}\t#{{window_zoomed_flag}}\t#{{{MARK}}}\t#{{{ICON}}}\t#{{?automatic-rename,#{{pane_current_command}},#{{window_name}}}}\t#{{pane_current_path}}\t#{{?#{{==:#{{pane_title}},#{{host}}}},,#{{pane_title}}}}"
     );
     let key = format!("prefix #{{?{BOUND},#{{prefix}},}}");
     let out = tmux(&["show-options", "-sqv", STATE, ";", "display-message", "-p", &key, ";", "list-panes", "-a", "-F", &format])?;
@@ -448,8 +469,8 @@ pub fn snapshot() -> Result<Snapshot> {
 fn parse_snapshot(out: &str) -> Snapshot {
     let mut s = Snapshot::default();
     for line in out.lines() {
-        let f: Vec<&str> = line.splitn(11, '\t').collect();
-        let [id, window, number, current, turn, clients, sidebar, zoomed, mark, icon, title] = f[..] else {
+        let f: Vec<&str> = line.splitn(13, '\t').collect();
+        let [id, window, number, current, turn, clients, sidebar, zoomed, mark, icon, name, folder, title] = f[..] else {
             s.shown |= line == "shown";
             if let Some(key) = line.strip_prefix("prefix ") {
                 s.prefix = key.trim().to_string();
@@ -478,6 +499,8 @@ fn parse_snapshot(out: &str) -> Snapshot {
             zoomed: zoomed == "1",
             mark: mark.into(),
             icon: icon.into(),
+            name: name.into(),
+            folder: folder.into(),
             title: title.into(),
         });
     }
@@ -684,7 +707,7 @@ mod tests {
     #[test]
     fn a_snapshot_joins_a_window_shown_in_two_sessions() {
         let row = |id: &str, window: &str, number: &str, current: u8, clients: u8, sidebar: &str| {
-            format!("{id}\t{window}\t{number}\t{current}\tactive\t{clients}\t{sidebar}\t0\tm-{id}\t\ta\ttitle")
+            format!("{id}\t{window}\t{number}\t{current}\tactive\t{clients}\t{sidebar}\t0\tm-{id}\t\tn-{id}\t/x\ta\ttitle")
         };
         let s = parse_snapshot(&["shown".into(), "prefix C-b".into(), row("%1", "@1", "$0 4", 1, 0, ""), row("%1", "@1", "$1 7", 0, 1, ""), row("%2", "@2", "$1 2", 1, 1, "1"), row("%3", "@3", "$2 0", 1, 0, "")].join("\n"));
         assert_eq!(s.prefix, "C-b");
@@ -693,8 +716,11 @@ mod tests {
         assert!(!p.seen && p.attached && !p.sidebar);
         assert_eq!((p.mark.as_str(), p.title.as_str()), ("m-%1", "a\ttitle"));
         assert!(s.pane("%2").unwrap().seen);
-        let of = |id, mark: &str| s.windows(id).get(mark).copied();
-        assert_eq!((of("%2", "m-%1"), of("%1", "m-%1"), of("%2", "m-%3")), (Some(7), Some(4), None), "as its own tmux session numbers it");
+        let of = |id| -> Vec<(u32, String)> {
+            let place = |f: &str| Place { folder: Some(f.into()), project: None, branch: None };
+            s.windows(id, place).into_iter().map(|w| (w.number, w.name)).collect()
+        };
+        assert_eq!((of("%2"), of("%1")), (vec![(7, "n-%1".into())], vec![(4, "n-%1".into())]), "as its own tmux session numbers them");
         assert!(!parse_snapshot("hidden").shown);
     }
 }
