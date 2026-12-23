@@ -9,7 +9,7 @@
 mod db;
 mod engine;
 mod git;
-mod lock;
+pub mod lock;
 mod merge;
 
 use crate::paths::{self, Location, Source};
@@ -20,6 +20,10 @@ pub use engine::Keep;
 use engine::{Outcome, Syncer};
 use merge::Report;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime};
+
 /// This machine's name (@sync/machine-name), kept in the config file (`dwa.conf`).
 pub const MACHINE_KEY: &str = "machine";
 
@@ -122,6 +126,86 @@ fn notes(r: &Report) -> Vec<String> {
         out.push("a session had the focus, or a unit or a pause was open, on each of two machines: the earlier one ended when the later one started".into());
     }
     out
+}
+
+// ------------------------------------------------------------------ beside the sidebar
+
+/// A change here is looked for this often, and goes out at once: within 15 s with the sync
+/// itself (@sidebar/sidebar-syncs).
+const LOCAL_EVERY: Duration = Duration::from_secs(8);
+/// ...and the repo's this often: at least once a minute, the sync itself included.
+const REMOTE_EVERY: Duration = Duration::from_secs(50);
+
+/// Syncs in a thread of its own until it is dropped, so that no key waits for it
+/// (@sidebar/sidebar-syncs). One sidebar pane of all has it.
+pub struct Live {
+    stop: Arc<AtomicBool>,
+    /// What the last merges did that the person should know, or why syncing fails.
+    said: Arc<Mutex<Option<String>>>,
+}
+
+impl Live {
+    /// `None` when this machine has no sync repository.
+    pub fn start(loc: &Location) -> Option<Live> {
+        if !enabled(loc) {
+            return None;
+        }
+        let live = Live { stop: Arc::default(), said: Arc::default() };
+        let (loc, stop, said) = (loc.clone(), live.stop.clone(), live.said.clone());
+        std::thread::spawn(move || work(&loc, &stop, &said));
+        Some(live)
+    }
+
+    /// What there is to say since it was last asked.
+    pub fn said(&self) -> Option<String> {
+        self.said.lock().unwrap_or_else(|e| e.into_inner()).take()
+    }
+}
+
+impl Drop for Live {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
+
+fn work(loc: &Location, stop: &AtomicBool, said: &Mutex<Option<String>>) {
+    let s = syncer(loc);
+    // When the database was last written: whether it is worth reading.
+    let wal = loc.db.with_extension("db-wal");
+    let written = || [&loc.db, &wal].map(|p| std::fs::metadata(p).and_then(|m| m.modified()).ok());
+    // What it held then but for agent states, which change too often to be sent each time.
+    let holds = || db::hash_but_agent_states(&loc.db).ok().flatten();
+    let (mut seen, mut held, mut trouble) = (None, None, None);
+    let (mut looked, mut synced) = (Instant::now(), None::<SystemTime>);
+    while !stop.load(Ordering::Relaxed) {
+        // The wall clock, which goes on while the machine sleeps.
+        let mut due = synced.is_none_or(|t| t.elapsed().map_or(true, |e| e >= REMOTE_EVERY));
+        if due || looked.elapsed() >= LOCAL_EVERY {
+            looked = Instant::now();
+            let now = written();
+            if seen.as_ref() != Some(&now) {
+                seen = Some(now);
+                let holds = holds();
+                due |= holds != held;
+                held = holds;
+            }
+        }
+        if due {
+            let (say, failed) = match s.sync() {
+                Ok(Outcome::Synced { merged, .. }) => (merged.map(|r| notes(&r)).filter(|n| !n.is_empty()).map(|n| n.join("; ")), None),
+                Ok(Outcome::Offline(_)) => (None, Some("sync: offline".to_string())),
+                Err(e) => (None, Some(format!("sync: {e:#}"))),
+            };
+            // The same trouble is said once.
+            let say = say.or_else(|| failed.clone().filter(|_| failed != trouble));
+            trouble = failed;
+            if say.is_some() {
+                *said.lock().unwrap_or_else(|e| e.into_inner()) = say;
+            }
+            synced = Some(SystemTime::now());
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
 }
 
 // ------------------------------------------------------------------ around a command

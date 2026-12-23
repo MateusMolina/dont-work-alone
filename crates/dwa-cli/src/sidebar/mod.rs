@@ -1,0 +1,256 @@
+//! The sidebar (spec/sidebar.medl): a narrow pane at the left of the windows of tmux.
+//!
+//! No daemon: each pane reads the state itself, and what must be done once however many panes
+//! there are, the alert, the sync and the icons, is done by the one that holds a lock.
+
+mod app;
+mod layout;
+mod tmux;
+mod view;
+
+use crate::mux::env_nonempty;
+use crate::sync::lock::{self, Lock};
+use crate::sync::Live;
+use crate::{cmd, notify, paths, Svc};
+use anyhow::{bail, Result};
+use app::{App, Then};
+use clap::Subcommand;
+use dwa_core::model::AgentState;
+use ratatui::crossterm::event::{self, Event, KeyEventKind};
+use ratatui::DefaultTerminal;
+use std::time::{Duration, Instant, SystemTime};
+use tmux::Snapshot;
+
+/// A pane that is seen reads the state this often, and one that is not, or tmux, less: within
+/// the 5 seconds of @dwa/state-live and @sidebar/sidebar-alone.
+const TICK: Duration = Duration::from_secs(1);
+const SLOW: Duration = Duration::from_secs(4);
+const TURN: Duration = Duration::from_millis(120);
+
+#[derive(Subcommand)]
+pub enum SidebarCmd {
+    /// What a pane of it runs
+    Run,
+    /// Put it where it is missing, and take it away where it must not be
+    Place,
+    /// Show it, unless it was hidden
+    Auto,
+    Hide,
+}
+
+/// But for the pane itself, tmux runs these in the background and would show what they say in
+/// the middle of the person's work: they fail in silence, and the next one sets things right.
+pub fn command(what: SidebarCmd) -> Result<()> {
+    if !in_tmux() {
+        bail!("not in tmux");
+    }
+    match what {
+        SidebarCmd::Run => run(),
+        SidebarCmd::Place => drop(tmux::place()),
+        SidebarCmd::Auto => drop(tmux::show(true)),
+        SidebarCmd::Hide => drop(tmux::hide()),
+    }
+    Ok(())
+}
+
+pub fn in_tmux() -> bool {
+    env_nonempty("TMUX").is_some()
+}
+
+/// @sidebar/sidebar-toggle
+pub fn toggle() -> Result<()> {
+    if tmux::shown()? {
+        tmux::hide()
+    } else {
+        tmux::show(false)
+    }
+}
+
+/// @sidebar/sidebar-auto: the agent does not wait for it. Without `TMUX`, tmux would pick a
+/// server that is not that of the pane.
+pub fn auto() {
+    if in_tmux() && env_nonempty("TMUX_PANE").is_some() {
+        let _ = tmux::have_run("auto");
+    }
+}
+
+/// Runs until the sidebar is hidden or nothing else is left in the window. Whatever fails, the
+/// pane stays: closed, it would only be put back.
+fn run() {
+    let mut terminal = ratatui::init();
+    std::panic::set_hook(Box::new(|_| {}));
+    loop {
+        let turn = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| Pane::open()?.run(&mut terminal)));
+        let why = match turn {
+            Ok(Ok(())) => break,
+            Ok(Err(e)) => format!("dwa: {e:#}"),
+            Err(_) => "dwa: the sidebar failed".into(),
+        };
+        let shown = view::View { said: Some((&why, true)), ..view::View::default() };
+        let _ = terminal.draw(|f| view::draw(f, &shown));
+        std::thread::sleep(SLOW);
+        if tmux::snapshot().is_ok_and(|s| over(&s)) {
+            break;
+        }
+    }
+    ratatui::restore();
+}
+
+fn me() -> String {
+    env_nonempty("TMUX_PANE").unwrap_or_default()
+}
+
+/// Whether this pane has nothing left to be there for: no other pane (@sidebar/sidebar-alone),
+/// or a sidebar hidden while its window was zoomed.
+fn over(s: &Snapshot) -> bool {
+    if s.alone(&me()) {
+        return true;
+    }
+    if !s.shown && s.pane(&me()).is_some_and(|p| p.sidebar && !p.zoomed) {
+        // The others get their room back with it.
+        let _ = tmux::place();
+        return true;
+    }
+    false
+}
+
+/// What the one pane that holds the lock does for all.
+struct Lead {
+    _lock: Lock,
+    sync: Option<Live>,
+}
+
+struct Pane {
+    svc: Svc,
+    app: App,
+    snapshot: Snapshot,
+    lead: Option<Lead>,
+    /// When tmux was last asked, and the nudge it was asked after.
+    asked: Option<Instant>,
+    nudge: Option<SystemTime>,
+}
+
+impl Pane {
+    fn open() -> Result<Pane> {
+        let app = App::new(crate::sync::machine());
+        Ok(Pane { svc: crate::open()?, app, snapshot: Snapshot::default(), lead: None, asked: None, nudge: None })
+    }
+
+    fn seen(&self) -> bool {
+        self.snapshot.pane(&me()).is_none_or(|p| p.seen)
+    }
+
+    fn run(&mut self, terminal: &mut DefaultTerminal) -> Result<()> {
+        let mut read: Option<Instant> = None;
+        loop {
+            if self.ask_tmux() && over(&self.snapshot) {
+                return Ok(());
+            }
+            self.take_lead();
+            let every = if self.seen() || self.lead.is_some() { TICK } else { SLOW };
+            if read.is_none_or(|t| t.elapsed() >= every) {
+                read = Some(Instant::now());
+                self.app.read(&self.svc)?;
+                self.lead()?;
+            }
+            let turns = self.seen() && self.app.turns();
+            if self.seen() {
+                if turns {
+                    self.app.turn = self.app.turn.wrapping_add(1);
+                }
+                terminal.draw(|f| view::draw(f, &self.app.view(&self.snapshot)))?;
+            }
+            if event::poll(if turns { TURN } else { TICK })? {
+                // Every key that waits is taken before the next drawing.
+                while event::poll(Duration::ZERO)? {
+                    if let Event::Key(k) = event::read()? {
+                        if k.kind != KeyEventKind::Release {
+                            self.key(k.code, k.modifiers);
+                            read = None;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Looks at tmux when `place` ran, and now and then. Whether it did.
+    fn ask_tmux(&mut self) -> bool {
+        let nudge = tmux::dir().ok().and_then(|d| std::fs::metadata(d.join("nudge")).ok()?.modified().ok());
+        if nudge == self.nudge && self.asked.is_some_and(|t| t.elapsed() < SLOW) {
+            return false;
+        }
+        (self.nudge, self.asked) = (nudge, Some(Instant::now()));
+        match tmux::snapshot() {
+            Ok(s) => self.snapshot = s,
+            Err(_) => return false,
+        }
+        true
+    }
+
+    /// Takes the lock when no other pane of this server has it.
+    fn take_lead(&mut self) {
+        if self.lead.is_none() {
+            let lock = tmux::dir().ok().and_then(|d| lock::try_exclusive(&d.join(tmux::lead_file())));
+            self.lead = lock.map(|l| Lead { _lock: l, sync: None });
+        }
+    }
+
+    fn lead(&mut self) -> Result<()> {
+        let Some(lead) = &mut self.lead else { return Ok(()) };
+        // @sidebar/sidebar-due-alert
+        if self.snapshot.shown {
+            if let Some((s, u)) = self.svc.take_due_alert()? {
+                notify::alert("Time for a break", &format!("{} minutes on {}", u.length / 60, s.title()));
+            }
+        }
+        // @sidebar/sidebar-syncs
+        if !self.snapshot.attached() {
+            lead.sync = None;
+        } else if lead.sync.is_none() {
+            lead.sync = Live::start(&paths::location()?);
+        }
+        if let Some(said) = lead.sync.as_ref().and_then(Live::said) {
+            self.app.say(said, false);
+        }
+        self.icons()
+    }
+
+    /// @sidebar/window-icon
+    fn icons(&mut self) -> Result<()> {
+        let Some(st) = self.app.status() else { return Ok(()) };
+        let focus = st.focus.as_ref().and_then(|f| f.agent.as_ref()).map(|a| a.id.clone());
+        let resting = view::resting(st);
+        for p in self.snapshot.panes.iter_mut().filter(|p| !p.sidebar) {
+            let hidden = !self.snapshot.shown || p.mark.is_empty() || resting && focus.as_deref() != Some(&p.mark);
+            let state: Option<AgentState> = if hidden { None } else { self.svc.agent(&p.mark)?.map(|a| a.state) };
+            let icon = state.map(|s| format!("{} ", view::state_icon(Some(s)))).unwrap_or_default();
+            if icon != p.icon {
+                tmux::set_icon(&p.id, &icon);
+                p.icon = icon;
+            }
+        }
+        self.svc.look_away();
+        Ok(())
+    }
+
+    fn key(&mut self, code: event::KeyCode, mods: event::KeyModifiers) {
+        match self.app.key(&self.svc, code, mods) {
+            Then::Nothing => {}
+            Then::Go(id) => {
+                match cmd::go(&self.svc, Some(id)) {
+                    // The next time this window is looked at, its own pane is the active one.
+                    Ok(_) => tmux::leave(&me()),
+                    Err(e) => self.app.say(format!("{e:#}"), true),
+                }
+                self.svc.look_away();
+            }
+            // Not by this process, which ends with its pane.
+            Then::Hide => {
+                if let Err(e) = tmux::have_run("hide") {
+                    self.app.say(format!("{e:#}"), true);
+                }
+            }
+        }
+    }
+}

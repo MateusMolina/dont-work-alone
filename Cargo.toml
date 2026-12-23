@@ -18,4 +18,5 @@ rusqlite = { version = "0.32.1", features = ["bundled"] }
 clap = { version = "4.5.20", features = ["derive"] }
 anyhow = "1.0.89"
 directories = "5.0.1"
+ratatui = "0.29.0"
 notify-rust = "4.11.3"

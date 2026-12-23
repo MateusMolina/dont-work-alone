@@ -42,8 +42,7 @@ CREATE TABLE unit (
     ended_at    INTEGER,
     extension   INTEGER NOT NULL DEFAULT 0,
     break_extension INTEGER NOT NULL DEFAULT 0,
-    alerted     INTEGER NOT NULL DEFAULT 0,
-    due_told    INTEGER NOT NULL DEFAULT 0
+    alerted     INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX unit_started ON unit(started_at);
 CREATE TABLE pause (
@@ -240,7 +239,6 @@ SELECT id, domain, project, task, folder, branch, agent_session, goal, result, r
 DROP TABLE session;
 ALTER TABLE session_v8 RENAME TO session;
 CREATE INDEX session_started ON session(started_at);
-ALTER TABLE unit ADD COLUMN due_told INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE unit DROP COLUMN extended;
 ALTER TABLE agent_session ADD COLUMN prompted_at INTEGER;
 DROP TABLE target;
@@ -268,7 +266,7 @@ const LOCAL_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS local.action (id INTEGER 
 const FINGERPRINTED: &[&str] = &[
     "SELECT * FROM main.session ORDER BY id",
     "SELECT * FROM main.focus ORDER BY id",
-    "SELECT id, started_at, ended_at, extension, break_extension, due_told FROM main.unit ORDER BY id",
+    "SELECT id, started_at, ended_at, extension, break_extension FROM main.unit ORDER BY id",
     "SELECT * FROM main.pause ORDER BY id",
     "SELECT * FROM main.agent_session ORDER BY id",
     "SELECT * FROM main.project ORDER BY name",
@@ -294,7 +292,7 @@ impl<T> Q<T> for rusqlite::Result<T> {
 const SESSION_COLS: &str =
     "id, domain, project, task, folder, branch, agent_session, goal, result, result_at, cancelled, goal_told, started_at, ended_at";
 const SPAN_COLS: &str = "id, session, started_at, ended_at, day_done";
-const UNIT_COLS: &str = "id, started_at, ended_at, extension, break_extension, alerted, due_told";
+const UNIT_COLS: &str = "id, started_at, ended_at, extension, break_extension, alerted";
 const PAUSE_COLS: &str = "id, started_at, ended_at";
 const AGENT_COLS: &str = "id, kind, folder, state, since, machine, prompted_at";
 
@@ -333,7 +331,6 @@ fn unit_row(r: &Row) -> rusqlite::Result<Unit> {
         extension: r.get(3)?,
         break_extension: r.get(4)?,
         alerted: r.get(5)?,
-        due_told: r.get(6)?,
     })
 }
 
@@ -625,7 +622,7 @@ impl Store for SqliteStore {
     }
 
     fn put_unit(&self, u: &Unit) -> Result<()> {
-        self.put("unit", UNIT_COLS, params![u.id, u.started_at, u.ended_at, u.extension, u.break_extension, u.alerted, u.due_told])
+        self.put("unit", UNIT_COLS, params![u.id, u.started_at, u.ended_at, u.extension, u.break_extension, u.alerted])
     }
 
     fn remove_unit(&self, id: Id) -> Result<()> {
@@ -1108,7 +1105,7 @@ CREATE TABLE day_target (
         assert_eq!(all.iter().map(|x| (x.id, x.title(), x.cancelled)).collect::<Vec<_>>(), [(1, "a", true), (2, "b", false), (3, "c", false)]);
         assert_eq!((all[1].result.as_deref(), all[1].result_at, all[1].ended_at), (Some("R"), Some(900), Some(900)));
         let u = s.units_between(0, Ts::MAX).unwrap();
-        assert_eq!(u[0], Unit { id: 4, started_at: 0, ended_at: Some(2700), extension: 5, break_extension: 3, alerted: true, due_told: false });
+        assert_eq!(u[0], Unit { id: 4, started_at: 0, ended_at: Some(2700), extension: 5, break_extension: 3, alerted: true });
         assert!(u[1].is_running());
         assert_eq!(s.pauses_between(0, Ts::MAX).unwrap().len(), 1);
         assert_eq!(s.agent("x").unwrap().unwrap().machine.as_deref(), Some("laptop"));

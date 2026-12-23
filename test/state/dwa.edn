@@ -1,6 +1,6 @@
 {["spec/dwa.medl" :cmd-atomic]
  {:digest "sha256:5cf3daa7c08e1a3f17379374190be1a2d296773cbd73b2eb2d268f4fa8ba4c0b"
-  :deps {["spec/dwa.medl" :state] "sha256:1b4e4269f8e6f771354aec6e256d3f36c5130f88c3e322fc388e25e21d465fd5"
+  :deps {["spec/dwa.medl" :state] "sha256:a2ae1b1ca6bf6972d9afcd85ea9fde2fb6c52c89c80520b14d9dfbb0a84d5079"
          ["spec/sync.medl" :merge] "sha256:bd203ab4202e5ca47dae2c0f1f14ba149f3e043528cdc70f931b34eedc31fb5a"
          ["spec/sync.medl" :sync-before-write] "sha256:e2a688652eca54afa69ae236eace83af1ffdaf4fb4466323c89381ef63aa6937"}}
 
@@ -23,21 +23,21 @@
 
  ["spec/dwa.medl" :state-everywhere]
  {:digest "sha256:06ab5a4a118c523d58a8157be489c5c75e4484211813ee03fac3372faab99a4c"
-  :deps {["spec/dwa.medl" :frontend] "sha256:2ca5852e5493082f4e1c89a10e918ad2726552e9a8fb6b248669e635e38a2933"
-         ["spec/dwa.medl" :state] "sha256:1b4e4269f8e6f771354aec6e256d3f36c5130f88c3e322fc388e25e21d465fd5"
+  :deps {["spec/dwa.medl" :frontend] "sha256:9e90a2a91a2636a38acab5df52f5f610f9b37544a03bcfdf7be3d9b3a7aa5a30"
+         ["spec/dwa.medl" :state] "sha256:a2ae1b1ca6bf6972d9afcd85ea9fde2fb6c52c89c80520b14d9dfbb0a84d5079"
          ["spec/project.medl" :branch] "sha256:b0a698b1e72dcf0f2706d56beefe3e3eb5aacbf5d755fa56413e8c2cfbe27f7b"
          ["spec/project.medl" :folder] "sha256:d61d79d5bab8188ba9f3a7cc280a45870e9df6b4de4a0901eb66603ae4a2a3f1"
          ["spec/project.medl" :folder-project] "sha256:f288c378670a8062df875cd6e0139a84a180c523ae05a2b309e888919d9b0dbc"}}
 
  ["spec/dwa.medl" :state-live]
  {:digest "sha256:a7cd9dbeaa2a4052e385735755ddca513dcc7610449a915ee2021d7df77c9b0e"
-  :deps {["spec/dwa.medl" :frontend] "sha256:2ca5852e5493082f4e1c89a10e918ad2726552e9a8fb6b248669e635e38a2933"
-         ["spec/dwa.medl" :state] "sha256:1b4e4269f8e6f771354aec6e256d3f36c5130f88c3e322fc388e25e21d465fd5"
+  :deps {["spec/dwa.medl" :frontend] "sha256:9e90a2a91a2636a38acab5df52f5f610f9b37544a03bcfdf7be3d9b3a7aa5a30"
+         ["spec/dwa.medl" :state] "sha256:a2ae1b1ca6bf6972d9afcd85ea9fde2fb6c52c89c80520b14d9dfbb0a84d5079"
          ["spec/sync.medl" :machine] "sha256:cd57d508e7e2b64166defee1c7f6ac113be21d22eba174ef44f58d90e2e61689"}}
 
  ["spec/dwa.medl" :test-home]
  {:digest "sha256:786d103531ece7b11f9408f322c01b447a4a374e22552920abc29e263844abd5"
-  :deps {["spec/dwa.medl" :state] "sha256:1b4e4269f8e6f771354aec6e256d3f36c5130f88c3e322fc388e25e21d465fd5"
+  :deps {["spec/dwa.medl" :state] "sha256:a2ae1b1ca6bf6972d9afcd85ea9fde2fb6c52c89c80520b14d9dfbb0a84d5079"
          ["spec/sync.medl" :machine-name] "sha256:b831d5bb1bb4f55947b5b4343c7988e7232fe671f2be07b88109be7da0ba501a"
          ["spec/sync.medl" :sync-repo] "sha256:0041254853849de19af32fc7c4cc9227dae4ae686cd54d6bb6da8732c60df608"}}
 

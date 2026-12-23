@@ -3,7 +3,10 @@
 //! @workspace/window-session, @workspace/go, @workspace/go-resume).
 
 use anyhow::{bail, Context, Result};
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc;
+use std::time::Duration;
 
 /// The pane option holding an agent session's id (@workspace/mark).
 pub const MARK: &str = "@dwa-agent-session";
@@ -49,11 +52,35 @@ pub fn fill(template: &str, id: &str) -> Vec<String> {
     out.into_iter().map(|a| a.replace("{id}", id)).collect()
 }
 
-fn tmux(args: &[&str]) -> Result<String> {
-    let out = Command::new("tmux")
+/// Milliseconds a call of tmux may take.
+static LIMIT: AtomicU64 = AtomicU64::new(10_000);
+
+/// From here on, waits no longer than `limit` for tmux.
+pub fn wait_at_most(limit: Duration) {
+    LIMIT.store(limit.as_millis() as u64, Ordering::Relaxed);
+}
+
+/// Runs tmux, and returns what it prints. One that does not answer is left behind, and not
+/// waited for again.
+pub fn tmux(args: &[&str]) -> Result<String> {
+    let limit = LIMIT.load(Ordering::Relaxed);
+    if limit == 0 {
+        bail!("tmux does not answer");
+    }
+    let child = Command::new("tmux")
         .args(args)
-        .output()
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
         .context("running `tmux` (is tmux or psmux installed and on PATH?)")?;
+    let (send, answer) = mpsc::channel();
+    std::thread::spawn(move || send.send(child.wait_with_output()));
+    let Ok(out) = answer.recv_timeout(Duration::from_millis(limit)) else {
+        LIMIT.store(0, Ordering::Relaxed);
+        bail!("tmux does not answer");
+    };
+    let out = out.context("running `tmux`")?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
         if err.is_empty() {
@@ -64,7 +91,7 @@ fn tmux(args: &[&str]) -> Result<String> {
     Ok(String::from_utf8_lossy(&out.stdout).trim_end_matches(['\r', '\n']).to_string())
 }
 
-fn env_nonempty(key: &str) -> Option<String> {
+pub fn env_nonempty(key: &str) -> Option<String> {
     std::env::var(key).ok().filter(|v| !v.trim().is_empty())
 }
 
@@ -184,6 +211,11 @@ fn self_command() -> String {
         .unwrap_or_else(|| "dwa".to_string())
 }
 
+/// The path of this executable, or `dwa` from `PATH` when it cannot be read.
+pub fn self_command_path() -> String {
+    std::env::current_exe().ok().and_then(|p| p.to_str().map(str::to_string)).unwrap_or_else(|| "dwa".to_string())
+}
+
 /// The window's name: the file stem of the agent's program, such as `claude`.
 fn window_name(cmd: &[String]) -> String {
     std::path::Path::new(&cmd[0])
@@ -236,10 +268,12 @@ fn hold(what: &str) {
     let _ = std::io::stdin().read_line(&mut String::new());
 }
 
-/// Shows `win` in the terminal multiplexer: selects it in its session, and when running inside
-/// a client (`TMUX` set) switches the client to its session (@workspace/go).
+/// Shows `win` in the terminal multiplexer: selects it in its session, with the agent's pane
+/// active, not the sidebar beside it, and when running inside a client (`TMUX` set) switches
+/// the client to its session (@workspace/go).
 pub fn show(win: &Window) -> Result<()> {
     tmux(&["select-window", "-t", &win.window_target()])?;
+    tmux(&["select-pane", "-t", &win.pane_target()])?;
     if env_nonempty("TMUX").is_some() {
         tmux(&["switch-client", "-t", &win.session])?;
     }

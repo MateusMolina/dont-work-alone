@@ -1,0 +1,549 @@
+//! What the sidebar does to a tmux server (@sidebar/placing): its panes, its hooks, and the
+//! icons in the names of windows.
+//!
+//! One operation, `place`, brings every window to what the spec asks of it, whatever happened
+//! before; the hooks run it after everything that may call for it, and it changes nothing when
+//! nothing is to be done. A lock keeps two from running at once.
+//!
+//! Placing panes and setting hooks is adapted from workmux (https://github.com/raine/workmux),
+//! src/command/sidebar/tmux/{hooks,panes}.rs: Copyright (c) 2025 workmux contributors, MIT
+//! licence; see THIRD_PARTY_LICENSES.
+
+use super::layout;
+use crate::mux::{env_nonempty, self_command_path, tmux, MARK};
+use crate::sync::lock::{self, Lock};
+use anyhow::{Context, Result};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+/// The width of the sidebar, and of the narrowest window that has one.
+pub const WIDTH: u16 = 30;
+const NARROWEST: u16 = 100;
+
+/// Whether it is shown: an option of the server, `shown` or `hidden`; none before either.
+const STATE: &str = "@dwa-sidebar";
+/// On its panes: that they are its, the layout of the window before it and right after, the
+/// last layout tried to give it its width, and how many other panes the window had.
+const PANE: &str = "@dwa-sidebar-pane";
+const BEFORE: &str = "@dwa-sidebar-before";
+const AFTER: &str = "@dwa-sidebar-after";
+const TRIED: &str = "@dwa-sidebar-tried";
+const OTHERS: &str = "@dwa-sidebar-others";
+/// On the panes of agents: the icon the name of their window shows.
+const ICON: &str = "@dwa-sidebar-icon";
+
+/// What is put before the name of a window: the icons of its panes.
+const TOKEN: &str = "#{P:#{@dwa-sidebar-icon}}";
+const FORMATS: [&str; 2] = ["window-status-format", "window-status-current-format"];
+
+/// The index of our hooks, which leaves alone those of the person and of other programs.
+const INDEX: &str = "[7077]";
+/// By which a hook is known to be ours.
+const OURS: &str = "sidebar place";
+/// After any of these a window may need the sidebar, or not any more, or another width; or
+/// another window is looked at.
+const HOOKS: [&str; 8] = [
+    "window-linked",
+    "window-resized",
+    "window-layout-changed",
+    "pane-exited",
+    "session-window-changed",
+    "client-session-changed",
+    "client-attached",
+    "client-detached",
+];
+
+/// The folder of what the panes of the sidebar share, beside the state and never synced.
+pub fn dir() -> Result<PathBuf> {
+    let loc = crate::paths::location()?;
+    loc.check()?;
+    let dir = loc.dir().join(".sidebar");
+    std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
+    Ok(dir)
+}
+
+fn locked() -> Result<Lock> {
+    lock::exclusive(&dir()?.join("place"))
+}
+
+/// The lock of the one pane that does what is done once on this server.
+pub fn lead_file() -> String {
+    let socket = env_nonempty("TMUX").unwrap_or_default();
+    let name = socket.split(',').next().and_then(|p| p.rsplit('/').next()).unwrap_or_default();
+    format!("lead-{name}")
+}
+
+/// Tells every pane of the sidebar to look at tmux again.
+fn nudge() {
+    if let Ok(d) = dir() {
+        let _ = std::fs::write(d.join("nudge"), "");
+    }
+}
+
+/// `s` as one word of a shell.
+fn shell_word(s: &str) -> String {
+    format!("'{}'", s.replace('\'', r"'\''"))
+}
+
+/// The shell command that runs `dwa sidebar <what>` on the same state, wherever tmux runs it.
+fn command(what: &str) -> String {
+    let mut out = String::new();
+    for key in [crate::HOME_ENV, crate::NOW_ENV] {
+        if let Some(v) = env_nonempty(key) {
+            out.push_str(&format!("{key}={} ", shell_word(&v)));
+        }
+    }
+    if !out.is_empty() {
+        out.insert_str(0, "env ");
+    }
+    format!("{out}{} sidebar {what}", shell_word(&self_command_path()))
+}
+
+/// `command`, as a tmux command that runs it in the background.
+fn run_shell(command: &str) -> String {
+    let mut quoted = String::new();
+    for c in command.chars() {
+        match c {
+            '\\' | '"' | '$' => quoted.extend(['\\', c]),
+            '#' => quoted.push_str("##"), // run-shell expands formats
+            _ => quoted.push(c),
+        }
+    }
+    format!("run-shell -b \"{quoted}\"")
+}
+
+/// Has tmux run `dwa sidebar <what>`, without waiting for it.
+pub fn have_run(what: &str) -> Result<()> {
+    tmux(&["run-shell", "-b", &command(what).replace('#', "##")]).map(|_| ())
+}
+
+fn state() -> Result<String> {
+    tmux(&["show-options", "-sqv", STATE])
+}
+
+pub fn shown() -> Result<bool> {
+    Ok(state()? == "shown")
+}
+
+/// Shows the sidebar; with `auto`, unless the person has hidden it (@sidebar/sidebar-auto).
+pub fn show(auto: bool) -> Result<()> {
+    let _lock = locked()?;
+    if auto && state()? == "hidden" {
+        return Ok(());
+    }
+    tmux(&["set-option", "-s", STATE, "shown"])?;
+    let place = run_shell(&command("place"));
+    for hook in HOOKS {
+        tmux(&["set-hook", "-g", &format!("{hook}{INDEX}"), &place])?;
+    }
+    edit_formats(with_token)?;
+    place_all(true)?;
+    nudge();
+    Ok(())
+}
+
+/// Hides the sidebar, leaving nothing of it on the server but that it was hidden
+/// (@sidebar/sidebar-pane-kept). A window that is zoomed keeps its pane until it is no longer:
+/// the pane sees to that itself, since no hook is left to.
+pub fn hide() -> Result<()> {
+    let _lock = locked()?;
+    tmux(&["set-option", "-s", STATE, "hidden"])?;
+    // tmux lists the hooks of windows apart.
+    for scope in ["-g", "-gw"] {
+        for hook in our_hooks(&tmux(&["show-hooks", scope])?) {
+            tmux(&["set-hook", "-gu", &hook])?;
+        }
+    }
+    edit_formats(without_token)?;
+    for p in snapshot()?.panes.iter().filter(|p| !p.icon.is_empty()) {
+        set_icon(&p.id, "");
+    }
+    place_all(false)?;
+    nudge();
+    Ok(())
+}
+
+/// What the hooks run (@sidebar/sidebar-windows, @sidebar/sidebar-alone).
+pub fn place() -> Result<()> {
+    let _lock = locked()?;
+    place_all(shown()?)?;
+    nudge();
+    Ok(())
+}
+
+/// Our hooks among those `show-hooks` prints.
+fn our_hooks(listed: &str) -> Vec<String> {
+    listed
+        .lines()
+        .filter_map(|l| l.split_once(' '))
+        .filter(|(name, command)| name.ends_with(INDEX) && command.contains(OURS))
+        .map(|(name, _)| name.to_string())
+        .collect()
+}
+
+// --- the names of windows -------------------------------------------------------------------
+
+fn edit_formats(edit: fn(&str) -> String) -> Result<()> {
+    for option in FORMATS {
+        let old = tmux(&["show-options", "-gwv", option])?;
+        let new = edit(&old);
+        if new != old {
+            tmux(&["set-option", "-gw", option, &new])?;
+        }
+    }
+    Ok(())
+}
+
+fn without_token(format: &str) -> String {
+    format.replace(TOKEN, "")
+}
+
+/// The format of a window's name with the icons before the name: `#W`, `#{window_name}` or one
+/// made of it; or, when it shows no name outside a condition, before all but its style.
+fn with_token(format: &str) -> String {
+    let mut out = without_token(format);
+    let at = name_at(&out).unwrap_or_else(|| after_style(&out));
+    out.insert_str(at, TOKEN);
+    out
+}
+
+/// Where the format shows the name of the window, outside every other `#{...}`.
+fn name_at(format: &str) -> Option<usize> {
+    let bytes = format.as_bytes();
+    let mut i = 0;
+    while i + 1 < bytes.len() {
+        if bytes[i] != b'#' {
+            i += 1;
+            continue;
+        }
+        match bytes[i + 1] {
+            b'W' => return Some(i),
+            b'{' => {
+                let end = closing(bytes, i + 1);
+                let inner = &format[i + 2..end];
+                // Not a condition or a comparison, in which the icons would change its meaning.
+                if inner.ends_with("window_name") && !inner.starts_with('?') && !inner.contains("#{") {
+                    return Some(i);
+                }
+                i = end;
+            }
+            _ => i += 2,
+        }
+    }
+    None
+}
+
+/// The `}` that closes the `{` at `open`, or the end.
+fn closing(bytes: &[u8], open: usize) -> usize {
+    let mut depth = 0;
+    for (i, b) in bytes.iter().enumerate().skip(open) {
+        match b {
+            b'{' => depth += 1,
+            b'}' if depth == 1 => return i,
+            b'}' => depth -= 1,
+            _ => {}
+        }
+    }
+    bytes.len()
+}
+
+fn after_style(format: &str) -> usize {
+    let mut at = 0;
+    while format[at..].starts_with("#[") {
+        match format[at..].find(']') {
+            Some(end) => at += end + 1,
+            None => break,
+        }
+    }
+    at
+}
+
+/// Shows `icon` in the name of the window of a pane; none when it is empty.
+pub fn set_icon(pane: &str, icon: &str) {
+    let _ = if icon.is_empty() {
+        tmux(&["set-option", "-pu", "-t", pane, ICON])
+    } else {
+        tmux(&["set-option", "-p", "-t", pane, ICON, icon])
+    };
+}
+
+/// Makes another pane active in the window of the sidebar pane `me`, when it is.
+pub fn leave(me: &str) {
+    let _ = tmux(&["if-shell", "-F", "-t", me, "#{pane_active}", &format!("last-pane -t {me}")]);
+}
+
+// --- panes ----------------------------------------------------------------------------------
+
+/// A pane as the panes of the sidebar see it.
+#[derive(Clone, Debug, Default)]
+pub struct Pane {
+    pub id: String,
+    pub window: String,
+    /// Whether a client shows its window.
+    pub seen: bool,
+    /// Whether a client is attached to a session of its window.
+    pub attached: bool,
+    pub sidebar: bool,
+    pub zoomed: bool,
+    /// The agent session it is marked with, or nothing.
+    pub mark: String,
+    pub icon: String,
+    pub title: String,
+}
+
+/// What the panes of the sidebar need to know of the server.
+#[derive(Clone, Debug, Default)]
+pub struct Snapshot {
+    pub shown: bool,
+    pub panes: Vec<Pane>,
+}
+
+impl Snapshot {
+    pub fn pane(&self, id: &str) -> Option<&Pane> {
+        self.panes.iter().find(|p| p.id == id)
+    }
+
+    /// Whether no other pane is left in the window of `id` (@sidebar/sidebar-alone).
+    pub fn alone(&self, id: &str) -> bool {
+        self.pane(id).is_some_and(|me| self.panes.iter().all(|p| p.window != me.window || p.sidebar))
+    }
+
+    pub fn attached(&self) -> bool {
+        self.panes.iter().any(|p| p.attached)
+    }
+}
+
+/// Reads it in one call of tmux.
+pub fn snapshot() -> Result<Snapshot> {
+    let format = format!(
+        "#{{pane_id}}\t#{{window_id}}\t#{{window_active}}\t#{{session_attached}}\t#{{{PANE}}}\t#{{window_zoomed_flag}}\t#{{{MARK}}}\t#{{{ICON}}}\t#{{pane_title}}"
+    );
+    let out = tmux(&["show-options", "-sqv", STATE, ";", "list-panes", "-a", "-F", &format])?;
+    Ok(parse_snapshot(&out))
+}
+
+fn parse_snapshot(out: &str) -> Snapshot {
+    let mut s = Snapshot::default();
+    for line in out.lines() {
+        let f: Vec<&str> = line.splitn(9, '\t').collect();
+        let [id, window, current, clients, sidebar, zoomed, mark, icon, title] = f[..] else {
+            s.shown |= line == "shown";
+            continue;
+        };
+        let attached = !matches!(clients, "" | "0");
+        let seen = attached && current == "1";
+        // A window linked into several sessions is listed in each.
+        if let Some(p) = s.panes.iter_mut().find(|p| p.id == id) {
+            p.seen |= seen;
+            p.attached |= attached;
+            continue;
+        }
+        s.panes.push(Pane {
+            id: id.into(),
+            window: window.into(),
+            seen,
+            attached,
+            sidebar: sidebar == "1",
+            zoomed: zoomed == "1",
+            mark: mark.into(),
+            icon: icon.into(),
+            title: title.into(),
+        });
+    }
+    s
+}
+
+/// A pane as `place` sees it.
+struct Placed {
+    id: String,
+    sidebar: bool,
+    active: bool,
+    last: bool,
+    before: String,
+    after: String,
+    tried: String,
+    others: String,
+}
+
+struct Win {
+    id: String,
+    width: u16,
+    zoomed: bool,
+    layout: String,
+    panes: Vec<Placed>,
+}
+
+fn windows() -> Result<Vec<Win>> {
+    let format = format!(
+        "#{{window_id}}\t#{{window_width}}\t#{{window_zoomed_flag}}\t#{{window_layout}}\t#{{pane_id}}\t#{{{PANE}}}\t#{{pane_active}}\t#{{pane_last}}\t#{{{BEFORE}}}\t#{{{AFTER}}}\t#{{{TRIED}}}\t#{{{OTHERS}}}"
+    );
+    let out = tmux(&["list-panes", "-a", "-F", &format])?;
+    let mut by: BTreeMap<String, Win> = BTreeMap::new();
+    for line in out.lines() {
+        let f: Vec<&str> = line.split('\t').collect();
+        let [window, width, zoomed, layout, id, sidebar, active, last, before, after, tried, others] = f[..] else { continue };
+        let w = by.entry(window.to_string()).or_insert_with(|| Win {
+            id: window.to_string(),
+            width: width.parse().unwrap_or(0),
+            zoomed: zoomed == "1",
+            layout: layout.to_string(),
+            panes: Vec::new(),
+        });
+        if w.panes.iter().any(|p| p.id == id) {
+            continue; // of a window in several sessions
+        }
+        w.panes.push(Placed {
+            id: id.to_string(),
+            sidebar: sidebar == "1",
+            active: active == "1",
+            last: last == "1",
+            before: before.to_string(),
+            after: after.to_string(),
+            tried: tried.to_string(),
+            others: others.to_string(),
+        });
+    }
+    Ok(by.into_values().collect())
+}
+
+/// Brings every window to what it must be; one that fails, such as one with no room for a
+/// split, does not keep the others from it.
+fn place_all(shown: bool) -> Result<()> {
+    for w in windows()? {
+        let _ = place_in(&w, shown);
+    }
+    Ok(())
+}
+
+fn place_in(w: &Win, shown: bool) -> Result<()> {
+    let (bars, others): (Vec<&Placed>, Vec<&Placed>) = w.panes.iter().partition(|p| p.sidebar);
+    if others.is_empty() {
+        for b in bars {
+            tmux(&["kill-pane", "-t", &b.id])?;
+        }
+        return Ok(());
+    }
+    let count = others.len().to_string();
+    // A pane closed, and tmux made the sidebar the active one.
+    if let Some(b) = bars.iter().find(|b| b.active) {
+        if b.others.parse().is_ok_and(|before: usize| others.len() < before) {
+            let to = others.iter().find(|p| p.last).unwrap_or(&others[0]);
+            tmux(&["select-pane", "-t", &to.id])?;
+        }
+    }
+    if w.zoomed {
+        return Ok(());
+    }
+    let keep = shown && w.width >= NARROWEST;
+    match bars[..] {
+        [] if keep => add(w, &others, &count),
+        [] => Ok(()),
+        [b, ref more @ ..] => {
+            // More than one after panes were moved between windows: one goes at a time, and the
+            // change of layout brings us back here.
+            if !keep || !more.is_empty() {
+                return remove(w, b);
+            }
+            if b.others != count {
+                tmux(&["set-option", "-p", "-t", &b.id, OTHERS, &count])?;
+            }
+            widen(w, b)
+        }
+    }
+}
+
+fn number(pane: &str) -> u32 {
+    pane.trim_start_matches('%').parse().unwrap_or(u32::MAX)
+}
+
+/// @sidebar/sidebar-pane-kept: at the left of all, the active pane active.
+fn add(w: &Win, others: &[&Placed], count: &str) -> Result<()> {
+    let width = WIDTH.to_string();
+    let id = tmux(&["split-window", "-hbf", "-d", "-l", &width, "-t", &others[0].id, "-P", "-F", "#{pane_id}", &command("run")])?;
+    let set = |option: &str, value: &str| tmux(&["set-option", "-p", "-t", &id, option, value]).map(|_| ());
+    set(PANE, "1")?;
+    set("remain-on-exit", "off")?;
+    set(OTHERS, count)?;
+    if let Some(to) = layout::with_sidebar(&w.layout, number(&id), WIDTH) {
+        tmux(&["select-layout", "-t", &w.id, &to])?;
+    }
+    set(BEFORE, &w.layout)?;
+    set(AFTER, &tmux(&["display-message", "-p", "-t", &id, "#{window_layout}"])?)
+}
+
+/// The others get back what they had when nothing has changed since, and otherwise share the
+/// room in their proportions.
+fn remove(w: &Win, b: &Placed) -> Result<()> {
+    let to = if !b.before.is_empty() && b.after == w.layout { Some(b.before.clone()) } else { layout::without_sidebar(&w.layout, number(&b.id)) };
+    match to {
+        Some(to) => tmux(&["kill-pane", "-t", &b.id, ";", "select-layout", "-t", &w.id, &to])?,
+        None => tmux(&["kill-pane", "-t", &b.id])?,
+    };
+    Ok(())
+}
+
+/// Gives the sidebar its width and its place again; a layout is tried once, so a window that
+/// does not take it is let be.
+fn widen(w: &Win, b: &Placed) -> Result<()> {
+    let Some(to) = layout::with_sidebar(&w.layout, number(&b.id), WIDTH) else { return Ok(()) };
+    if to == w.layout || b.tried == w.layout {
+        return Ok(());
+    }
+    tmux(&["set-option", "-p", "-t", &b.id, TRIED, &w.layout])?;
+    if tmux(&["select-layout", "-t", &w.id, &to]).is_ok() {
+        tmux(&["set-option", "-pu", "-t", &b.id, TRIED])?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_icons_go_before_the_name_and_leave_no_trace() {
+        for (format, with) in [
+            ("#I:#W#{?window_flags,#{window_flags}, }", "#I:@#W#{?window_flags,#{window_flags}, }"),
+            ("#[fg=red] #I #{=20:window_name} ", "#[fg=red] #I @#{=20:window_name} "),
+            ("#[bold]#{b:pane_current_path}", "#[bold]@#{b:pane_current_path}"),
+            // Inside a condition they would change what it says.
+            ("#{?#{==:#{window_name},x},A,#{window_name}}", "@#{?#{==:#{window_name},x},A,#{window_name}}"),
+            ("", "@"),
+            ("##W #W", "##W @#W"),
+        ] {
+            let with = with.replace('@', TOKEN);
+            assert_eq!(with_token(format), with);
+            assert_eq!(with_token(&with), with, "once");
+            assert_eq!(without_token(&with), format);
+        }
+    }
+
+    #[test]
+    fn only_our_hooks_are_ours() {
+        let listed = "after-new-window[0] display-message hi\n\
+                      window-linked[7077] run-shell -b \"'/x/dwa' sidebar place\"\n\
+                      window-resized[7077] display-message mine\n\
+                      window-resized[3] run-shell \"dwa sidebar place\"\nclient-attached";
+        assert_eq!(our_hooks(listed), ["window-linked[7077]"]);
+    }
+
+    #[test]
+    fn a_command_reaches_the_shell_as_it_was() {
+        assert_eq!(shell_word("/it's here/dwa"), r"'/it'\''s here/dwa'");
+        assert_eq!(run_shell(r#"'/a $b"c#\d' x"#), r#"run-shell -b "'/a \$b\"c##\\d' x""#);
+    }
+
+    #[test]
+    fn a_snapshot_joins_a_window_shown_in_two_sessions() {
+        let row = |id: &str, window: &str, current: u8, clients: u8, sidebar: &str| {
+            format!("{id}\t{window}\t{current}\t{clients}\t{sidebar}\t0\tm-{id}\t\ta\ttitle")
+        };
+        let s = parse_snapshot(&["shown".into(), row("%1", "@1", 1, 0, ""), row("%1", "@1", 0, 1, ""), row("%2", "@2", 1, 1, "1")].join("\n"));
+        assert!(s.shown && s.attached() && s.alone("%2") && !s.alone("%1"));
+        let p = s.pane("%1").unwrap();
+        assert!(!p.seen && p.attached && !p.sidebar);
+        assert_eq!((p.mark.as_str(), p.title.as_str()), ("m-%1", "a\ttitle"));
+        assert!(s.pane("%2").unwrap().seen);
+        assert!(!parse_snapshot("hidden").shown);
+    }
+}

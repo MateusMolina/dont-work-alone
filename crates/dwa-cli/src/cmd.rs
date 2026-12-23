@@ -70,7 +70,9 @@ fn minutes(secs: i64) -> String {
 }
 
 fn ctx_suffix(s: &Session) -> String {
-    let ctx: Vec<&str> = [s.domain.as_deref(), s.project.as_deref()].into_iter().flatten().collect();
+    // Without a goal, its title is its project already.
+    let project = s.project.as_deref().filter(|_| s.goal.is_some());
+    let ctx: Vec<&str> = [s.domain.as_deref(), project].into_iter().flatten().collect();
     if ctx.is_empty() {
         String::new()
     } else {
@@ -154,7 +156,7 @@ fn machine_name(c: ConfigCmd) -> Result<()> {
 
 pub fn run(svc: &Svc, cmd: Cmd) -> Result<()> {
     match cmd {
-        Cmd::Sync { .. } | Cmd::RunAgent { .. } | Cmd::Hook { .. } => unreachable!("handled in main"),
+        Cmd::Sync { .. } | Cmd::RunAgent { .. } | Cmd::Sidebar { .. } | Cmd::Hook { .. } => unreachable!("handled in main"),
         Cmd::Start { goal, project, task, folder } => {
             let at = place::resolve(folder, project)?;
             let s = svc.start(Start { goal, project: at.project, task, folder: at.folder, branch: at.branch })?;
