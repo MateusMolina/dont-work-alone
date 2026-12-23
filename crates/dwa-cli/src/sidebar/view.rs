@@ -162,12 +162,22 @@ fn count(st: &StatusView) -> u32 {
     (total(st) / st.full) as u32
 }
 
-/// The day in circles: the full ones, the one that fills, and those that miss to the target.
+/// `secs` of focus in circles: the full ones, and for the rest one half full from its half on,
+/// empty before.
+fn filled(secs: i64, full: i64) -> String {
+    let rest = match secs % full {
+        0 => "",
+        r if r * 2 >= full => "◐",
+        _ => "○",
+    };
+    "●".repeat((secs / full) as usize) + rest
+}
+
+/// The day in circles, with empty ones for those that miss to the target.
 pub fn circles(st: &StatusView) -> String {
-    let count = count(st);
-    let running = total(st) % st.full > 0 || st.focus.as_ref().is_some_and(|f| f.running.is_some());
-    let short = st.day.target.saturating_sub(count + u32::from(running));
-    format!("{}{}{}  {count}/{}", "●".repeat(count as usize), if running { "◐" } else { "" }, "○".repeat(short as usize), st.day.target).trim_start().to_string()
+    let filled = filled(total(st), st.full);
+    let short = (st.day.target as usize).saturating_sub(filled.chars().count());
+    format!("{filled}{}  {}/{}", "○".repeat(short), count(st), st.day.target).trim_start().to_string()
 }
 
 /// @sidebar/sidebar-day, @sidebar/sidebar-done
@@ -214,8 +224,7 @@ fn tile(v: &View, s: &Session, agent: Option<&AgentSession>, focused: bool, widt
     let quiet = matches!(state, Some(AgentState::Done | AgentState::Closed)) && !focused;
     let text = if quiet { DIM } else { Style::new() };
 
-    let earned = "●".repeat(v.status.map_or(0, |st| (st.focused.get(&s.id).copied().unwrap_or(0) / st.full) as usize).min(8));
-    let name = cut(&name(s), width.saturating_sub(5 + columns(&earned) + 2 * usize::from(!earned.is_empty())));
+    let name = cut(&name(s), width.saturating_sub(5));
     let title = agent.and_then(|a| v.titles.get(a.id.as_str())).copied();
     let mut below: Vec<(String, Style)> = Vec::new();
     if let Some(what) = title.filter(|t| !t.trim().is_empty()) {
@@ -226,9 +235,10 @@ fn tile(v: &View, s: &Session, agent: Option<&AgentSession>, focused: bool, widt
         }
         below.extend(all.into_iter().map(|l| (l, text)));
     }
-    let had = v.status.and_then(|st| st.focused.get(&s.id)).copied();
-    if let Some(secs) = had.filter(|secs| focused || *secs >= 60) {
-        below.push((format!("{} today", hours(secs)), text));
+    let had = v.status.and_then(|st| Some((st.focused.get(&s.id).copied()?, st.full)));
+    if let Some((secs, full)) = had.filter(|(secs, _)| focused || *secs >= 60) {
+        let time = if focused { format!("  {} today", hours(secs)) } else { String::new() };
+        below.push((cut(&format!("{}{time}", filled(secs, full)), width.saturating_sub(5)), text));
     }
     if state == Some(AgentState::Waiting) {
         let since = agent.map_or(0, |a| (v.now - a.since).max(0));
@@ -242,7 +252,6 @@ fn tile(v: &View, s: &Session, agent: Option<&AgentSession>, focused: bool, widt
         Span::raw(" "),
         Span::styled(format!("{icon} "), icon_style(state)),
         Span::styled(name, text.add_modifier(if focused { Modifier::BOLD } else { Modifier::empty() })),
-        Span::styled(format!("  {earned}"), text),
     ])];
     lines.extend(below.into_iter().map(|(l, style)| Line::from(vec![Span::raw("   "), Span::styled(l, style)])));
     if v.here == Some(s.id) {
@@ -413,13 +422,13 @@ mod tests {
                 "   ●●◐○○○○○  2/8",
                 "   1h53 in 2 sessions",
                 "  ──────────────────────────",
-                " ⠹ dont-work-alone  ●",
+                " ⠹ dont-work-alone",
                 "   all three tasks done.",
-                "   48m today",
+                "   ●○  48m today",
                 "  ──────────────────────────",
-                " ? notes  ●",
+                " ? notes",
                 "   Fix the parser",
-                "   1h05 today",
+                "   ●○",
                 "   waiting for you · 6m",
                 "  ──────────────────────────",
                 "",
@@ -433,10 +442,12 @@ mod tests {
 
     #[test]
     fn the_circles_of_the_day() {
-        assert_eq!(lines(&view(&status(8)), 9)[1..3], ["   ●●●●●●●●◐  8/8", "   the day is done"]);
+        assert_eq!(lines(&view(&status(8)), 9)[1..3], ["   ●●●●●●●●○  8/8", "   the day is done"]);
         let mut st = status(3);
         st.focus.as_mut().unwrap().running = None;
-        assert_eq!(lines(&view(&st), 9)[1], "   ●●●◐○○○○  3/8", "a break leaves the circle as full as it was");
+        assert_eq!(lines(&view(&st), 9)[1], "   ●●●○○○○○  3/8");
+        *st.focused.get_mut(&1).unwrap() += 5 * 60;
+        assert_eq!(lines(&view(&st), 9)[1], "   ●●●◐○○○○  3/8", "from its half on");
         st.day.target = 0;
         st.focused.clear();
         assert_eq!(lines(&view(&st), 9)[1], "   0/0");
