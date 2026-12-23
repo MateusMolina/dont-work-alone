@@ -329,4 +329,13 @@
            {:run ["delete" "1"]}
            {:run ["runs" "--json"] :json-has [{"session" nil} {"id" "{r}" "session" nil} {"id" "{s}" "session" nil}]}
            {:run ["revert"]}
-           {:run ["runs" "--json"] :json-has [{"session" nil} {"id" "{r}" "session" 1 "outcome" "ok"} {"id" "{s}" "session" nil}]}]}]}
+           {:run ["runs" "--json"] :json-has [{"session" nil} {"id" "{r}" "session" 1 "outcome" "ok"} {"id" "{s}" "session" nil}]}]}
+
+  {:name "agy-reaches-the-git-data"
+   :satisfy [route/route-git]
+   :steps [{:files {"bin/agy" "#!/bin/sh\ncase \"$1\" in\n  usage) echo '{\"command\": {\"data\": {\"groups\": [{\"name\": \"Gemini Models\", \"buckets\": [{\"window\": \"weekly\", \"remaining_fraction\": 0.2}, {\"window\": \"5h\", \"remaining_fraction\": 1}]}, {\"name\": \"Claude and GPT models\", \"buckets\": [{\"window\": \"weekly\", \"remaining_fraction\": 0.9}, {\"window\": \"5h\", \"remaining_fraction\": 1}]}]}}}' ;;\n  models) printf 'gemini-helium-low\\tGemini Helium\\n' ;;\n  *) echo 'a case ran agy' >&2; exit 1 ;;\nesac\n" "status.json" "{\"rate_limits\": {\"five_hour\": {\"used_percentage\": 90}, \"seven_day\": {\"used_percentage\": 90}}}"} :at "2026-12-03T09:00:00Z" :run ["config" "set" "claude-status" "{root}/status.json"]}
+           {:run ["route" "settled" "--kind" "fix"]
+            :out-has ["--add-dir \"$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null || pwd)\"" "denied_actions" "response"]
+            :keep {"r" "(?m)^run ([a-z0-9]{8}):"}}
+           {:run ["route" "warm" "--kind" "fix" "--run" "{r}"]
+            :out-has ["--conversation <id>" "--add-dir \"$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null || pwd)\"" "denied_actions"]}]}]}

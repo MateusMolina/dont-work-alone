@@ -10,7 +10,7 @@
            {:run ["setup"] :stdin "n\n" :exit :fail :out-has ["skills/dwa/hooks/hooks.json" ".gemini/config/hooks.json" "[y/N]"] :err? true
             :holds {"person/.claude/skills/dwa/hooks/hooks.json" nil "person/.gemini/config/hooks.json" ""}}
            {:run ["setup"] :exit :fail :holds {"person/.gemini/config/hooks.json" ""}}
-           {:run ["setup"] :stdin "y\n" :out-has ["claude: wrote" "plugin.json" "skills/dwa/hooks/hooks.json" "agy: wrote" ".gemini/config/hooks.json"]
+           {:run ["setup"] :stdin "y\n" :out-has ["claude: wrote" "plugin.json" "skills/dwa/hooks/hooks.json" "agy: wrote" ".gemini/config/hooks.json" ".gemini/antigravity-cli/settings.json"]
             :holds {"person/.claude/settings.json" "{}"}}
            {:run ["setup" "--check"] :out-has ["claude: connected\n" "agy: connected"]}
            {:exec ["cat" "{root}/person/.claude/skills/dwa/hooks/hooks.json"]
@@ -19,6 +19,8 @@
             :json {"dwa" {"SessionStart" [{"type" "command" "timeout" 10 "command" "{dwa} hook --agent agy SessionStart"}]
                           "PreInvocation" [{"type" "command" "timeout" 10 "command" "{dwa} hook --agent agy PreInvocation"}]
                           "Stop" [{"type" "command" "timeout" 10 "command" "{dwa} hook --agent agy Stop"}]}}}
+           {:exec ["cat" "{root}/person/.gemini/antigravity-cli/settings.json"]
+            :json {"title" {"type" "command" "command" "{dwa} hook --agent agy title" "enabled" true}}}
            ;; once more, it asks nothing and changes nothing
            {:exec ["cp" "-Rp" "{root}/person" "{root}/before"]}
            {:run ["setup"] :out-has ["claude: connected already" "agy: connected already"] :out-lacks "[y/N]"}
@@ -67,4 +69,21 @@
             :run ["setup" "--yes"] :out-has "claude plugin uninstall dwa@dont-work-alone"
             :holds {"person/.claude/skills/dwa/hooks/hooks.json" nil}}
            {:files {"person/.claude/plugins/installed_plugins.json" "{\"version\": 2, \"plugins\": {\"x@y\": []}}"}
-            :run ["setup" "--yes"] :out-has "claude: wrote"}]}]}
+            :run ["setup" "--yes"] :out-has "claude: wrote"}]}
+
+  {:name "leaves-another-title-command"
+   :satisfy [setup/setup-title setup/setup-only-own setup/setup-remove setup/setup-status]
+   :steps [{:files {"person/.gemini/config/hooks.json" "{}"
+                    "person/.gemini/antigravity-cli/settings.json" "{\"z\": 1, \"title\": {\"type\": \"command\", \"command\": \"my-title\", \"enabled\": true}, \"a\": [2]}"}
+            :run ["setup" "--check"] :out-has ["agy: not connected" "will not show when agy waits for a permission"]}
+           {:run ["setup" "--yes"] :out-has ["agy: wrote" "will not show when agy waits for a permission"]
+            :holds {"person/.gemini/antigravity-cli/settings.json" "{\"z\": 1, \"title\": {\"type\": \"command\", \"command\": \"my-title\", \"enabled\": true}, \"a\": [2]}"}}
+           {:run ["setup" "--check"] :out-has ["agy: connected" "will not show when agy waits for a permission"]}
+           {:run ["setup" "--remove"] :out-has "agy: removed"
+            :holds {"person/.gemini/antigravity-cli/settings.json" "{\"z\": 1, \"title\": {\"type\": \"command\", \"command\": \"my-title\", \"enabled\": true}, \"a\": [2]}"}}
+           ;; a title command that runs dwa hook from another path IS replaced and removed
+           {:files {"person/.gemini/antigravity-cli/settings.json" "{\"z\": 1, \"title\": {\"type\": \"command\", \"command\": \"/old/dwa hook --agent agy title\", \"enabled\": true}, \"a\": [2]}"}
+            :run ["setup" "--yes"] :out-has "agy: wrote" :out-lacks "will not show"}
+           {:run ["setup" "--check"] :out-has "agy: connected" :out-lacks "will not show"}
+           {:run ["setup" "--remove"] :out-has "agy: removed"
+            :holds {"person/.gemini/antigravity-cli/settings.json" "{\n  \"z\": 1,\n  \"a\": [2]\n}\n"}}]}]}

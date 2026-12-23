@@ -17,7 +17,7 @@
 
  ["spec/route.medl" :route]
  {:digest "sha256:85f0b247a96ff87090288391821fb9bbf0f99385bdf8fcab4131c847623e3b13"
-  :deps {["spec/route.medl" :brief-advice] "sha256:81309df31f152012aeda52bf038f80675d88fa76be85e27cf41ce594f21c2236"
+  :deps {["spec/route.medl" :brief-advice] "sha256:bf84b85767a244b86f267f58a684a83449115c6694d55f3bf0b501b1fb71541e"
          ["spec/route.medl" :route-answer] "sha256:8dab0a327dd93aa520a9b5f78d71e631a0c18c6dae97a976c398b79edad6d223"
          ["spec/route.medl" :route-runner] "sha256:efe946ee3a4374a9f27abb0dadb1ff04adeed325e0976574aa72eaebc0e42a52"
          ["spec/route.medl" :route-tier] "sha256:f92b6de86c3ed3c2b6b275360143667f4007f0f0599841a60a4923f2cc08b38f"
@@ -33,6 +33,9 @@
          ["spec/route.medl" :route-answer] "sha256:8dab0a327dd93aa520a9b5f78d71e631a0c18c6dae97a976c398b79edad6d223"
          ["spec/route.medl" :run] "sha256:b1774c78352655b22e6e908564764d6b448276f6c5c0f81f9bd3ebe8feeda0ae"
          ["spec/route.medl" :run-id] "sha256:d5f0ee3817ea24d5198438f71dde013f4efc16069c0f99c93b9b44f40eefcae6"}}
+
+ ["spec/route.medl" :route-git]
+ {:digest "sha256:04070725c02ed41868d4a6739bbcf639fcdc7482a2672ca58fa7d10560f8a71f"}
 
  ["spec/route.medl" :route-models]
  {:digest "sha256:01805a6ab1bfbc08ffb664d3aafd210aa06ccff4e5bab1d1709691b7043671a0"
