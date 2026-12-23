@@ -423,7 +423,13 @@ fn tile(v: &View, s: &Session, agent: Option<&AgentSession>, focused: bool, numb
     let quiet = matches!(state, Some(AgentState::Done | AgentState::Closed)) && !focused;
     let text = if quiet { DIM } else { Style::new() };
 
-    let room = width.saturating_sub(5 + number.len());
+    // In another tmux session, its window goes by the name tmux has for it: `other:0`.
+    let at = agent.and_then(|a| v.elsewhere?.get(&a.id)).map(|at| match at.rsplit_once(':') {
+        Some((session, n)) => format!("{}:{n} ", cut(session, 8)),
+        None => format!("{at} "),
+    });
+    let first_by = at.unwrap_or_else(|| number.to_string());
+    let room = width.saturating_sub(5 + columns(&first_by).max(number.len()));
     let title = agent.and_then(|a| v.titles.get(a.id.as_str())).copied().filter(|t| !t.trim().is_empty());
     // One without a title goes by its branch.
     let title = title.or(s.branch.as_deref()).map_or_else(|| format!("session {}", s.id), str::to_string);
@@ -443,15 +449,12 @@ fn tile(v: &View, s: &Session, agent: Option<&AgentSession>, focused: bool, numb
         let since = agent.map_or(0, |a| (v.now - a.since).max(0));
         below.push(vec![Span::styled(format!("waiting for you · {}", hours(since)), icon_style(state))]);
     }
-    if let Some(at) = agent.and_then(|a| v.elsewhere?.get(&a.id)) {
-        below.push(vec![Span::styled(cut(&format!("in {at}"), room), DIM)]);
-    }
     if let Some(m) = agent.and_then(|a| a.machine.as_deref()).filter(|m| *m != v.machine) {
         below.push(vec![Span::styled(cut(&format!("on {m}"), room), DIM)]);
     }
 
     let mut lines = vec![Line::from(vec![
-        Span::styled(format!(" {number}"), DIM),
+        Span::styled(format!(" {first_by}"), DIM),
         Span::styled(format!("{icon} "), icon_style(state)),
         first,
     ])];
@@ -685,7 +688,7 @@ mod tests {
         let elsewhere = HashMap::from([("d".into(), "other:0".into())]);
         let l = lines(&View { windows: &windows, elsewhere: Some(&elsewhere), ..view(&st) }, 24);
         assert_eq!(l[3..8], ["  ──────────────────────────", " dont-work-alone  ○", " 1  ✓ session 3", " 12 ⠋ session 1", "      10m today"]);
-        assert_eq!(l[13..16], [" gone", "    ✓ session 4", "      in other:0"]);
+        assert_eq!(l[13..15], [" gone", " other:0 ✓ session 4"]);
 
         // Windows without an agent, one of them looked at; the session with their time has no tile.
         let windows = [at(0, own, &[]), at(1, own, &["a"]), at(2, None, &["gone"])];

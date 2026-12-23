@@ -182,6 +182,11 @@ Known before, not collected here: the selection bar only while the sidebar is ac
 - **Checked:** the rules of the clock as tests (`sidebar/track.rs`), and in a copy of the mock with keys from a real terminal: hiding and showing, a locked screen, an overdue break ended by a key.
 - **Left for the real build:** the commands (`goal`, `domains` and the like) still exist; the data still has the old form; two machines (r-one-clock) and sync are untouched; the old conformance corpus was not run and no longer fits.
 
+## 25. A short name for session and window
+- **Said:** "any compact notation for session and window to show instead of just the window number?"
+- **Prototype:** tmux's own `session:window`. An agent in another tmux session has `other:0` where the others have their number, in place of the line "in other:0"; the session's name is cut to 8 columns. Windows of this tmux session keep the bare number, which is also the key after the prefix.
+- **Open:** whether Mateus wants the session's name on every window too.
+
 ## Handover from the orchestrating session (2026-12-23)
 It has wrapped up; the redesign stays here, with Mateus. This file is the list from now on, no longer the copy in its scratchpad. What it passed on:
 - `main` is at ac3817c (part 4, agy waiting, git access in worktrees); `ui/feedback` started from 740f0c7 and lacks it. Merged on 2026-12-23, with Mateus's yes.
