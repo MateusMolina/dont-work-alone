@@ -284,6 +284,7 @@ impl Pane {
                 self.app.at(s.pane(&me).is_some_and(|p| p.active), s.mark_beside(&me));
                 let places = &mut self.places;
                 self.app.windows = s.windows(&me, |folder| places.entry(folder.to_string()).or_insert_with(|| belongs(folder)).clone());
+                self.app.elsewhere = s.elsewhere(&me);
                 self.app.window = s.pane(&me).map(|p| p.window.clone());
                 self.snapshot = s;
                 if let Err(e) = self.follow() {

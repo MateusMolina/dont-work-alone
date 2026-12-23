@@ -9,6 +9,7 @@ use dwa_core::model::{AgentState, Id};
 use dwa_core::service::StatusView;
 use dwa_core::time::Ts;
 use ratatui::crossterm::event::{KeyCode, KeyModifiers};
+use std::collections::HashMap;
 
 /// What is left to do in tmux after a key.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -35,6 +36,8 @@ pub struct App {
     /// The windows of this tmux session, and the one this pane is in.
     pub windows: Vec<Window>,
     pub window: Option<String>,
+    /// Where the agent sessions in other tmux sessions are.
+    pub elsewhere: HashMap<String, String>,
     /// Where the arrows moved the bar, while the person is in this pane.
     moved: Option<Key>,
     /// The session `x` was pressed on while its agent was busy: once more closes it.
@@ -64,7 +67,7 @@ pub fn go_on(svc: &Svc, st: &StatusView, here: Option<Id>) -> dwa_core::Result<(
 
 impl App {
     pub fn new(machine: String) -> App {
-        App { machine, status: None, now: 0, active: false, beside: None, windows: Vec::new(), window: None, moved: None, sure: None, ask: None, said: None, help: false, turn: 0, notice: None }
+        App { machine, status: None, now: 0, active: false, beside: None, windows: Vec::new(), window: None, elsewhere: HashMap::new(), moved: None, sure: None, ask: None, said: None, help: false, turn: 0, notice: None }
     }
 
     pub fn status(&self) -> Option<&StatusView> {
@@ -148,6 +151,7 @@ impl App {
             titles: s.panes.iter().filter(|p| !p.mark.is_empty()).map(|p| (p.mark.as_str(), p.title.as_str())).collect(),
             windows: &self.windows,
             window: self.window.as_deref(),
+            elsewhere: Some(&self.elsewhere),
             here: self.bar(),
             turn: self.turn,
             asks: self.ask.as_ref().map(|answer| Question { prompt: "target for today", answer }),

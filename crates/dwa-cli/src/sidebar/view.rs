@@ -51,6 +51,8 @@ pub struct View<'a> {
     /// The windows of this tmux session, and the one this is drawn in.
     pub windows: &'a [Window],
     pub window: Option<&'a str>,
+    /// Where the agent sessions in other tmux sessions are, by the agent session.
+    pub elsewhere: Option<&'a HashMap<String, String>>,
     /// What has the bar.
     pub here: Option<Key>,
     /// Counts up while a spinner turns.
@@ -444,6 +446,9 @@ fn tile(v: &View, s: &Session, agent: Option<&AgentSession>, focused: bool, numb
         let since = agent.map_or(0, |a| (v.now - a.since).max(0));
         below.push(vec![Span::styled(format!("waiting for you · {}", hours(since)), icon_style(state))]);
     }
+    if let Some(at) = agent.and_then(|a| v.elsewhere?.get(&a.id)) {
+        below.push(vec![Span::styled(cut(&format!("in {at}"), room), DIM)]);
+    }
     if let Some(m) = agent.and_then(|a| a.machine.as_deref()).filter(|m| *m != v.machine) {
         below.push(vec![Span::styled(cut(&format!("on {m}"), room), DIM)]);
     }
@@ -680,9 +685,10 @@ mod tests {
         let ids: Vec<Id> = rows(&st, &windows).iter().map(id).collect();
         assert_eq!(ids, [3, 1, 5, 2, 4], "without a window last");
         st.focused = [(1, 600)].into();
-        let l = lines(&View { windows: &windows, ..view(&st) }, 24);
+        let elsewhere = HashMap::from([("d".into(), "other:0".into())]);
+        let l = lines(&View { windows: &windows, elsewhere: Some(&elsewhere), ..view(&st) }, 24);
         assert_eq!(l[3..8], ["  ──────────────────────────", " dont-work-alone  ○", " 1  ✓ session 3", " 12 ⠋ session 1", "      10m today"]);
-        assert_eq!(l[13..15], [" gone", "    ✓ session 4"]);
+        assert_eq!(l[13..16], [" gone", "    ✓ session 4", "      in other:0"]);
 
         // Windows without an agent, one of them looked at; the session with their time has no tile.
         let windows = [at(0, own, &[]), at(1, own, &["a"]), at(2, None, &["gone"])];

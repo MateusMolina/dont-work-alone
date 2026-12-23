@@ -15,7 +15,7 @@ use crate::place::Place;
 use crate::mux::{env_nonempty, self_command_path, tmux, MARK};
 use crate::sync::lock::{self, Lock};
 use anyhow::{Context, Result};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 
 /// The width of the sidebar, and of the narrowest window that has one.
@@ -451,6 +451,14 @@ impl Snapshot {
         windows.into_iter().filter_map(window).collect()
     }
 
+    /// The agent sessions in windows of other tmux sessions than that of the pane `id`, and where:
+    /// `<tmux session>:<number>`.
+    pub fn elsewhere(&self, id: &str) -> HashMap<String, String> {
+        let Some((own, _)) = self.pane(id).and_then(|p| p.numbers.first()) else { return HashMap::new() };
+        let others = self.panes.iter().filter(|p| !p.mark.is_empty() && p.numbers.iter().all(|(s, _)| s != own));
+        others.filter_map(|p| p.numbers.first().map(|(s, n)| (p.mark.clone(), format!("{s}:{n}")))).collect()
+    }
+
     pub fn attached(&self) -> bool {
         self.panes.iter().any(|p| p.attached)
     }
@@ -459,7 +467,7 @@ impl Snapshot {
 /// Reads it in one call of tmux.
 pub fn snapshot() -> Result<Snapshot> {
     let format = format!(
-        "#{{pane_id}}\t#{{window_id}}\t#{{session_id}} #{{window_index}}\t#{{window_active}}\t#{{?pane_active,active,#{{?pane_last,last,}}}}\t#{{session_attached}}\t#{{{PANE}}}\t#{{window_zoomed_flag}}\t#{{{MARK}}}\t#{{{ICON}}}\t#{{?automatic-rename,#{{pane_current_command}},#{{window_name}}}}\t#{{pane_current_path}}\t#{{?#{{==:#{{pane_title}},#{{host}}}},,#{{pane_title}}}}"
+        "#{{pane_id}}\t#{{window_id}}\t#{{session_name}}:#{{window_index}}\t#{{window_active}}\t#{{?pane_active,active,#{{?pane_last,last,}}}}\t#{{session_attached}}\t#{{{PANE}}}\t#{{window_zoomed_flag}}\t#{{{MARK}}}\t#{{{ICON}}}\t#{{?automatic-rename,#{{pane_current_command}},#{{window_name}}}}\t#{{pane_current_path}}\t#{{?#{{==:#{{pane_title}},#{{host}}}},,#{{pane_title}}}}"
     );
     let key = format!("prefix #{{?{BOUND},#{{prefix}},}}");
     let out = tmux(&["show-options", "-sqv", STATE, ";", "display-message", "-p", &key, ";", "list-panes", "-a", "-F", &format])?;
@@ -479,7 +487,7 @@ fn parse_snapshot(out: &str) -> Snapshot {
         };
         let attached = !matches!(clients, "" | "0");
         let seen = attached && current == "1";
-        let number = number.split_once(' ').and_then(|(s, n)| Some((s.to_string(), n.parse().ok()?)));
+        let number = number.rsplit_once(':').and_then(|(s, n)| Some((s.to_string(), n.parse().ok()?)));
         // A window linked into several sessions is listed in each.
         if let Some(p) = s.panes.iter_mut().find(|p| p.id == id) {
             p.seen |= seen;
@@ -709,7 +717,7 @@ mod tests {
         let row = |id: &str, window: &str, number: &str, current: u8, clients: u8, sidebar: &str| {
             format!("{id}\t{window}\t{number}\t{current}\tactive\t{clients}\t{sidebar}\t0\tm-{id}\t\tn-{id}\t/x\ta\ttitle")
         };
-        let s = parse_snapshot(&["shown".into(), "prefix C-b".into(), row("%1", "@1", "$0 4", 1, 0, ""), row("%1", "@1", "$1 7", 0, 1, ""), row("%2", "@2", "$1 2", 1, 1, "1"), row("%3", "@3", "$2 0", 1, 0, "")].join("\n"));
+        let s = parse_snapshot(&["shown".into(), "prefix C-b".into(), row("%1", "@1", "a:4", 1, 0, ""), row("%1", "@1", "b:7", 0, 1, ""), row("%2", "@2", "b:2", 1, 1, "1"), row("%3", "@3", "c:0", 1, 0, "")].join("\n"));
         assert_eq!(s.prefix, "C-b");
         assert!(s.shown && s.attached() && s.alone("%2") && !s.alone("%1"));
         let p = s.pane("%1").unwrap();
@@ -721,6 +729,7 @@ mod tests {
             s.windows(id, place).into_iter().map(|w| (w.number, w.name)).collect()
         };
         assert_eq!((of("%2"), of("%1")), (vec![(7, "n-%1".into())], vec![(4, "n-%1".into())]), "as its own tmux session numbers them");
+        assert_eq!(s.elsewhere("%2"), HashMap::from([("m-%3".into(), "c:0".into())]));
         assert!(!parse_snapshot("hidden").shown);
     }
 }
