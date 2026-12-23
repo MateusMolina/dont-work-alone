@@ -1,6 +1,6 @@
 //! The commands. They print one line for people, or JSON.
 
-use crate::{mux, paths, place, route, status, Cmd, Svc};
+use crate::{mux, paths, place, running, route, status, Cmd, Svc};
 use anyhow::{bail, Context, Result};
 use clap::Subcommand;
 use dwa_core::model::{AgentState, Id, Reverted, Session};
@@ -98,7 +98,7 @@ fn day_done(day: Option<DayView>) {
 
 /// Shows the multiplexer window of `id` (or of the session that has the focus), resuming its agent in a
 /// new window when no marked window exists and it runs on this machine (@workspace/go,
-/// @workspace/go-resume, @workspace/go-elsewhere, @workspace/go-fail).
+/// @workspace/go-running, @workspace/go-resume, @workspace/go-elsewhere, @workspace/go-fail).
 pub fn go(svc: &Svc, id: Option<Id>) -> Result<Session> {
     let (session, agent) = svc.go_target(id)?;
     let resume = svc.setting(&keys::resume_key(&agent.kind));
@@ -113,12 +113,28 @@ pub fn go(svc: &Svc, id: Option<Id>) -> Result<Session> {
                     session.id
                 );
             }
-            let cmd = mux::fill(&resume?, &agent.id);
-            let folder = match agent.folder {
-                Some(f) => f,
-                None => place::cwd_string()?,
-            };
-            mux::open_window(&folder, &cmd, &agent.id)?
+            match running::find(&agent.id) {
+                Some(running::Place::Pane(win)) => {
+                    mux::mark_pane(&win.pane_target(), &agent.id, false)?;
+                    win
+                }
+                Some(running::Place::Background(pid)) => bail!(
+                    "the agent of session {} still runs in the background (process {pid}): `claude agents` shows it",
+                    session.id
+                ),
+                Some(running::Place::Elsewhere(pid)) => bail!(
+                    "the agent of session {} still runs outside the terminal multiplexer (process {pid}): go to its terminal, or close it there first",
+                    session.id
+                ),
+                None => {
+                    let cmd = mux::fill(&resume?, &agent.id);
+                    let folder = match agent.folder {
+                        Some(f) => f,
+                        None => place::cwd_string()?,
+                    };
+                    mux::open_window(&folder, &cmd, &agent.id)?
+                }
+            }
         }
     };
     mux::show(&win)?;

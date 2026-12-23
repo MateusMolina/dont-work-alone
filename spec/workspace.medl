@@ -65,8 +65,11 @@ A @session with a @goal outlives its @window: the @person resumes it with `dwa g
 [:req [#go]]
     `dwa go [<id>]` MUST show in the terminal multiplexer the @window of the @agent-session of the @session of that @session-id, or without one of the @session that has the @focus, when the multiplexer has one: switching the client dwa runs in to its session, and selecting it there.
 
+[:req [#go-running]]
+    When the multiplexer has no @window of that @agent-session, it was recorded on this @machine or with no @machine-name, and Claude Code records (`sessions/<pid>.json` in its configuration folder) one or more programs that run it and have not ended, `dwa go` MUST, but on Windows, set the @mark of that @agent-session on a pane of the multiplexer that one of them runs in and show its window as @go says, or, when none runs in a pane, fail, saying that it runs outside the multiplexer or, for one without a terminal of its own, in the background.
+
 [:req [#go-resume]]
-    When the multiplexer has no @window of that @agent-session and it was recorded on this @machine or with no @machine-name, `dwa go` MUST open a new window (@window-session) in the @folder recorded with the @agent-session (@agent-open), running the resume command of its @agent-kind, set the @mark of that @agent-session on its pane, and show it as @go says.
+    When the multiplexer has no @window of that @agent-session, no program runs it as @go-running says, and it was recorded on this @machine or with no @machine-name, `dwa go` MUST open a new window (@window-session) in the @folder recorded with the @agent-session (@agent-open), running the resume command of its @agent-kind, set the @mark of that @agent-session on its pane, and show it as @go says.
 
 [:req [#go-elsewhere]]
     When the multiplexer has no @window of that @agent-session and it was recorded on another @machine, `dwa go` MUST fail, naming that @machine.
@@ -86,4 +89,6 @@ An @agent-session recorded on another @machine runs there, or ran there and was 
     `dwa go` MUST NOT change the @state.
 
 Going to a @session is looking at it: the @focus stays where it is (@go-attention), and dwa never opens a second @window for an @agent-session whose @window is still there.
+An @agent opened before dwa was connected to it runs without a @mark (@go-running); resumed beside itself, it would be two programs writing to one conversation.
+Windows does not tell in which terminal a program runs, so there dwa resumes it all the same.
 No conformance case can see a @window, so a person's inspection covers what the requirements of this document say about them.
