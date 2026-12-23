@@ -70,9 +70,9 @@ Known before, not collected here: the selection bar only while the sidebar is ac
 - **Said:** "also no j,k,f,x,u,+,-. I will explain. Also break and pause should be unified. I will call it just break for now on. Space manually starts break. After 45min (settable) or more of continuous focus, a break starts. Shows as a splash screen. +,- adds/reduces mins to the break. Every 45min of continuous focus anywhere shows as a circle. (in the sessions too). Also focus unit concept should change as well. It is just a configurable amount of time, which can be used to easily set the target."
 - **Settled:** keys j k f x u go, + and - are only on the break's screen; pause and break are one; Space starts a break; one starts by itself after the focus length, on a screen of its own; a circle is one focus length without a break; the focus length is a setting, and the target is a number of them.
 - **Prototype:** aed3e80: all of it, in the sidebar; the commands are unchanged (`dwa pause`, `stop`, `unit`, `extend`). Checked in a copy of the mock; not yet judged by Mateus.
-- **Chosen by the agent, to be confirmed:** the break starts right at the focus length; it does not end by itself: at its end the screen says so and waits for Space, so time away is never counted; Esc hides the screen and the break goes on; keys on the screen count only after 1.5 s without typing; a circle shows at the session that had most of that stretch; stretches cut short earn no circle but their time counts; Enter and U went with the keys that gave them a purpose; Space needs the sidebar active (prefix a, then Space); all sessions stay in the sidebar during a break.
+- **Chosen by the agent, to be confirmed:** the break starts right at the focus length; it does not end by itself: at its end the screen says so and waits for Space, so time away is never counted; Esc hides the screen and the break goes on; keys on the screen count only after 1.5 s without typing; a circle shows at the session that had most of that stretch; stretches cut short earn no circle but their time counts; Enter (back since, 12) and U went with the keys that gave them a purpose; Space needs the sidebar active (prefix a, then Space); all sessions stay in the sidebar during a break.
 - **Settled:** a session leaves the sidebar when its agent closes ("yes"). Prototype: 515a056.
-- **Open:** what is typed at the moment a break starts is lost; "or more" in "45min or more": may one go on past it?; how a closed session is opened again without Enter (`dwa go`).
+- **Open:** what is typed at the moment a break starts is lost; "or more" in "45min or more": may one go on past it?.
 
 ## 11. An interruption should not cost the circle
 - **Said:** "Oh, we need to brainstorm a way to make this more flexible." (of a call at minute 40 that costs the circle)
@@ -86,6 +86,11 @@ Known before, not collected here: the selection bar only while the sidebar is ac
 - **Model B rejected:** "Model B introduces strange concepts like "long circle". Model A keeps it simple: circle = focus unit. Any other model you can suggest?"
 - **Model C, agreed to be tried ("yes"); prototype 19d380d, checked in a copy of the mock, not yet judged by Mateus:** (1) a circle is a focus unit, 45 min of focus; (2) a break, of any length, stops it, and it goes on where it stood; (3) a full one starts a break. No full or short break, one clock. A break cut short comes back with the next circle, not after 10 min. Cost: after lunch at minute 40 a break comes 5 min later. It replaces what was settled above on a full break and the 10 min.
 - **Follows in the prototype:** the top line is how full the circle is; the circles of the day come from its whole time, those of a session from its own, so those of the sessions may add up to fewer; a day starts with an empty circle.
+
+## 12. The arrows and Enter are back
+- **Said:** "bring back up,down and enter"
+- **Settled:** ↑ and ↓ move the bar, Enter goes to that session, which so has the focus. j, k and the other keys stay out.
+- **Prototype:** 51c4bcf: the bar starts at the session of the window, and is back there when the person leaves the sidebar; in a window without a session the first ↓ brings it in at the top. Checked in a copy of the mock; not yet judged by Mateus.
 
 ## Handover from the orchestrating session (2026-12-23)
 It has wrapped up; the redesign stays here, with Mateus. This file is the list from now on, no longer the copy in its scratchpad. What it passed on:
