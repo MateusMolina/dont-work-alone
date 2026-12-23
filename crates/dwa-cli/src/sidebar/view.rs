@@ -250,13 +250,13 @@ fn clock(st: &StatusView) -> Line<'static> {
         let text = format!("{what}{} / {}", fmt_clock(length), meant.max(0) / 60);
         let spans = match (stands_out, paused) {
             (true, _) => vec![Span::raw("  "), Span::styled(format!(" {text} "), WARN)],
-            (_, true) => vec![Span::styled(format!("   ⏸ {text} paused"), Style::new().fg(Color::Magenta))],
+            (_, true) => vec![Span::styled(format!("   {text}  away"), DIM)],
             _ => vec![Span::styled(format!("   {text}"), Style::new().fg(color).add_modifier(Modifier::BOLD))],
         };
         Line::from(spans)
     };
-    if st.focus.as_ref().is_some_and(|f| f.running.is_some()) {
-        return line("", total(st) % st.full, st.full, false, false, Color::Reset);
+    if let Some(unit) = st.focus.as_ref().and_then(|f| f.running.as_ref()) {
+        return line("", total(st) % st.full, st.full, unit.paused.is_some(), false, Color::Reset);
     }
     match st.brk.filter(|b| !b.over || st.focus.is_some()) {
         Some(b) => line("break ", b.length, b.meant, b.paused.is_some(), b.over, Color::Green),
@@ -740,6 +740,8 @@ mod tests {
         let mut st = status(1);
         let clock = |st: &StatusView| lines(&view(st), 12)[0].clone();
         assert_eq!(clock(&st), "   18:20 / 45");
+        st.focus.as_mut().unwrap().running.as_mut().unwrap().paused = Some(dwa_core::model::Pause { id: 1, started_at: 0, ended_at: None });
+        assert_eq!(clock(&st), "   18:20 / 45  away");
         st.focus.as_mut().unwrap().running = None;
         st.brk = Some(rest(200));
         assert_eq!((clock(&st).as_str(), sessions(&st).len()), ("   break 03:20 / 5", 2));

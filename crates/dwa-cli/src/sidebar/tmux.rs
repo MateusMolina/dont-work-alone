@@ -15,6 +15,7 @@ use crate::place::Place;
 use crate::mux::{env_nonempty, self_command_path, tmux, MARK};
 use crate::sync::lock::{self, Lock};
 use anyhow::{Context, Result};
+use dwa_core::time::Ts;
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 
@@ -157,6 +158,12 @@ fn agent_among(ps: &str, kind: &str) -> Option<String> {
         let runs = words.take(2).any(|w| w.rsplit('/').next().is_some_and(|name| name.contains(kind)));
         (stat.contains('+') && runs).then(|| pid.to_string())
     })
+}
+
+/// When something was last typed in a client.
+pub fn typed() -> Option<Ts> {
+    let out = tmux(&["list-clients", "-F", "#{client_activity}"]).ok()?;
+    out.lines().filter_map(|l| l.trim().parse().ok()).max()
 }
 
 /// Goes to a window of this tmux session.

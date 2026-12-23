@@ -641,6 +641,21 @@ impl<S: Store> Service<S> {
         })
     }
 
+    /// The person is away since `since`: the running unit stands still from then on, but from no
+    /// earlier than it or its latest pause allows. Whether it ran.
+    pub fn away(&self, since: Ts) -> Result<bool> {
+        self.command(|| {
+            let Some(u) = self.store.running_unit()? else { return Ok(false) };
+            if self.store.lasting_pause()?.is_some() {
+                return Ok(false);
+            }
+            let ends = self.store.pauses_between(u.started_at, Ts::MAX)?.into_iter().filter_map(|p| p.ended_at);
+            let from = ends.fold(since.max(u.started_at), Ts::max).min(self.now());
+            self.store.add_pause(from)?;
+            Ok(true)
+        })
+    }
+
     /// `dwa resume`: @session/pause-resume, @session/pause-resume-none. The pause it ended.
     pub fn resume(&self) -> Result<Pause> {
         self.command(|| self.end_pause(self.now())?.ok_or_else(|| Error::invalid("nothing is paused")))

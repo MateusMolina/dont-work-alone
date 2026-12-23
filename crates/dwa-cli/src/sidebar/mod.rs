@@ -4,6 +4,7 @@
 //! there are, the alert, the sync and the icons, is done by the one that holds a lock.
 
 mod app;
+mod away;
 mod layout;
 pub mod notice;
 mod splash;
@@ -17,6 +18,7 @@ use crate::sync::Live;
 use crate::{cmd, notify, paths, programs, update, Svc};
 use anyhow::{bail, Result};
 use app::{App, Then};
+use away::{Told, Watch};
 use clap::Subcommand;
 use dwa_core::model::{AgentState, Id};
 use dwa_core::service::Report;
@@ -179,6 +181,7 @@ struct Lead {
     sync: Option<Live>,
     /// The break whose screen was opened, and the clients it was opened on.
     splash: (Option<Id>, Vec<String>),
+    away: Watch,
 }
 
 struct Pane {
@@ -361,7 +364,7 @@ impl Pane {
     fn take_lead(&mut self) {
         if self.lead.is_none() {
             let lock = tmux::dir().ok().and_then(|d| lock::try_exclusive(&d.join(tmux::lead_file())));
-            self.lead = lock.map(|l| Lead { _lock: l, sync: None, splash: (None, Vec::new()) });
+            self.lead = lock.map(|l| Lead { _lock: l, sync: None, splash: (None, Vec::new()), away: Watch::default() });
         }
     }
 
@@ -374,6 +377,20 @@ impl Pane {
             update::look(update::Why::Day);
         }
         if self.snapshot.shown {
+            let running = self.app.status().and_then(|st| st.focus.as_ref()?.running.as_ref());
+            let paused = running.map(|r| r.paused.is_some());
+            let now = self.svc.now();
+            self.svc.look_away();
+            // Only time that counts can stop; the breaks go on whether the person is there or not.
+            let changed = match (lead.away.look(now, paused == Some(true)), paused) {
+                (Some(Told::Away(since)), Some(false)) => self.svc.away(since)?,
+                (Some(Told::Slept(since)), Some(false)) => self.svc.away(since)? && self.svc.resume().is_ok(),
+                (Some(Told::Here | Told::Slept(_)), Some(true)) => self.svc.resume().is_ok(),
+                _ => false,
+            };
+            if changed {
+                self.app.read(&self.svc)?;
+            }
             // A full circle starts a break, which has a screen.
             if self.app.status().is_some_and(|st| st.break_due && st.focus.as_ref().is_some_and(|f| f.running.is_some())) {
                 self.svc.stop_unit(false)?;
