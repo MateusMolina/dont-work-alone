@@ -217,8 +217,7 @@ fn handle(event: &str) -> Result<Vec<String>> {
             svc.cleared(&old, id)?;
         }
     }
-    // Seen from a window of another tmux over ssh, the clock is there, not here.
-    let prompt = event == "UserPromptSubmit" && !crate::sidebar::clock_is_outside();
+    let prompt = event == "UserPromptSubmit";
     // A tool call mostly finds the agent working already; its pane has been marked since.
     if event == "PostToolUse" && svc.agent(id)?.is_none_or(|a| a.state == state) {
         return Ok(Vec::new());

@@ -7,19 +7,17 @@ mod app;
 mod away;
 mod layout;
 pub mod notice;
-mod outer;
 mod splash;
 mod tmux;
+mod track;
 mod view;
 
 use crate::mux::env_nonempty;
 use crate::place::{self, Place};
-use crate::sync::lock::{self, Lock};
-use crate::sync::Live;
-use crate::{cmd, notify, paths, programs, update, Svc};
+use crate::sync::lock;
+use crate::{cmd, programs, update, Svc};
 use anyhow::{bail, Result};
 use app::{App, Then};
-use away::Watch;
 use clap::Subcommand;
 use dwa_core::model::{AgentState, Id};
 use dwa_core::service::Report;
@@ -48,6 +46,8 @@ pub enum SidebarCmd {
     Hide,
     /// The screen of a break
     Break,
+    /// What counts, in the background
+    Track,
 }
 
 /// But for the pane itself, tmux runs these in the background and would show what they say in
@@ -62,6 +62,7 @@ pub fn command(what: SidebarCmd) -> Result<()> {
         SidebarCmd::Auto => drop(tmux::show(true)),
         SidebarCmd::Hide => drop(tmux::hide()),
         SidebarCmd::Break => return splash::run(),
+        SidebarCmd::Track => track::run(),
     }
     Ok(())
 }
@@ -176,37 +177,16 @@ fn over(s: &Snapshot) -> bool {
     false
 }
 
-/// What the one pane that holds the lock does for all.
-struct Lead {
-    _lock: Lock,
-    sync: Option<Live>,
-    /// The break whose screen was opened, and the clients it was opened on.
-    splash: (Option<Id>, Vec<String>),
-    away: Watch,
-}
-
 struct Pane {
     svc: Svc,
     app: App,
     snapshot: Snapshot,
-    lead: Option<Lead>,
     /// When tmux was last asked, and the nudge it was asked after.
     asked: Option<Instant>,
     nudge: Option<SystemTime>,
     renewed: String,
-    /// When a release was last looked for, or found not to be due.
-    looked: Option<Instant>,
-    /// This window while it is looked at, and the session its time belongs to.
-    here: Option<(String, Id)>,
-    /// What was told to the dwa around this one, and to which terminals.
-    told: Option<(Vec<String>, outer::Told)>,
     /// Where the folders of the windows belong, as git told.
     places: HashMap<String, Place>,
-}
-
-/// Whether the clock is on the machine this one is reached from.
-pub fn clock_is_outside() -> bool {
-    tmux::over_ssh_inside()
 }
 
 /// Where a folder belongs: to its repository, or to itself.
@@ -218,7 +198,7 @@ fn belongs(folder: &str) -> Place {
 impl Pane {
     fn open() -> Result<Pane> {
         let app = App::new(crate::sync::machine());
-        Ok(Pane { svc: programs::open()?, app, snapshot: Snapshot::default(), lead: None, asked: None, nudge: None, renewed: tmux::renewed(), looked: None, here: None, told: None, places: HashMap::new() })
+        Ok(Pane { svc: programs::open()?, app, snapshot: Snapshot::default(), asked: None, nudge: None, renewed: tmux::renewed(), places: HashMap::new() })
     }
 
     fn seen(&self) -> bool {
@@ -234,8 +214,7 @@ impl Pane {
                 }
                 read = None;
             }
-            self.take_lead();
-            let every = if self.seen() || self.lead.is_some() { TICK } else { SLOW };
+            let every = if self.seen() { TICK } else { SLOW };
             if read.is_none_or(|t| t.elapsed() >= every) {
                 read = Some(Instant::now());
                 if tmux::renewed() != self.renewed {
@@ -243,7 +222,7 @@ impl Pane {
                 }
                 self.app.notice = notice::read();
                 self.app.read(&self.svc)?;
-                self.lead()?;
+                track::tend();
             }
             let turns = self.seen() && self.app.turns();
             if self.seen() {
@@ -298,66 +277,10 @@ impl Pane {
                 self.app.elsewhere = s.elsewhere(&me);
                 self.app.window = s.pane(&me).map(|p| p.window.clone());
                 self.snapshot = s;
-                self.app.inner = !self.snapshot.outer(&me).is_empty();
-                if let Err(e) = self.follow() {
-                    self.app.say(format!("{e:#}"), true);
-                }
             }
             Err(_) => return false,
         }
         true
-    }
-
-    /// The session of the window that is looked at has the focus: that of its agent, or without
-    /// one that of the place. While none has it, as before
-    /// the first prompt of the day, looking gives it to none: a prompt does, and starts the clock.
-    fn follow(&mut self) -> Result<()> {
-        let me = me();
-        let window = self.app.windows.iter().find(|w| Some(&w.id) == self.app.window.as_ref());
-        let Some(window) = window.filter(|_| self.snapshot.pane(&me).is_some_and(|p| p.seen)) else {
-            (self.here, self.told) = (None, None);
-            return Ok(());
-        };
-        let agent = match self.snapshot.mark_beside(&me) {
-            Some(mark) => self.svc.session_of(mark)?.filter(|s| s.is_active()),
-            None => None,
-        };
-        // That of the place is there before it is needed: the clock goes on when the agent closes.
-        let Place { project, folder, branch } = window.place.clone();
-        if self.app.inner {
-            self.here = None;
-            let (place, working) = match (&agent, self.snapshot.mark_beside(&me)) {
-                (Some(s), Some(mark)) => {
-                    let working = self.svc.agent(mark)?.is_some_and(|a| a.state == AgentState::Working);
-                    (Place { project: s.project.clone(), folder: s.folder.clone(), branch: None }, working)
-                }
-                _ => (Place { project, folder, branch: None }, false),
-            };
-            let told = Some((self.snapshot.outer(&me), outer::Told { machine: self.app.machine.clone(), place, working }));
-            if told != self.told {
-                self.told = told;
-                self.told.iter().for_each(|(ttys, t)| outer::tell(ttys, t));
-            }
-            self.svc.look_away();
-            return Ok(());
-        }
-        self.told = None;
-        // An agent that works there was prompted there: as here, that starts the clock.
-        let starts = window.told.as_ref().is_some_and(|t| t.working);
-        let plain = self.svc.place_session(project, folder, branch)?;
-        let here = Some((window.id.clone(), agent.unwrap_or(plain).id));
-        if here != self.here || (starts && self.svc.focus()?.is_none()) {
-            self.here = here;
-            let had = self.svc.focus()?.map(|f| f.session.id);
-            if let Some((_, id)) = &self.here {
-                if had.map_or(starts, |had| had != *id) {
-                    self.svc.focus_on(*id)?;
-                }
-            }
-            self.app.read(&self.svc)?;
-        }
-        self.svc.look_away();
-        Ok(())
     }
 
     /// Ends session `id` and the program of its agent, which leaves the shell it was started from.
@@ -387,91 +310,6 @@ impl Pane {
         self.svc.report(closed)?;
         crate::mux::unmark(&agent.id);
         Ok(name)
-    }
-
-    /// Takes the lock when no other pane of this server has it.
-    fn take_lead(&mut self) {
-        if self.lead.is_none() {
-            let lock = tmux::dir().ok().and_then(|d| lock::try_exclusive(&d.join(tmux::lead_file())));
-            self.lead = lock.map(|l| Lead { _lock: l, sync: None, splash: (None, Vec::new()), away: Watch::default() });
-        }
-    }
-
-    fn lead(&mut self) -> Result<()> {
-        let Some(lead) = &mut self.lead else { return Ok(()) };
-        programs::close_ended(&self.svc, true)?;
-        // @setup/update-auto
-        if self.snapshot.shown && self.looked.is_none_or(|t| t.elapsed() >= Duration::from_secs(60)) {
-            self.looked = Some(Instant::now());
-            update::look(update::Why::Day);
-        }
-        // The dwa around this one has the clock. One that runs here, over ssh, stands still.
-        if self.app.inner && tmux::over_ssh_inside() && lead.sync.is_none() {
-            self.svc.away(self.svc.now())?;
-            self.svc.look_away();
-        }
-        if self.snapshot.shown && !self.app.inner {
-            let running = self.app.status().and_then(|st| st.focus.as_ref()?.running.as_ref());
-            let paused = running.map(|r| r.paused.is_some());
-            let now = self.svc.now();
-            self.svc.look_away();
-            // Only time that counts can stop; the breaks go on whether the person is there or not.
-            let changed = match (lead.away.look(now, paused == Some(true)), paused) {
-                (Some(away::Told::Away(since)), Some(false)) => self.svc.away(since)?,
-                (Some(away::Told::Slept(since)), Some(false)) => self.svc.away(since)? && self.svc.resume().is_ok(),
-                (Some(away::Told::Here | away::Told::Slept(_)), Some(true)) => self.svc.resume().is_ok(),
-                _ => false,
-            };
-            if changed {
-                self.app.read(&self.svc)?;
-            }
-            // A full circle starts a break, which has a screen.
-            if self.app.status().is_some_and(|st| st.break_due && st.focus.as_ref().is_some_and(|f| f.running.is_some())) {
-                self.svc.stop_unit(false)?;
-                self.app.read(&self.svc)?;
-                notify::alert("Time for a break", "A circle is full");
-            }
-            let brk = self.app.status().filter(|st| !view::sessions(st).is_empty()).and_then(|st| st.brk).map(|b| b.after.id);
-            if brk != lead.splash.0 {
-                lead.splash = (brk, Vec::new());
-            }
-            if brk.is_some() {
-                for client in tmux::clients()? {
-                    if !lead.splash.1.contains(&client) {
-                        tmux::splash(&client)?;
-                        lead.splash.1.push(client);
-                    }
-                }
-            }
-        }
-        // @sidebar/sidebar-syncs
-        if !self.snapshot.attached() {
-            lead.sync = None;
-        } else if lead.sync.is_none() {
-            lead.sync = Live::start(&paths::location()?);
-        }
-        if let Some(said) = lead.sync.as_ref().and_then(Live::said) {
-            self.app.say(said, false);
-        }
-        self.icons()
-    }
-
-    /// @sidebar/window-icon
-    fn icons(&mut self) -> Result<()> {
-        if self.app.status().is_none() {
-            return Ok(());
-        }
-        for p in self.snapshot.panes.iter_mut().filter(|p| !p.sidebar) {
-            let hidden = !self.snapshot.shown || p.mark.is_empty();
-            let state: Option<AgentState> = if hidden { None } else { self.svc.agent(&p.mark)?.map(|a| a.state) };
-            let icon = state.map(|s| format!("{} ", view::state_icon(Some(s)))).unwrap_or_default();
-            if icon != p.icon {
-                tmux::set_icon(&p.id, &icon);
-                p.icon = icon;
-            }
-        }
-        self.svc.look_away();
-        Ok(())
     }
 
     fn key(&mut self, code: event::KeyCode, mods: event::KeyModifiers) {

@@ -176,6 +176,12 @@ Known before, not collected here: the selection bar only while the sidebar is ac
 - **For the experiment:** the free answers to cases 1 and 2 found a gap in a rule (when a day starts). With options and the recommended one first, the rest shows what Mateus prefers, not what they would have predicted.
 - **Results:** now in `model/model.medl` beside each rule; `answers.md` is gone (f52b5aa has it).
 
+## 24. The mock follows the page
+- **Said:** "can you ge the mock up to speed?"
+- **Prototype:** "proto(sidebar): the rules of the page": a background process per tmux server (`dwa sidebar track`) counts, whether the sidebar is shown or not, and ends with tmux; the panes only draw. The clock starts with the first thing done in tmux on a day; a break past its length shows `break +mm:ss` until any key in tmux; the first 5 minutes of an absence count; without a terminal on tmux nothing counts; agents are no longer told to ask for a goal; the code for a dwa inside another tmux is reverted.
+- **Checked:** the rules of the clock as tests (`sidebar/track.rs`), and in a copy of the mock with keys from a real terminal: hiding and showing, a locked screen, an overdue break ended by a key.
+- **Left for the real build:** the commands (`goal`, `domains` and the like) still exist; the data still has the old form; two machines (r-one-clock) and sync are untouched; the old conformance corpus was not run and no longer fits.
+
 ## Handover from the orchestrating session (2026-12-23)
 It has wrapped up; the redesign stays here, with Mateus. This file is the list from now on, no longer the copy in its scratchpad. What it passed on:
 - `main` is at ac3817c (part 4, agy waiting, git access in worktrees); `ui/feedback` started from 740f0c7 and lacks it. Merged on 2026-12-23, with Mateus's yes.

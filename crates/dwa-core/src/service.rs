@@ -1010,7 +1010,7 @@ impl<S: Store> Service<S> {
 
     /// The person prompted the agent of the active session `s`, which that prompt `started`:
     /// what it does to the focus and the units, and what the agent is told.
-    fn prompted(&self, s: Session, started: bool) -> Result<Vec<String>> {
+    fn prompted(&self, s: Session, _started: bool) -> Result<Vec<String>> {
         let today = self.today()?;
         let day = self.day_view(&today)?;
         // @agent/agent-takes-focus
@@ -1036,23 +1036,13 @@ impl<S: Store> Service<S> {
         if f.session != s.id {
             return Ok(Vec::new());
         }
-        let mut told = Vec::new();
+        let told = Vec::new();
         // @agent/agent-next-unit
         if self.store.running_unit()?.is_none() && (!day.done() || f.day_done) {
             let over = self.store.last_ended_unit()?.map(|u| self.break_view(u)).transpose()?.is_none_or(|b| b.over);
             if over {
                 self.next_unit()?;
             }
-        }
-        // @agent/agent-ask-goal
-        let again = started && self.store.sessions_of(s.agent_session.as_deref().unwrap_or_default())?.iter().any(|o| !o.is_active());
-        if s.goal.is_none() && !s.goal_told && !again {
-            self.store.put_session(&Session { goal_told: true, ..s })?;
-            told.push(
-                "dwa: this session has no goal yet. Before you do anything else, ask the person what they expect to have when it ends, \
-                 and record their answer in their own words with `dwa goal \"<their words>\"`; go on without one when they give none."
-                    .to_string(),
-            );
         }
         Ok(told)
     }

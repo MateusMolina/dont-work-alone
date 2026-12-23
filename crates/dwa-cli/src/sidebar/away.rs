@@ -5,7 +5,7 @@ use super::tmux;
 use dwa_core::time::Ts;
 use std::process::Command;
 
-/// Without input for this long the person is away, since the last one.
+/// Without input for this long the person is away, from then on.
 const LONG: i64 = 5 * 60;
 /// The system is asked this often.
 const EVERY: i64 = 3;
@@ -35,43 +35,45 @@ pub enum Told {
 #[derive(Default)]
 pub struct Watch {
     looked: Option<Ts>,
-    /// The latest moment the person was known to be here.
-    here: Ts,
+    /// When an app last kept the display on.
+    held: Ts,
 }
 
 impl Watch {
-    /// What there is to tell at `now`, or nothing when it is not time to look, or no way to.
-    pub fn look(&mut self, now: Ts, away: bool) -> Option<Told> {
+    /// What there is to tell at `now`, when something was last typed in tmux at `typed`; nothing
+    /// when it is not time to look, or no way to.
+    pub fn look(&mut self, now: Ts, typed: Ts, away: bool) -> Option<Told> {
         // The first input after a time away counts at once.
         if !away && self.looked.is_some_and(|t| (0..EVERY).contains(&(now - t))) {
             return None;
         }
-        Some(self.judge(now, signs(now)?))
+        let s = signs()?;
+        // Over ssh the input of the person is only what they type here.
+        Some(self.judge(now, Signs { idle: s.idle.min(now - typed), ..s }))
     }
 
-    fn judge(&mut self, now: Ts, s: Signs) -> Told {
+    pub fn judge(&mut self, now: Ts, s: Signs) -> Told {
         let before = self.looked.replace(now);
         let slept = before.filter(|t| now - t > SLEPT);
         if s.locked {
             return Told::Away(slept.unwrap_or(now));
         }
+        if s.held {
+            self.held = now;
+        }
         if s.idle < LONG || s.held {
-            self.here = if s.held { now } else { self.here.max(now - s.idle) };
             return slept.map_or(Told::Here, Told::Slept);
         }
-        Told::Away(self.here.max(now - s.idle))
+        // What went before counts.
+        Told::Away(slept.unwrap_or(self.held.max(now - s.idle + LONG)).min(now))
     }
 }
 
-fn signs(now: Ts) -> Option<Signs> {
+fn signs() -> Option<Signs> {
     // To try it: seconds without input, and `locked` or `held`.
     if let Ok(said) = std::fs::read_to_string(tmux::dir().ok()?.join("idle")) {
         let idle = said.split_whitespace().find_map(|w| w.parse().ok()).unwrap_or(0);
         return Some(Signs { idle, locked: said.contains("locked"), held: said.contains("held") });
-    }
-    // Over ssh the input of this machine is not that of the person: what they type here is.
-    if std::env::var_os("SSH_CONNECTION").is_some_and(|v| !v.is_empty()) {
-        return Some(Signs { idle: now - tmux::typed()?, ..Signs::default() });
     }
     system()
 }
@@ -122,7 +124,7 @@ mod tests {
         let s = |idle| Signs { idle, ..Signs::default() };
         assert_eq!(w.judge(10_000, s(2)), Told::Here);
         assert_eq!(w.judge(10_050, s(299)), Told::Here);
-        assert_eq!(w.judge(10_055, s(301)), Told::Away(9_998), "the last input known, not one before it");
+        assert_eq!(w.judge(10_055, s(301)), Told::Away(10_054), "the five minutes count");
         assert_eq!(w.judge(10_060, s(0)), Told::Here);
     }
 
