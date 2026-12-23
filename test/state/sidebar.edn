@@ -61,8 +61,13 @@
          ["spec/sidebar.medl" :sidebar-toggle] "sha256:f33f5521aa3a69ebb336d860fccdb76e9faa7026269886d8cba79a12fcc38921"}}
 
  ["spec/sidebar.medl" :sidebar-pane-kept]
- {:digest "sha256:f71a9621a48103cb2204cfc7447585b5242583673ea6c46b10f256b2b1e19f1d"
+ {:digest "sha256:8a55c8a9049a15294e23ee8f63c113ad7cc2184ff2d05e1b86b6c5db8d8fb0cf"
   :deps {["spec/sidebar.medl" :sidebar] "sha256:64ca781c771657e2c168a555560c0d1d826cde1831ec270ce726478e08f530d5"}}
+
+ ["spec/sidebar.medl" :sidebar-reach]
+ {:digest "sha256:31cd0adc9b17b1ece2ba3862efa9416031898f3f46731f776bdde7444490719f"
+  :deps {["spec/dwa.medl" :person] "sha256:7a419209a4dcb2f46b2174d4cf26a0986f2a46bef23814733caa0c1a1d124b8a"
+         ["spec/sidebar.medl" :sidebar] "sha256:64ca781c771657e2c168a555560c0d1d826cde1831ec270ce726478e08f530d5"}}
 
  ["spec/sidebar.medl" :sidebar-select]
  {:digest "sha256:1d8c729ebc8aff899f3232852d9c105784573da1bb5b4a54cdee8481d96b1be3"
@@ -89,7 +94,7 @@
          ["spec/workspace.medl" :mark] "sha256:9559911a03dc7ad2b14af8380d41bfce9667803c8d209fa3079a4924bb84dcd8"}}
 
  ["spec/sidebar.medl" :sidebar-tiles]
- {:digest "sha256:9df906b5615be4c4e69ad783e5ce2abf550a6a3665fa409923854ac956ddb323"
+ {:digest "sha256:c9c5b101fdf560b7482eac0c44317752c015b550aed9e7bf703993f202c16866"
   :deps {["spec/session.medl" :background-session] "sha256:6e4d568cd2ce0cb0c09c1980eba4ce4ec2015ea33b71c00561d5ed12efac01ad"
          ["spec/session.medl" :break] "sha256:b12af1d6a8700f11116e48f88337736a49f6c2d868d2218cfe806b6f70954525"
          ["spec/session.medl" :focus] "sha256:d249e1ef6c73eaabe83b648cad32cda2ba03d3f372f7e3aac698c35d5690acf0"
@@ -127,7 +132,7 @@
          ["spec/workspace.medl" :mark] "sha256:9559911a03dc7ad2b14af8380d41bfce9667803c8d209fa3079a4924bb84dcd8"}}
 
  ["spec/sidebar.medl" :window-icon]
- {:digest "sha256:2e2f9518e595a71427840bbc60821f27fd69ae0b8303f19def72856b6e0ea69b"
+ {:digest "sha256:3849dd0532f439ce6b0867c91c14dd65f7600afd9150a1ce8f1e62b3e59d700b"
   :deps {["spec/dwa.medl" :person] "sha256:7a419209a4dcb2f46b2174d4cf26a0986f2a46bef23814733caa0c1a1d124b8a"
          ["spec/session.medl" :break] "sha256:b12af1d6a8700f11116e48f88337736a49f6c2d868d2218cfe806b6f70954525"
          ["spec/session.medl" :focus] "sha256:d249e1ef6c73eaabe83b648cad32cda2ba03d3f372f7e3aac698c35d5690acf0"

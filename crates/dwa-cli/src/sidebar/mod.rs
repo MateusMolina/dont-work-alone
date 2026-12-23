@@ -237,6 +237,7 @@ impl Pane {
     fn key(&mut self, code: event::KeyCode, mods: event::KeyModifiers) {
         match self.app.key(&self.svc, code, mods) {
             Then::Nothing => {}
+            Then::Leave => tmux::leave(&me()),
             Then::Go(id) => {
                 match cmd::go(&self.svc, Some(id)) {
                     // The next time this window is looked at, its own pane is the active one.

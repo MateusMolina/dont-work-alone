@@ -87,10 +87,14 @@ columns wide (`spec/sidebar.medl`):
  ? mm-core                6m     the others, hidden during a break
    Fix the parser
    waiting for you
+ ? keys · C-b a comes here
 ```
 
 `⠹` is an agent at work, `?` one that waits for you, `✓` done, `○` closed, `·` no agent; the names of
 windows show the same. When a focus unit is due, you get one alert.
+
+The prefix key of tmux and `a` go to it from any pane, unless you use that key for something else, and
+`Esc` goes back. Once there:
 
 | Key | |
 | --- | --- |
@@ -103,6 +107,7 @@ windows show the same. When a focus unit is due, you get one alert.
 | `+` `-` | 5 minutes more, or less |
 | `t` | today's target |
 | `U` | revert |
+| `Esc` | back to the pane you came from |
 | `?` `q` | the keys; hide the sidebar |
 
 Hidden (`q`, or `dwa`), it leaves nothing on the tmux server and stays hidden until you run `dwa` or

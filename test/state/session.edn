@@ -37,7 +37,7 @@
   :deps {["spec/session.medl" :focus] "sha256:d249e1ef6c73eaabe83b648cad32cda2ba03d3f372f7e3aac698c35d5690acf0"
          ["spec/session.medl" :focus-unit] "sha256:b8bcf91845b0fd32e922c97479453a5aadbfc3efbbb6246094ef30ac4fbc01c0"
          ["spec/session.medl" :session] "sha256:73b51a359e9ff576b552ac87efd0c98bc2910b890ebd8a3fcee67ff03d3dc2c9"
-         ["spec/session.medl" :session-meant] "sha256:8a5c099ef0449be35ba21c8b06a334952791716610d1384861fa57b374f59b7b"}}
+         ["spec/session.medl" :session-meant] "sha256:3f8bb60ad27e8d18bfdf91e107f45cfa941d088c5db2162d9860f3ad58537abf"}}
 
  ["spec/session.medl" :end-cancel]
  {:digest "sha256:c75d8141f3e517afcffcfac6ed7e0aecdef8a65b715f57d636da89aeee5f74e6"
@@ -103,7 +103,7 @@
  {:digest "sha256:74a6affb425ba8bd3817c75d67a577bf866f84ce045af537085c10b1d3006208"
   :deps {["spec/session.medl" :goal] "sha256:14ca186234ecf0927fcfb8239972381faf355603138ba7e2041dacf85c0ab20e"
          ["spec/session.medl" :session] "sha256:73b51a359e9ff576b552ac87efd0c98bc2910b890ebd8a3fcee67ff03d3dc2c9"
-         ["spec/session.medl" :session-meant] "sha256:8a5c099ef0449be35ba21c8b06a334952791716610d1384861fa57b374f59b7b"}}
+         ["spec/session.medl" :session-meant] "sha256:3f8bb60ad27e8d18bfdf91e107f45cfa941d088c5db2162d9860f3ad58537abf"}}
 
  ["spec/session.medl" :pause-end]
  {:digest "sha256:1b1824c163fa46e17ac82934845a22a556f6a7534f068e79d986a6f021cf7c7e"
@@ -178,11 +178,12 @@
          ["spec/session.medl" :session-id] "sha256:b494878bb1289498fec17a048ef5dd856a5473aa1178603be346d4b47ab7c165"}}
 
  ["spec/session.medl" :session-meant]
- {:digest "sha256:8a5c099ef0449be35ba21c8b06a334952791716610d1384861fa57b374f59b7b"
+ {:digest "sha256:3f8bb60ad27e8d18bfdf91e107f45cfa941d088c5db2162d9860f3ad58537abf"
   :deps {["spec/session.medl" :focus] "sha256:d249e1ef6c73eaabe83b648cad32cda2ba03d3f372f7e3aac698c35d5690acf0"
          ["spec/session.medl" :session] "sha256:73b51a359e9ff576b552ac87efd0c98bc2910b890ebd8a3fcee67ff03d3dc2c9"
          ["spec/session.medl" :session-id] "sha256:b494878bb1289498fec17a048ef5dd856a5473aa1178603be346d4b47ab7c165"
-         ["spec/workspace.medl" :agent-session] "sha256:11ebf47cb3803bff8b80e4d498bc8e548f4aed72568e8f7e4d99fe6f78d2367c"}}
+         ["spec/workspace.medl" :agent-session] "sha256:11ebf47cb3803bff8b80e4d498bc8e548f4aed72568e8f7e4d99fe6f78d2367c"
+         ["spec/workspace.medl" :mark] "sha256:9559911a03dc7ad2b14af8380d41bfce9667803c8d209fa3079a4924bb84dcd8"}}
 
  ["spec/session.medl" :session-name]
  {:digest "sha256:3aa76227e8257b29f5149dc44205f6f966695d176584468051499d18e1f17c50"

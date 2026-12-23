@@ -15,6 +15,7 @@ use ratatui::crossterm::event::{KeyCode, KeyModifiers};
 pub enum Then {
     Nothing,
     Go(Id),
+    Leave,
     Hide,
 }
 
@@ -86,6 +87,7 @@ impl App {
             asks: self.ask.as_ref().map(|(_, prompt, answer)| Question { prompt, answer }),
             said: self.said.as_ref().map(|(s, failed)| (s.as_str(), *failed)),
             help: self.help,
+            prefix: &s.prefix,
         }
     }
 
@@ -111,6 +113,10 @@ impl App {
             return Then::Nothing;
         }
         self.said = None;
+        // @sidebar/sidebar-reach
+        if code == KeyCode::Esc {
+            return Then::Leave;
+        }
         let help = std::mem::take(&mut self.help);
         // By what there is now, not a second ago.
         if let Err(e) = self.read(svc) {
@@ -269,7 +275,7 @@ mod tests {
         t.key(KeyCode::Enter);
         let s = t.svc.session(1).unwrap();
         assert!(!s.is_active() && s.result.as_deref() == Some("done it"));
-        assert_eq!(t.app.selected, None, "a break lasts");
+        assert_eq!((t.focus(), t.app.selected), (None, Some(2)), "the next one to choose");
     }
 
     #[test]
@@ -316,6 +322,7 @@ mod tests {
         assert!(t.app.help);
         t.keys("?");
         assert!(!t.app.help);
+        assert_eq!(t.key(KeyCode::Esc), Then::Leave);
         assert_eq!(t.key(KeyCode::Char('q')), Then::Hide);
         assert_eq!(t.app.key(&t.svc, KeyCode::Char('q'), KeyModifiers::CONTROL), Then::Nothing);
     }

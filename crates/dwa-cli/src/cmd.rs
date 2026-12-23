@@ -83,10 +83,19 @@ fn ctx_suffix(s: &Session) -> String {
     }
 }
 
-/// The agent session of the agent that runs this command, as Claude Code names it
-/// (@session/session-meant).
-pub fn own_agent() -> Option<String> {
-    std::env::var("CLAUDE_CODE_SESSION_ID").ok().filter(|v| !v.trim().is_empty())
+/// The agent session of the agent that runs this command, as Claude Code names it, or when no
+/// session refers to that one, as the mark of its pane does (@session/session-meant).
+pub fn own_agent(svc: &Svc) -> Result<Option<String>> {
+    let named = mux::env_nonempty("CLAUDE_CODE_SESSION_ID");
+    if let Some(id) = &named {
+        if svc.known(id)? {
+            return Ok(named);
+        }
+    }
+    match mux::current_mark() {
+        Some(id) if svc.known(&id)? => Ok(Some(id)),
+        _ => Ok(named),
+    }
 }
 
 /// @domain/day-done-said
@@ -166,7 +175,7 @@ pub fn run(svc: &Svc, cmd: Cmd) -> Result<()> {
             println!("session {}: {}{}", s.id, s.title(), ctx_suffix(&s));
         }
         Cmd::Goal { text, session } => {
-            let s = svc.set_goal(session, own_agent().as_deref(), &text.join(" "))?;
+            let s = svc.set_goal(session, own_agent(svc)?.as_deref(), &text.join(" "))?;
             println!("the goal of session {}: {}", s.id, s.title());
         }
         Cmd::Focus { id } => {
@@ -174,7 +183,7 @@ pub fn run(svc: &Svc, cmd: Cmd) -> Result<()> {
             println!("session {} has the focus: {}{}", s.id, s.title(), ctx_suffix(&s));
         }
         Cmd::Stop => {
-            let (_, length, day) = svc.stop_unit(own_agent().is_some())?;
+            let (_, length, day) = svc.stop_unit(own_agent(svc)?.is_some())?;
             println!("focus unit ended after {}; take a break", minutes(length));
             day_done(day);
         }
@@ -192,7 +201,7 @@ pub fn run(svc: &Svc, cmd: Cmd) -> Result<()> {
             println!("{} extended: {length} min in all", if unit { "focus unit" } else { "break" });
         }
         Cmd::End { session, result, cancel } => {
-            let agent = own_agent();
+            let agent = own_agent(svc)?;
             let (s, day) = svc.end(session, agent.as_deref(), result, cancel, agent.is_some())?;
             let hint = match (cancel, &s.goal, &s.result) {
                 (false, Some(_), None) => format!(" (add the result with `dwa result <text> --session {}`)", s.id),

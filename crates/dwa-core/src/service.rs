@@ -847,6 +847,11 @@ impl<S: Store> Service<S> {
         self.store.agent(id)
     }
 
+    /// Whether a session, active or ended, refers to agent session `id`.
+    pub fn known(&self, id: &str) -> Result<bool> {
+        Ok(!self.store.sessions_of(id)?.is_empty())
+    }
+
     /// The active session that refers to agent session `id`.
     pub fn session_of(&self, id: &str) -> Result<Option<Session>> {
         Ok(self.store.sessions_of(id)?.into_iter().rfind(Session::is_active))

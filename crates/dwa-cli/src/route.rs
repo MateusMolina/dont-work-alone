@@ -295,7 +295,7 @@ pub fn route(svc: &Svc, t: Task) -> Result<()> {
     };
     let quota = quota(svc.now());
     let left = |pool: &str| quota.of(pool);
-    let agent = cmd::own_agent();
+    let agent = cmd::own_agent(svc)?;
     let done = match (answer.as_str(), &old) {
         ("meaning" | "small", _) => {
             println!("do it yourself: {}", route::ANSWERS.iter().find(|(a, _)| *a == answer).map_or("", |(_, what)| what));

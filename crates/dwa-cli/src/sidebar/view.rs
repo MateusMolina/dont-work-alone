@@ -20,7 +20,7 @@ const SELECTED: Color = Color::Indexed(236);
 const WARN: Style = Style::new().fg(Color::Black).bg(Color::Yellow).add_modifier(Modifier::BOLD);
 const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
-const KEYS: [(&str, &str); 13] = [
+const KEYS: [(&str, &str); 14] = [
     ("j k", "next, previous"),
     ("Enter", "go to it"),
     ("f", "give it the focus"),
@@ -31,6 +31,7 @@ const KEYS: [(&str, &str); 13] = [
     ("+ -", "5 min more, less"),
     ("t", "today's target"),
     ("U", "revert"),
+    ("Esc", "back to your pane"),
     ("q", "hide the sidebar"),
     ("dwa", "hide, show it"),
     ("?", "these keys"),
@@ -58,6 +59,8 @@ pub struct View<'a> {
     /// What a key did, or why it failed.
     pub said: Option<(&'a str, bool)>,
     pub help: bool,
+    /// The prefix key of tmux, when it and `a` lead here (@sidebar/sidebar-reach).
+    pub prefix: &'a str,
 }
 
 /// @sidebar/state-icon, but for `working` on a tile, which turns.
@@ -80,9 +83,10 @@ fn icon_style(state: Option<AgentState>) -> Style {
     }
 }
 
-/// Whether a break lasts that is not over: until then nothing asks for attention.
+/// Whether a session has the focus and a break lasts that is not over: until then nothing
+/// else asks for attention.
 pub fn resting(st: &StatusView) -> bool {
-    st.brk.is_some_and(|b| !b.over)
+    st.focus.is_some() && st.brk.is_some_and(|b| !b.over)
 }
 
 /// The sessions that have a tile, in order (@sidebar/sidebar-tiles).
@@ -108,7 +112,8 @@ pub fn draw(f: &mut Frame, v: &View) {
             let style = if failed { Style::new().fg(Color::Red) } else { DIM };
             foot.extend(words(said, width.saturating_sub(2)).into_iter().take(8).map(|l| Line::styled(format!(" {l}"), style)));
         }
-        foot.push(Line::styled(" ? keys", DIM));
+        let reach = if v.prefix.is_empty() { String::new() } else { format!(" · {} a comes here", v.prefix) };
+        foot.push(Line::styled(cut(&format!(" ? keys{reach}"), width), DIM));
     }
     let head = v.status.map(|st| head(st, width)).unwrap_or_default();
     let heights = [Constraint::Length(head.len() as u16), Constraint::Fill(1), Constraint::Length(foot.len() as u16)];
@@ -452,7 +457,7 @@ mod tests {
         st.focus = None;
         assert_eq!(clock(&st).0, "");
         st.brk = Some(rest(200));
-        assert_eq!((clock(&st).0.as_str(), tiles(&st).len()), ("   break 03:20 / 5", 0));
+        assert_eq!((clock(&st).0.as_str(), tiles(&st).len()), ("   break 03:20 / 5", 1), "the next one to choose");
     }
 
     #[test]
@@ -489,7 +494,15 @@ mod tests {
         let v = View { said: Some(("no focus unit is running, so there is none to stop", true)), help: true, ..view(&st) };
         let l = lines(&v, 20);
         assert_eq!(l[2], " j k   next, previous");
+        assert_eq!(l[12], " Esc   back to your pane");
         assert_eq!(l[17..], [" no focus unit is running, so", " there is none to stop", " ? keys"]);
+    }
+
+    #[test]
+    fn the_key_that_leads_here() {
+        let st = status(0, Strategy::Daily);
+        let v = View { prefix: "C-b", ..view(&st) };
+        assert_eq!(lines(&v, 14)[13], " ? keys · C-b a comes here");
     }
 
     #[test]

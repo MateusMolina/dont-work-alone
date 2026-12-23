@@ -32,6 +32,12 @@ const OTHERS: &str = "@dwa-sidebar-others";
 /// On the panes of agents: the icon the name of their window shows.
 const ICON: &str = "@dwa-sidebar-icon";
 
+/// On the server, while the prefix key and `KEY` lead to the sidebar (@sidebar/sidebar-reach).
+const BOUND: &str = "@dwa-sidebar-key";
+const KEY: &str = "a";
+/// The pane of the sidebar in the current window, or nothing.
+const HERE: &str = "#{P:#{?#{@dwa-sidebar-pane},#{pane_id},}}";
+
 /// What is put before the name of a window: the icons of its panes.
 const TOKEN: &str = "#{P:#{@dwa-sidebar-icon}}";
 const FORMATS: [&str; 2] = ["window-status-format", "window-status-current-format"];
@@ -137,6 +143,7 @@ pub fn show(auto: bool) -> Result<()> {
         tmux(&["set-hook", "-g", &format!("{hook}{INDEX}"), &place])?;
     }
     edit_formats(with_token)?;
+    bind()?;
     place_all(true)?;
     nudge();
     Ok(())
@@ -155,6 +162,10 @@ pub fn hide() -> Result<()> {
         }
     }
     edit_formats(without_token)?;
+    if is_ours(&bound()?) {
+        tmux(&["unbind-key", "-T", "prefix", KEY])?;
+    }
+    tmux(&["set-option", "-su", BOUND])?;
     for p in snapshot()?.panes.iter().filter(|p| !p.icon.is_empty()) {
         set_icon(&p.id, "");
     }
@@ -179,6 +190,40 @@ fn our_hooks(listed: &str) -> Vec<String> {
         .filter(|(name, command)| name.ends_with(INDEX) && command.contains(OURS))
         .map(|(name, _)| name.to_string())
         .collect()
+}
+
+// --- the key --------------------------------------------------------------------------------
+
+/// What the prefix key and `KEY` do; nothing when they do nothing.
+fn bound() -> Result<String> {
+    Ok(binding(&tmux(&["list-keys", "-T", "prefix"])?))
+}
+
+/// The line of `KEY` among the bindings `list-keys` prints, which given a key prints nothing
+/// in some versions of tmux.
+fn binding(listed: &str) -> String {
+    let of_key = |l: &&str| {
+        let mut words = l.split_whitespace().skip_while(|w| *w != "prefix");
+        words.nth(1) == Some(KEY)
+    };
+    listed.lines().find(of_key).unwrap_or_default().to_string()
+}
+
+fn is_ours(binding: &str) -> bool {
+    binding.contains("@dwa-sidebar-pane")
+}
+
+/// @sidebar/sidebar-reach: unless the person has given the key another meaning.
+fn bind() -> Result<()> {
+    let old = bound()?;
+    if !old.is_empty() && !is_ours(&old) {
+        tmux(&["set-option", "-su", BOUND])?;
+        return Ok(());
+    }
+    let go = format!("select-pane -t \"{HERE}\"");
+    tmux(&["bind-key", "-T", "prefix", KEY, "if-shell", "-F", HERE, &format!("run-shell -C '{go}'")])?;
+    tmux(&["set-option", "-s", BOUND, "1"])?;
+    Ok(())
 }
 
 // --- the names of windows -------------------------------------------------------------------
@@ -267,9 +312,12 @@ pub fn set_icon(pane: &str, icon: &str) {
     };
 }
 
-/// Makes another pane active in the window of the sidebar pane `me`, when it is.
+/// Makes the pane that was active before, or when that is gone the one beside, active in the
+/// window of the sidebar pane `me`, when that is.
 pub fn leave(me: &str) {
-    let _ = tmux(&["if-shell", "-F", "-t", me, "#{pane_active}", &format!("last-pane -t {me}")]);
+    let last = "#{P:#{?pane_last,1,}}";
+    let go = format!("if-shell -F -t {me} '{last}' 'last-pane -t {me}' 'select-pane -R -t {me}'");
+    let _ = tmux(&["if-shell", "-F", "-t", me, "#{pane_active}", &go]);
 }
 
 // --- panes ----------------------------------------------------------------------------------
@@ -295,6 +343,8 @@ pub struct Pane {
 #[derive(Clone, Debug, Default)]
 pub struct Snapshot {
     pub shown: bool,
+    /// The prefix key, when it and `KEY` lead to the sidebar.
+    pub prefix: String,
     pub panes: Vec<Pane>,
 }
 
@@ -318,7 +368,8 @@ pub fn snapshot() -> Result<Snapshot> {
     let format = format!(
         "#{{pane_id}}\t#{{window_id}}\t#{{window_active}}\t#{{session_attached}}\t#{{{PANE}}}\t#{{window_zoomed_flag}}\t#{{{MARK}}}\t#{{{ICON}}}\t#{{pane_title}}"
     );
-    let out = tmux(&["show-options", "-sqv", STATE, ";", "list-panes", "-a", "-F", &format])?;
+    let key = format!("prefix #{{?{BOUND},#{{prefix}},}}");
+    let out = tmux(&["show-options", "-sqv", STATE, ";", "display-message", "-p", &key, ";", "list-panes", "-a", "-F", &format])?;
     Ok(parse_snapshot(&out))
 }
 
@@ -328,6 +379,9 @@ fn parse_snapshot(out: &str) -> Snapshot {
         let f: Vec<&str> = line.splitn(9, '\t').collect();
         let [id, window, current, clients, sidebar, zoomed, mark, icon, title] = f[..] else {
             s.shown |= line == "shown";
+            if let Some(key) = line.strip_prefix("prefix ") {
+                s.prefix = key.trim().to_string();
+            }
             continue;
         };
         let attached = !matches!(clients, "" | "0");
@@ -519,6 +573,15 @@ mod tests {
     }
 
     #[test]
+    fn the_binding_of_our_key() {
+        let mine = "bind-key    -T prefix a       display-message mine";
+        let listed = format!("bind-key    -T prefix A       a\nbind-key -r -T prefix Up  select-pane -U\n{mine}");
+        assert_eq!(binding(&listed), mine);
+        assert!(!is_ours(mine) && is_ours(&format!("bind-key -T prefix a if-shell -F \"{HERE}\"")));
+        assert_eq!(binding("bind-key -T prefix b send-prefix"), "");
+    }
+
+    #[test]
     fn only_our_hooks_are_ours() {
         let listed = "after-new-window[0] display-message hi\n\
                       window-linked[7077] run-shell -b \"'/x/dwa' sidebar place\"\n\
@@ -538,7 +601,8 @@ mod tests {
         let row = |id: &str, window: &str, current: u8, clients: u8, sidebar: &str| {
             format!("{id}\t{window}\t{current}\t{clients}\t{sidebar}\t0\tm-{id}\t\ta\ttitle")
         };
-        let s = parse_snapshot(&["shown".into(), row("%1", "@1", 1, 0, ""), row("%1", "@1", 0, 1, ""), row("%2", "@2", 1, 1, "1")].join("\n"));
+        let s = parse_snapshot(&["shown".into(), "prefix C-b".into(), row("%1", "@1", 1, 0, ""), row("%1", "@1", 0, 1, ""), row("%2", "@2", 1, 1, "1")].join("\n"));
+        assert_eq!(s.prefix, "C-b");
         assert!(s.shown && s.attached() && s.alone("%2") && !s.alone("%1"));
         let p = s.pane("%1").unwrap();
         assert!(!p.seen && p.attached && !p.sidebar);
