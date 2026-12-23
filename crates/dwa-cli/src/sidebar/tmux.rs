@@ -377,7 +377,7 @@ impl Snapshot {
 /// Reads it in one call of tmux.
 pub fn snapshot() -> Result<Snapshot> {
     let format = format!(
-        "#{{pane_id}}\t#{{window_id}}\t#{{window_active}}\t#{{session_attached}}\t#{{{PANE}}}\t#{{window_zoomed_flag}}\t#{{{MARK}}}\t#{{{ICON}}}\t#{{pane_title}}"
+        "#{{pane_id}}\t#{{window_id}}\t#{{window_active}}\t#{{session_attached}}\t#{{{PANE}}}\t#{{window_zoomed_flag}}\t#{{{MARK}}}\t#{{{ICON}}}\t#{{?#{{==:#{{pane_title}},#{{host}}}},,#{{pane_title}}}}"
     );
     let key = format!("prefix #{{?{BOUND},#{{prefix}},}}");
     let out = tmux(&["show-options", "-sqv", STATE, ";", "display-message", "-p", &key, ";", "list-panes", "-a", "-F", &format])?;

@@ -20,11 +20,10 @@ const SELECTED: Color = Color::Indexed(236);
 const WARN: Style = Style::new().fg(Color::Black).bg(Color::Yellow).add_modifier(Modifier::BOLD);
 const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
-const KEYS: [(&str, &str); 14] = [
+const KEYS: [(&str, &str); 13] = [
     ("j k", "next, previous"),
     ("Enter", "go to it"),
     ("f", "give it the focus"),
-    ("g", "its goal"),
     ("x", "end it"),
     ("u", "stop, start a unit"),
     ("Space", "pause, resume"),
@@ -213,16 +212,10 @@ fn tile(v: &View, s: &Session, agent: Option<&AgentSession>, focused: bool, widt
     let quiet = matches!(state, Some(AgentState::Done | AgentState::Closed)) && !focused;
     let text = if quiet { DIM } else { Style::new() };
 
-    let age = match (state, agent) {
-        (None | Some(AgentState::Closed), _) | (_, None) => String::new(),
-        (_, Some(a)) => format!("{}m", (v.now - a.since).max(0) / 60),
-    };
-    let room = width.saturating_sub(6 + age.chars().count());
-    let name = cut(&name(s), room);
-    let gap = " ".repeat(room.saturating_sub(name.chars().count()));
+    let name = cut(&name(s), width.saturating_sub(5));
     let title = agent.and_then(|a| v.titles.get(a.id.as_str())).copied();
     let mut below: Vec<(String, Style)> = Vec::new();
-    if let Some(what) = s.goal.as_deref().or(title).filter(|t| !t.trim().is_empty()) {
+    if let Some(what) = title.filter(|t| !t.trim().is_empty()) {
         let mut all = words(what, width.saturating_sub(5));
         if all.len() > 2 {
             all.truncate(2);
@@ -237,7 +230,8 @@ fn tile(v: &View, s: &Session, agent: Option<&AgentSession>, focused: bool, widt
         _ => {}
     }
     if state == Some(AgentState::Waiting) {
-        below.push(("waiting for you".into(), icon_style(state)));
+        let since = agent.map_or(0, |a| (v.now - a.since).max(0));
+        below.push((format!("waiting for you · {}", hours(since)), icon_style(state)));
     }
     if let Some(m) = agent.and_then(|a| a.machine.as_deref()).filter(|m| *m != v.machine) {
         below.push((cut(&format!("on {m}"), width.saturating_sub(5)), DIM));
@@ -247,8 +241,6 @@ fn tile(v: &View, s: &Session, agent: Option<&AgentSession>, focused: bool, widt
         Span::raw(" "),
         Span::styled(format!("{icon} "), icon_style(state)),
         Span::styled(name, text.add_modifier(if focused { Modifier::BOLD } else { Modifier::empty() })),
-        Span::raw(gap),
-        Span::styled(format!(" {age}"), DIM),
     ])];
     lines.extend(below.into_iter().map(|(l, style)| Line::from(vec![Span::raw("   "), Span::styled(l, style)])));
     if v.selected == Some(s.id) {
@@ -409,7 +401,7 @@ mod tests {
     fn the_day_and_the_sessions() {
         let mut st = status(3, Strategy::Daily);
         st.focused = [(1, 48 * 60), (2, 65 * 60)].into();
-        let v = View { titles: HashMap::from([("a", "not this"), ("b", "Fix the parser")]), turn: 2, ..view(&st) };
+        let v = View { titles: HashMap::from([("a", "all three tasks done."), ("b", "Fix the parser")]), turn: 2, ..view(&st) };
         assert_eq!(
             lines(&v, 15),
             [
@@ -417,14 +409,14 @@ mod tests {
                 "   ●●●◐○○○○  3/8",
                 "   1h53 in 2 sessions",
                 "  ──────────────────────────",
-                " ⠹ dont-work-alone        2m",
+                " ⠹ dont-work-alone",
                 "   all three tasks done.",
                 "   in focus · 48m today",
                 "  ──────────────────────────",
-                " ? notes                  6m",
+                " ? notes",
                 "   Fix the parser",
                 "   1h05 today",
-                "   waiting for you",
+                "   waiting for you · 6m",
                 "  ──────────────────────────",
                 "",
                 " ? keys",
@@ -486,7 +478,7 @@ mod tests {
         st.background[0].agent = agent("b", AgentState::Closed, 6).map(|a| AgentSession { machine: Some("desk".into()), ..a });
         let l = lines(&view(&st), 12);
         assert_eq!(l[3], " · dont-work-alone");
-        assert_eq!(l[7..9], [" ○ notes", "   on desk"]);
+        assert_eq!(l[6..8], [" ○ notes", "   on desk"]);
     }
 
     #[test]
@@ -494,10 +486,10 @@ mod tests {
         let mut st = status(0, Strategy::Daily);
         let s = &mut st.focus.as_mut().unwrap().session;
         s.project = Some("Me/a-project-with-quite-a-long-name".into());
-        s.goal = Some("a goal of so many words that three lines would not be enough for it".into());
-        let l = lines(&view(&st), 12);
-        assert_eq!(l[3], " ⠋ a-project-with-quite-… 2m");
-        assert_eq!(l[4..6], ["   a goal of so many words", "   that three lines would…"]);
+        let title = "a title of so many words that three lines would not be enough for it";
+        let l = lines(&View { titles: HashMap::from([("a", title)]), ..view(&st) }, 12);
+        assert_eq!(l[3], " ⠋ a-project-with-quite-a-l…");
+        assert_eq!(l[4..6], ["   a title of so many words", "   that three lines would…"]);
         assert_eq!(cut("日本語", 5), "日本…");
         assert_eq!(cells("日本語", 4), ["日本", "語"]);
     }
@@ -513,7 +505,7 @@ mod tests {
         let v = View { said: Some(("no focus unit is running, so there is none to stop", true)), help: true, ..view(&st) };
         let l = lines(&v, 20);
         assert_eq!(l[2], " j k   next, previous");
-        assert_eq!(l[12], " Esc   back to your pane");
+        assert_eq!(l[11], " Esc   back to your pane");
         assert_eq!(l[17..], [" no focus unit is running, so", " there is none to stop", " ? keys"]);
     }
 
@@ -527,9 +519,9 @@ mod tests {
     #[test]
     fn the_selected_tile_is_in_view() {
         let mut st = status(0, Strategy::Daily);
-        st.background = (2..20).map(|id| SessionView { session: session(id, None, Some(&format!("goal {id}"))), agent: None }).collect();
+        st.background = (2..20).map(|id| SessionView { session: session(id, Some(&format!("project-{id}")), None), agent: None }).collect();
         let v = View { selected: Some(15), ..view(&st) };
-        assert!(lines(&v, 12).iter().any(|l| l.contains("goal 15")));
+        assert!(lines(&v, 12).iter().any(|l| l.contains("project-15")));
         // Whatever the size, it draws.
         for (w, h) in [(1, 1), (3, 2), (10, 4)] {
             Terminal::new(TestBackend::new(w, h)).unwrap().draw(|f| draw(f, &v)).unwrap();

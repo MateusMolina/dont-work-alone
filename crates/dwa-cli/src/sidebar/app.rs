@@ -21,7 +21,6 @@ pub enum Then {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Ask {
-    Goal(Id),
     Result(Id),
     Target,
 }
@@ -135,10 +134,6 @@ impl App {
             (KeyCode::Char('f'), Some(id)) => {
                 self.did(svc.focus_on(id).map(|s| format!("session {} has the focus", s.id)));
             }
-            (KeyCode::Char('g'), Some(id)) => {
-                let goal = view::tiles(st).iter().find(|(s, _)| s.id == id).and_then(|(s, _)| s.goal.clone());
-                self.ask = Some((Ask::Goal(id), format!("goal of session {id}"), goal.unwrap_or_default()));
-            }
             (KeyCode::Char('x'), Some(id)) => {
                 self.ask = Some((Ask::Result(id), format!("end session {id} with this result (empty: none)"), String::new()));
             }
@@ -176,7 +171,6 @@ impl App {
 
 fn give(svc: &Svc, ask: Ask, answer: &str) -> dwa_core::Result<String> {
     match ask {
-        Ask::Goal(id) => svc.set_goal(Some(id), None, answer).map(|s| format!("the goal of session {} is set", s.id)),
         Ask::Result(id) => svc
             .end(Some(id), None, Some(answer.to_string()), false, false)
             .map(|(s, day)| with_day(format!("ended session {}", s.id), day)),
@@ -256,16 +250,14 @@ mod tests {
         t.keys("f");
         assert_eq!((t.focus(), t.app.selected), (Some(1), Some(1)));
 
-        // The goal it has is offered; keys go into the answer, also those that do something.
-        t.keys("g q?");
+        // Keys go into the answer, also those that do something.
+        t.keys("x q?");
         t.app.key(&t.svc, KeyCode::Char('c'), KeyModifiers::CONTROL);
         t.key(KeyCode::Down);
         t.key(KeyCode::Backspace);
-        t.key(KeyCode::Enter);
-        assert_eq!(t.svc.session(1).unwrap().goal.as_deref(), Some("one q"));
-        t.keys("gx");
+        assert_eq!(t.app.ask.as_ref().unwrap().2, " q");
         t.key(KeyCode::Esc);
-        assert_eq!((t.svc.session(1).unwrap().goal.as_deref(), t.app.ask.is_none()), (Some("one q"), true));
+        assert!(t.svc.session(1).unwrap().is_active() && t.app.ask.is_none());
 
         t.keys("jx");
         t.key(KeyCode::Enter);
