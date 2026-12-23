@@ -96,8 +96,13 @@ Known before, not collected here: the selection bar only while the sidebar is ac
 - **Said:** "x to close a session is also good actually."
 - **Settled:** x is back, on the session with the bar.
 - **Prototype:** 206fd94: it ends the agent's program (SIGTERM) and with it the session, asking for no result; the shell it was started from stays. The clock goes on while another session is left. Checked in a copy of the mock; not yet judged by Mateus.
-- **Chosen by the agent, to be confirmed:** when the agent works or waits, x says so and only a second x closes it. An agent on another machine, or in no pane here, is not closed: x says why.
+- **Settled ("yes. it makes sense"):** when the agent works or waits, x says so and only a second x closes it. An agent on another machine, or in no pane here, is not closed: x says why.
 - **Open:** tried only with the mock agents, not with a real Claude Code or agy; no Windows; no undo (the conversation can be resumed with the agent's own command).
+
+## 14. Circles where the time was
+- **Said:** "Also the circles should show where the hours are. time like 1h48 today should show when it is focused. a empty circle, semiopen (if more than half) should also show for incomple FU in it"
+- **Settled:** the circles of a session stand below its title instead of beside its name; its time shows only while it has the focus, after them; the unit that is not full shows too: `○` before its half, `◐` from it.
+- **Prototype:** 33c788c: the same for the day, where a unit before its half so looks like one still missing to the target. A session with less than a minute shows none, but for the one in focus. Not yet judged by Mateus.
 
 ## Handover from the orchestrating session (2026-12-23)
 It has wrapped up; the redesign stays here, with Mateus. This file is the list from now on, no longer the copy in its scratchpad. What it passed on:
