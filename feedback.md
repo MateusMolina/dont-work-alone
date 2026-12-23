@@ -92,6 +92,13 @@ Known before, not collected here: the selection bar only while the sidebar is ac
 - **Settled:** ↑ and ↓ move the bar, Enter goes to that session, which so has the focus. j, k and the other keys stay out.
 - **Prototype:** 51c4bcf: the bar starts at the session of the window, and is back there when the person leaves the sidebar; in a window without a session the first ↓ brings it in at the top. Checked in a copy of the mock; not yet judged by Mateus.
 
+## 13. x closes a session
+- **Said:** "x to close a session is also good actually."
+- **Settled:** x is back, on the session with the bar.
+- **Prototype:** 206fd94: it ends the agent's program (SIGTERM) and with it the session, asking for no result; the shell it was started from stays. The clock goes on while another session is left. Checked in a copy of the mock; not yet judged by Mateus.
+- **Chosen by the agent, to be confirmed:** when the agent works or waits, x says so and only a second x closes it. An agent on another machine, or in no pane here, is not closed: x says why.
+- **Open:** tried only with the mock agents, not with a real Claude Code or agy; no Windows; no undo (the conversation can be resumed with the agent's own command).
+
 ## Handover from the orchestrating session (2026-12-23)
 It has wrapped up; the redesign stays here, with Mateus. This file is the list from now on, no longer the copy in its scratchpad. What it passed on:
 - `main` is at ac3817c (part 4, agy waiting, git access in worktrees); `ui/feedback` started from 740f0c7 and lacks it. Merged on 2026-12-23, with Mateus's yes.
