@@ -4,24 +4,22 @@ The situations dwa is for, as the @person lives them.
 They are rationale: each requirement of the specification should serve at least one of them, and a use case no requirement serves shows what is still missing.
 
 [:usecase [#uc-parallel]] Projects that run beside the person, and projects that need them
-    The @person works on several @project|pl in parallel, each in its own repository, with an @agent-session open in each.
-    Some run semi-autonomously: in a tool such as a specification language or this application, @agent|pl take most steps, and the @person decides, reviews and approves, now and then.
-    Others depend on the @person's deep focus: in research, @agent|pl explore and review beside them, but the @person reads, thinks and writes; the same holds for a project where the @person writes the code and an @agent assists.
-    The @person's attention is one budget across all of them: one @focus-session holds it, and a @day's @target counts @focus-unit|pl from every @project of its @domain.
-    The work that runs beside them is a @background-session each, as many as there are; dwa tells the two kinds of @session apart, not the two kinds of @project, and the @person sees from the time and the @background-unit|pl per @project where their focus went.
+    The @person works on several @project|pl in parallel, each in its own repository, with an orchestrating @agent open in each: one they give most of their attention, and others that run beside it and need them now and then.
+    Each orchestrator starts subagents as it sees fit, which are its business and not the @person's.
+    The @person's attention is one budget across all of them: one @session has the @focus, and a @day's @target counts @focus-unit|pl from every @project.
+    From the time and the @background-unit|pl per @project the @person sees where their focus went.
 
 [:usecase [#uc-shared]] The person and the agents share one record
-    The @person keeps the @pane open in a window of a terminal multiplexer, beside the @window|pl of the @agent-session|pl of several @project|pl.
-    They start a @session from the @pane, or ask the @agent in a repository to start it, giving their @goal either way.
-    Every @agent-session, in every repository, knows the @session it works for and the @goal of the @focus-session, is told when a @focus-unit is @due, and reads the rest from dwa when the @person asks; a status line shows as much of the rest as the @person wants, such as the running @focus-unit and the @background-session|pl waiting for them.
-    From the @pane they go to the window of any @session's @agent, which dwa opens again, resuming its conversation, when it was closed.
-    Without any @agent, the @pane and the command line do everything.
+    The @person opens a terminal multiplexer, goes to a folder and opens an @agent, and never has to open dwa: the @session is there, and the first prompt of the @day starts the clock.
+    What dwa needs to say reaches them where they are, through the @agent they are talking to, and costs that @agent no context until then.
+    They go to the @window of any @session's @agent, which dwa opens again, resuming its conversation, when it was closed.
+    Without any @agent, the command line does everything.
 
 [:usecase [#uc-body]] The body sets the break
     After about 45 minutes of focus the @person should take a @break, because their body needs it.
     Some @focus-unit|pl end earlier, when the work reaches a natural stop; some go on longer, when the @person is deep in it and decides to.
-    dwa tells them when a @focus-unit is @due and keeps telling them until they take the @break or give it more time, but never cuts it short, and records the time actually spent.
-    When the @break is @over, dwa tells them that too, and offers the next @focus-unit or the end of the @focus-session.
+    dwa tells them when a @focus-unit is @due and shows it until they take the @break or give it more time, but never cuts it short, and records the time actually spent.
+    When the @break is @over, the next prompt they write starts the next @focus-unit.
     A @break is time away from the screen: nothing in it asks for the @person's attention, the @background-session|pl that wait for them included.
     When something interrupts them, such as a call or a colleague, they are not done with the @focus-unit and their body has not rested: they take a @pause, and go on with the @focus-unit where it stood, the time away counted neither as focus nor as rest.
 
@@ -33,12 +31,11 @@ They are rationale: each requirement of the specification should serve at least 
 
 [:usecase [#uc-time]] Time per project and task
     The @person wants to know how much time went into each @project, and into each task within it, over a week or a month: out of interest, and for a company project, to account for the hours.
-    Tasks live where the @project keeps them, such as the issues of its repository; the @person names one when starting a @session, and dwa adds up the time, and the @background-unit|pl, by that name.
+    Tasks live where the @project keeps them, such as the issues of its repository; the @person names one for a @session, and dwa adds up the time, and the @background-unit|pl, by that name.
 
 [:usecase [#uc-target]] A day's target that bends
-    On a normal workday the @person means to complete a number of @focus-unit|pl in their work @domain.
-    Meetings, teaching or travel leave less room on some days, and more on others, so the @target of one @day is easy to change from the @pane, without touching the other @day|pl, and missing it is not a failure.
-    At a glance they see both how much time went in and into how many things: @focus-unit|pl, grouped by @focus-session, and @background-unit|pl.
+    On a normal workday the @person means to complete a number of @focus-unit|pl, and wants to be told when they have, so that the @day has an end.
+    Meetings, teaching or travel leave less room on some days, and more on others, so the @target of one @day is easy to change without touching the other @day|pl, and missing it is not a failure.
     During meetings dwa must not disturb them with sounds or pop-ups, without their having to switch anything off.
 
 [:usecase [#uc-hobby]] A hobby without a quota
@@ -49,16 +46,14 @@ They are rationale: each requirement of the specification should serve at least 
 [:usecase [#uc-domain]] Projects grouped for counting
     Not every @project belongs to a budget: a one-off script, a repository opened for a day.
     The @person puts a @project in a @domain when they want its time counted there, and moves it when its place in their life changes, as when a side project becomes work.
-    When an @agent meets a @project for the first time, it offers to put it in a @domain, and leaves it in none unless the @person picks one.
 
 [:usecase [#uc-understand]] Delegating without losing the thread
     With @agent|pl working in several repositories, the @person can spend a day prompting and waiting, and end it with the feeling of having done nothing: the work moved, but they understand none of it deeply.
-    So they keep one @focus-session, and the waits within it belong to it: they read what its @agent does, predict what it will produce and check that against their @goal.
-    A task that leaves them waiting with nothing to think about did not need their focus: they delegate it, with a @goal in their own words and a @brief their @agent writes and they accept, and stay where they are.
-    Between @focus-session|pl, never in a @break, they look at what came back, and write each @result themselves: one they cannot write shows them what they did not understand, and that is where their next @focus-session goes.
-    Some work, such as a chore, is fine to understand only shallowly: they report its @result at a glance.
+    So they keep their @focus on one @session, and the waits within it belong to it: they read what its @agent does, predict what it will produce and check that against their @goal.
+    Work that leaves them waiting with nothing to think about did not need their @focus: it goes on in a @background-session, and they stay where they are.
+    When it comes back they may write its @result themselves: one they cannot write shows them what they did not understand, and that is where their @focus goes next.
 
 [:usecase [#uc-move]] Moving on
-    In the middle of a @focus-session the @person finds that a question needs its own answer first, or that a detour has become the work.
-    They move on: the @session they leave keeps its @goal and @result, the new one gets its own, and the record keeps where it came from, so they can come back to it.
+    In the middle of a @focus-unit the @person finds that another @session needs them first, or that a detour has become the work.
+    They move their @focus there with one command: the @session they leave stays open with its @goal, and they come back to it when they choose.
     The body's clock runs on through the move: the time to the next @break does not start again because their attention changed course.

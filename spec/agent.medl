@@ -1,138 +1,69 @@
 # dwa — agents
 
-This document specifies what an @agent does with dwa: it starts, moves on from, delegates and ends @session|pl for the @person with the commands they use themselves, reports its own @agent-state, and reviews past @session|pl with them.
-In this repository the Claude Code plugin in `claude/` implements it: its skill and its hooks.
+This document specifies how dwa and an @agent meet: the @agent's hooks report to dwa, which starts and ends @session|pl by them, and dwa answers with a line of text only when the @agent has something to do.
 
 ## Concepts
 [#concepts]
 
 [:def [#agent]] Agent
-    A program that acts for the @person in one of their @project|pl with dwa's commands, such as Claude Code.
+    A program that acts for the @person in one of their @project|pl, such as Claude Code.
 
-## At the start of an agent session
-[#told]
+[:def [#hook-event]] Hook Event
+    A moment in an @agent-session of Claude Code at which it runs `dwa hook <event>` with a JSON object on standard input that names the @agent-session (`session_id`) and its folder (`cwd`): `<event>` is the name Claude Code gives it.
 
-[:req [#agent-told]]
-    Every new @agent-session MUST be told that dwa records the @person's @session|pl, and that a @session starts only with a @goal the @person stated.
+[:def [#told]] Told
+    An @agent is told a text when `dwa hook` prints it, which puts it in the @agent's context.
 
-[:req [#agent-told-id]]
-    Every new @agent-session MUST be told its own id.
+## What an agent knows of dwa
+[#principles-agent]
 
-[:req [#agent-told-sessions]]
-    Every new @agent-session MUST be told the @session-id and the @goal of each active @session that refers to it, and whether that @session is a @focus-session or a @background-session.
+An @agent knows nothing of dwa until it has something to do, and is then @told what, with the command that does it.
+What dwa tells is in the program that also answers the command, so the two cannot drift apart; there is no skill to install, and the plugin in `claude/` only runs `dwa hook`.
+An @agent asked for anything else, such as a review of a week, finds it in `dwa --help`.
 
-[:req [#agent-told-focus]]
-    A new @agent-session that no active @session refers to MUST be told the @goal of the active @focus-session, when one is active.
+## Orchestrators
+[#orchestrators]
+
+[:req [#agent-orchestrator]]
+    `dwa hook` MUST change nothing and print nothing when the environment variable `CLAUDE_CODE_ENTRYPOINT` is set to anything but `cli`.
+
+Claude Code sets it so for an @agent the @person opened in a terminal; one that a program runs, such as a delegate an orchestrator starts, is part of the work of whoever started it.
+
+[:req [#agent-report]]
+    `dwa hook` MUST do for the @agent-session of its input, with the @agent-kind `claude` and the folder of its input, what `dwa agent` does (@workspace/reporting): for `SessionStart` as `done` and for `UserPromptSubmit` as `working`, each with `--open`; for `PostToolUse` as `working`, for `PermissionRequest` as `waiting`, for `Stop` as `done`, and for `SessionEnd` as `closed`, each without it.
+
+[:req [#agent-clear]]
+    When the environment variable `TMUX_PANE` is set, `dwa hook` MUST NOT report `closed` for a `SessionEnd` whose input has the `reason` `clear`, and for a `SessionStart` whose input has the `source` `clear` MUST, before it reports, make the active @session whose @agent-session has its @mark on that pane refer to the @agent-session of the input instead.
+
+Clearing the conversation gives it a new id, but it is still the same work in the same @window.
+
+[:req [#agent-takes-focus]]
+    On `UserPromptSubmit`, while the @day is not @day-done and no @session has the @focus, or the one that has it refers to a `closed` @agent-session, the @session of the @agent-session MUST get the @focus, as with `dwa focus` (@focus-give).
+
+[:req [#agent-next-unit]]
+    On `UserPromptSubmit` from the @agent-session of the @session that has the @focus, while the @break is @over and the @day is not @day-done, or was already when the @session got the @focus, the next @focus-unit MUST start.
+
+[:req [#agent-hook-quiet]]
+    `dwa hook` MUST exit with status 0 and print nothing on standard error, whatever fails.
+
+A prompt is the @person at work, so it is enough to start the clock when nothing else has it; a prompt within the @break is not, since the body has not rested yet.
+
+## What an agent is told
+[#telling]
 
 [:req [#agent-told-only]]
-    An @agent-session MUST NOT be told anything else of the @state, at its start or with a prompt, than the requirements of this section and @agent-due-told say.
-
-[:req [#agent-told-quiet]]
-    When dwa is missing or cannot give what these requirements say, a new @agent-session MUST start as it would without dwa: told nothing about it, and shown no error.
-
-Each @agent-session is told what it acts on and no more, so that an @agent opened for a one-off script, or one working on a @background-session, does not carry every other @session in its context.
-What it is told at its start is not kept up to date: an @agent reads the present @state with `dwa status --json` whenever a requirement needs it, such as @agent-off-goal, or the @person asks something of dwa.
-
-## Reporting its state
-[#reporting]
-
-[:req [#agent-report-state]]
-    An @agent MUST report its @agent-state with `dwa agent` (@agent-state-set) when it starts working on a prompt, when it stops, when it asks the @person for a permission, and when its program ends, naming its own @agent-session.
-
-[:req [#agent-report-quiet]]
-    A report of an @agent's state MUST NOT show the @person an error or delay the @agent when dwa is missing or the report fails.
-
-## The person's words
-[#words]
-
-[:req [#agent-own-words]]
-    An @agent MUST NOT write a @goal or a @result for the @person: each is the @person's own text, which the @agent passes on as they stated it.
+    `dwa hook` MUST print nothing but what the requirements of this section say, and only on `UserPromptSubmit`.
 
 [:req [#agent-ask-goal]]
-    An @agent asked to start a @session, to move on or to delegate MUST NOT do so until the @person has stated its @goal, and MUST ask for it, as what they expect to have when it ends.
-
-[:req [#agent-ask-result]]
-    An @agent asked to end a @session without cancelling it (@end-cancel), to move on from it or to take it up (@start-from, @move-from) MUST ask for the @result of the @session that the command gives `--result` to, showing its @goal, and MUST go on without one when the @person would rather give it later (@result-session).
-
-Having to state what they expect is the moment the @person notices they started without a plan (@uc-expect), so an @agent never supplies a @goal.
-
-## Acting for the person
-[#acting]
-
-[:req [#agent-commands]]
-    An @agent MUST do with dwa's commands what the @person asks of dwa, and MUST NOT change the @state unasked.
-
-[:req [#agent-errors]]
-    When a dwa command fails, an @agent MUST tell the @person why, as dwa printed it.
-
-[:req [#agent-folder]]
-    An @agent MUST run `dwa start` and `dwa move` in the folder it works in, unless the @person names another @project.
-
-[:req [#agent-attach]]
-    An @agent that starts a @focus-session, or moves on to one, MUST pass its own @agent-session with `--agent-session`, and its @agent-kind with `--agent`, unless it takes up a @session that refers to an @agent-session (@agent-record).
-
-[:req [#agent-task]]
-    When the @person names a @task-ref for a @session, an @agent SHOULD pass it with `--task`.
-
-[:req [#agent-one-session]]
-    When `dwa start` fails because a @focus-session is active (@start-one), an @agent MUST name that @focus-session's @goal and ask the @person whether to move on from it (@move) or end it.
-
-[:req [#agent-off-goal]]
-    When the @person asks an @agent that no active @background-session refers to for work that leaves the @goal of the active @focus-session, as `dwa status --json` shows it, the @agent SHOULD say so once and offer to move on (@move) or to delegate the work (@delegate).
-
-[:req [#agent-due-told]]
-    With each prompt of the @person while the running @focus-unit is @due, an @agent-session that no active @background-session refers to MUST be told that it is @due and for how many minutes.
+    The @agent of the @session that has the @focus, the prompt that gave it the @focus included, MUST be @told, once for each @session and only while it has no @goal, to ask the @person, before it does anything else, what they expect to have when the @session ends, to record the answer in the @person's own words with `dwa goal "<their words>"`, and to go on without one when they give none; but not on the prompt that started the @session when an ended @session refers to the same @agent-session.
 
 [:req [#agent-due]]
-    When it is told that the running @focus-unit is @due (@agent-due-told), an @agent MUST say so in its next message, once each time the @focus-unit becomes @due, with how many minutes it has been @due, and offer to end the @focus-unit.
+    The @agent of the @session that has the @focus MUST be @told, while the running @focus-unit is @due, once and again after each change of its @extension, that it is, for how many minutes it has been, that `dwa stop` ends it, and, when ending it would make the @day @day-done, that it is the last one for the @day.
 
-[:req [#agent-new-project]]
-    Before starting a @session in a @project that `dwa projects --json` does not list (@project-show names the @folder-project), an @agent MUST offer to put the @project in a @domain, naming the @known-domain|pl, and put it in the @domain the @person names, or in none when they name none.
+[:req [#agent-day-done]]
+    While the @day is @day-done and no @session has the @focus, the @agent of a `UserPromptSubmit` MUST be @told, once for each @day and not when an @agent ran the command that said so (@day-done-said), how many @focus-unit|pl count towards its @target, to tell the @person that the @day is done, and that `dwa focus <id>`, with the @session-id of its own @session, goes on if they want to.
 
-## The agent's own sessions
-[#own]
-
-[:req [#agent-own-session]]
-    An @agent asked to end or cancel a @session, to record a @result, or to change, reopen or remove a @session (@edit-session, @reopen, @delete), without being told of which @session, MUST take it to be the one that refers to its @agent-session and that this can be done to, an active one to end or cancel it, one @awaiting-result to record one, an ended one to reopen or remove it, any one to change it, and MUST ask which when there are several.
-
-[:req [#agent-name-session]]
-    An @agent whose @agent-session a @background-session refers to MUST NOT run `dwa end` or `dwa result` without `--session`.
-
-[:req [#agent-result-active]]
-    An @agent asked to record the @result of an active @background-session MUST end that @session with it (@end-session, @end-result).
-
-[:req [#agent-done]]
-    When an @agent first finishes the work toward the @goal of an active @background-session that refers to its @agent-session, it MUST show that @goal, ask the @person for the @result and offer to end the @session.
-
-Without `--session`, `dwa end` and `dwa result` may act on another @session (@end, @result-later), such as the @person's @focus-session, asked for from the window of delegated work.
-A @background-unit is earned only when the work comes back to the @person (@bu-count), and an @agent that has finished is where it comes back.
-
-## Delegating
-[#delegating]
-
-[:req [#agent-brief]]
-    An @agent asked to delegate work MAY write its @brief from the @person's @goal and what it knows of the @project, and MUST show the @brief to the @person and delegate only once they accept it, changed as they ask.
-
-[:req [#agent-worktree]]
-    Before delegating work in a @folder that an active @session records, an @agent SHOULD offer to create a git worktree for it and delegate it there (`--folder`).
-
-The @brief is where an @agent helps most in delegating: turning a line of intent into a prompt another @agent can act on alone is work, and the @person checks it rather than writes it.
-The @goal stays the @person's (@agent-own-words), so the @background-unit it earns is measured against what they meant.
-
-## Reviews
-[#reviews]
-
-[:req [#agent-review]]
-    Asked to review the @session|pl of a range of @day|pl, or of the current @day when the @person names none, an @agent MUST set each one's @goal beside its @result and name the gap between them, except for a @cancelled-session, which has none.
-
-[:req [#agent-review-missing]]
-    A review MUST list the @session|pl of its range @awaiting-result, and ask the @person for each, the most recent first (@result-session).
-
-[:req [#agent-review-time]]
-    A review MUST show the time spent and the @background-unit|pl per @project and @task-ref in its range (@time-report).
-
-[:req [#agent-review-patterns]]
-    A review MUST name at most three patterns across its @session|pl, each with the @session|pl that show it, and MUST NOT grade the @session|pl or the @person.
-
-The review is the @person's to draw conclusions from (@uc-expect): the @agent presents, it does not judge.
-No conformance case can drive an @agent, so a person's inspection covers the requirements of this document.
+The @goal is the @person's: having to state what they expect is the moment they notice they started without a plan (@uc-expect), so no @agent supplies one.
+The first prompt after a @session ended in the same conversation is often still about that one, such as "undo that", so the @agent does not ask on it.
+It is asked for once, where the @person's attention is; a @background-session needs none until it gets the @focus.
+A @day that is done takes no @focus by itself: going on is for the @person to ask for.

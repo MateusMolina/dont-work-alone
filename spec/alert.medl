@@ -17,7 +17,7 @@ This document specifies how dwa draws the @person's attention, and the @quiet in
 [:req [#alert-background]]
     dwa MUST NOT give an @alert for a @background-session or an @agent-state.
 
-Background work never draws the @person's attention: a @background-session waiting for them is shown (@status-json, @pane-sessions) and waits until they look, and a @break shows nothing of it.
+Background work never draws the @person's attention: a @background-session waiting for them is shown (@status-json) and waits until they look.
 
 ## Quiet
 [#quiet-mode]

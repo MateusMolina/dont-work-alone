@@ -1,28 +1,50 @@
-# dwa — domains and targets
+# dwa — the day and domains
 
-This document specifies the @domain|pl the @person groups their @project|pl in for counting, the @strategy by which each @domain counts a @day, and the @target it has for a @day.
+This document specifies the @target the @person has for a @day, when that @day is done, and the @domain|pl they group their @project|pl in.
 
 ## Concepts
 [#concepts]
+
+[:def [#target]] Target
+    The number of @focus-unit|pl the @person means to complete on one @day.
+
+[:def [#default-target]] Default Target
+    The @target of a usual @day.
+
+[:def [#day-done]] Day Done
+    A @day is done once the @focus-unit|pl that count towards its @target (@target-count) are at least as many as the @target, and the @target is above 0.
 
 [:def [#domain]] Domain
     A group of @project|pl whose @focus-unit|pl and @background-unit|pl the @person counts together, such as work or music, named by a text.
 
 [:def [#known-domain]] Known Domain
-    A @domain whose @strategy, @default-target or @target on the current @day a command has set, or that a @project or a @session is in.
+    A @domain whose @strategy a command has set, or that a @project or a @session is in.
 
 [:def [#strategy]] Strategy
-    How a @domain counts its @focus-unit|pl on a @day: `daily` or `free` (@targets).
+    Whether the @focus-unit|pl of a @domain count towards the @target: `daily` when they do, `free` when they do not.
 
-[:def [#default-target]] Default Target
-    The @target the @person means a @domain to have on a usual @day.
+The @person's attention is one budget across all their @project|pl, so a @day has one @target, whatever the @domain|pl it goes to.
+A @target counts @focus-unit|pl, not @session|pl; @background-unit|pl are counted beside it, never towards it: they cost the @person little attention, and a @day of them alone is not the @day the @target plans.
 
-[:def [#target]] Target
-    The number of @focus-unit|pl the @person means to complete in a @domain on one @day.
+## The target of a day
+[#targets]
 
-A @target counts @focus-unit|pl, not @session|pl: it budgets the @person's attention, and a @focus-session can hold one @focus-unit or many.
-What a @session produced is its @result; how many @focus-session|pl a @day held shows in how its @focus-unit|pl group (@status-today).
-@background-unit|pl are counted beside the @target, never towards it: they cost the @person little attention, and a @day of them alone is not the @day the @target plans.
+[:req [#target-default]]
+    The @default-target MUST be 8 until `dwa target` sets another.
+
+[:req [#target-set]]
+    `dwa target <n>` MUST set the @default-target, and `dwa target <n> --today` the @target of the current @day, leaving the @default-target as it is.
+
+[:req [#target-day]]
+    The @target of a @day MUST be the one set for that @day (@target-set), or else the @default-target.
+
+[:req [#target-count]]
+    A @focus-unit that counts for a @day (@unit-count) MUST count towards the @target of that @day unless it counts in a @domain of @strategy `free`.
+
+[:req [#day-done-said]]
+    `dwa stop` and `dwa end` MUST print that the @day is done, and how many @focus-unit|pl count towards its @target, when the @day is @day-done once the @focus-unit they end has ended.
+
+A @target of 0 is for a @day the @person plans nothing on: it is never done, and nothing says so.
 
 ## The domain of a session
 [#domain-of-session]
@@ -39,36 +61,18 @@ A @session that has ended keeps its @domain, so moving a finished side project i
 [#counting]
 
 [:req [#unit-count]]
-    A @focus-unit that has ended and is counted as one of a @focus-session (@unit-session) MUST count for the @day it started on, in the @domain of the @focus-session it is counted as one of (@unit-session), or in none when that @focus-session is in none.
+    A @focus-unit that has ended and is counted as one of a @session (@unit-session) MUST count for the @day it started on, in the @domain of that @session, or in none when that @session is in none.
 
 [:req [#bu-count]]
-    A @background-session that has a @result MUST count one @background-unit for the @day on which its @result was recorded, in its @domain, or in none when it is in none.
+    A @session that has ended with a @result, and that no @focus-unit is counted as one of (@unit-session), MUST count one @background-unit for the @day on which its @result was recorded, in its @domain, or in none when it is in none.
 
-## Strategies and targets
-[#targets]
-
-[:req [#domain-name]]
-    `dwa target` and `dwa strategy` MUST fail for an empty `<domain>`.
+## Strategies
+[#strategies]
 
 [:req [#strategy-default]]
     A @domain MUST have the @strategy `daily` until `dwa strategy` sets another.
 
 [:req [#strategy-set]]
-    `dwa strategy <domain> <strategy>` MUST set the @strategy of that @domain for every later command, and MUST fail when `<strategy>` is neither `daily` nor `free`.
-
-[:req [#target-set]]
-    `dwa target <domain> <n>` MUST set the @default-target of that @domain.
-
-[:req [#target-today]]
-    `dwa target <domain> <n> --today` MUST set the @target of that @domain on the current @day, and leave its @default-target as it is.
-
-[:req [#target-day]]
-    The @target of a @domain of @strategy `daily` on a @day MUST be the one set for that @day (@target-today), or else its @default-target, or else none.
-
-[:req [#target-free]]
-    A @domain of @strategy `free` MUST have no @target on any @day.
-
-[:req [#target-free-set]]
-    `dwa target` MUST fail for a @domain of @strategy `free`.
+    `dwa strategy <domain> <strategy>` MUST set the @strategy of that @domain for every later command, and MUST fail when `<domain>` is empty or `<strategy>` is neither `daily` nor `free`.
 
 `free` is for a part of life, such as a hobby, where any time given is already enough and a number to keep up with would only discourage (@uc-hobby): dwa shows what was done and how long ago it last was, and nothing to fall short of.

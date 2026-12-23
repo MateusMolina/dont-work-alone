@@ -1,6 +1,7 @@
 # dwa
 
-dwa records the time a @person gives to their work: @session|pl, each with a @goal and a @result, counted for each @day in the @domain of their @project; the one @focus-session that holds their attention in @focus-unit|pl, and the @background-session|pl that @agent|pl carry on beside it, each counting a @background-unit once its @result is in.
+dwa records the time a @person gives to their work: @session|pl, each with a @goal and a @result, counted for each @day in the @domain of their @project; the one that has their @focus, in @focus-unit|pl, and the @background-session|pl that @agent|pl carry on beside it.
+dwa meets the @person where they work: a @session is there as soon as they open an @agent, and nothing needs declaring first.
 dwa is one shared @state.
 The @person, and every @agent acting for them, read and change it with the same commands, from any folder, and every @frontend shows the same @state.
 
@@ -14,29 +15,29 @@ Only requirements are normative; everything else is rationale.
 Each component has a document of its own, which states its concepts and its interface: the commands it answers and what they print.
 
 - `dwa.medl`: what every component shares.
-- `session.medl`: @session|pl: @focus-session|pl and their @focus-unit|pl, and @background-session|pl; changing them afterwards, and reverting a @revertible-action.
+- `session.medl`: @session|pl, the @focus one of them has, and its @focus-unit|pl; changing them afterwards, and reverting a @revertible-action.
 - `project.medl`: @project|pl, @task-ref|pl, the @folder and @branch of a @session, and the @domain each @project is in.
 - `workspace.medl`: the @agent-session of a @session, its @agent-state, and the @window it runs in.
-- `domain.medl`: @domain|pl, their @strategy|pl and their @target|pl.
+- `domain.medl`: the @target of a @day, and @domain|pl.
 - `alert.medl`: @alert|pl and @quiet.
 - `report.medl`: past @session|pl and the time spent, for a review.
 - `status.medl`: the present @state in one JSON object, from which every @frontend and status line is built.
-- `tui.medl`: the @pane, the terminal interface.
-- `agent.medl`: what an @agent does with dwa.
+- `agent.medl`: what an @agent's hooks report to dwa, and what dwa tells an @agent.
 - `sync.medl`: sharing the @state between the @person's @machine|pl.
 - `usecases.medl`: the situations dwa is for.
 
 ## Principles
 [#principles]
 
-Five principles steer every change to the specification.
+Six principles steer every change to the specification.
 They are rationale, not requirements.
 
-- **The body sets the break.** A @focus-unit becomes @due when it has lasted as long as the @person meant it to, which is what their body needs, not what the timer allows: the @person may give one @focus-unit or @break more time or less, or stop its clock while something else needs them (@pause), and the timer moves nothing by itself. dwa says when a @focus-unit is @due and records the time spent; it never ends a @focus-unit by itself.
-- **One attention.** The @person has one attention, so dwa has one timer and one @focus-session at a time; work that needs none of their attention goes on beside it, and never draws on it: the @person goes to it when they choose.
+- **The body sets the break.** A @focus-unit becomes @due when it has lasted as long as the @person meant it to, which is what their body needs, not what the timer allows: the @person may give one @focus-unit or @break more time or less, or stop its clock while something else needs them (@pause), and dwa never cuts one short. It says when a @focus-unit is @due and records the time spent.
+- **One attention.** The @person has one attention, so dwa has one timer, and one @session has the @focus at a time; work that needs none of their attention goes on beside it, and never draws on it: the @person goes to it when they choose.
 - **References, not copies.** What a @session works on lives in its @project: its issues, its text, its history, and the conversation of its @agent. dwa keeps only a reference to it, so nothing it holds can drift from the repository or the @agent.
+- **No ceremony.** dwa takes from what the @person does anyway, such as opening an @agent or writing it a prompt, whatever it can, and asks them only for what they alone know: their @goal and their @result, neither of which holds anything up.
 - **Nothing needs an agent.** Whatever an @agent can do with dwa, the @person can do with the same command, and dwa runs with no @agent at all.
-- **A target is a plan, not a verdict.** dwa shows what was done beside what was meant, and never counts a shortfall against the @person: no streaks, no deficits carried over, and a @domain may have no @target at all.
+- **A target is a plan, not a verdict.** dwa shows what was done beside what was meant, and never counts a shortfall against the @person: no streaks, no deficits carried over, and a @domain may stay out of it altogether.
 
 ## Concepts
 [#concepts]
@@ -45,10 +46,10 @@ They are rationale, not requirements.
     The one human whose time dwa records.
 
 [:def [#state]] State
-    What dwa records: its @session|pl, with all they record, the @agent-session|pl they refer to, with their @agent-state|pl and @machine-name|pl, the @focus-unit|pl, the @domain of each @project, the @extension of each @focus-unit and @break, their @pause|pl, the @strategy, @default-target and @target|pl of each @domain, and the settings of the @person, its @agent-kind|pl among them.
+    What dwa records: its @session|pl, with all they record, the @agent-session|pl they refer to, with their @agent-state|pl, latest prompts and @machine-name|pl, the @focus-unit|pl, what an @agent has been @told of them, the @domain of each @project, the @extension of each @focus-unit and @break, their @pause|pl, the @strategy of each @domain, the @default-target and the @target|pl, and the settings of the @person, its @agent-kind|pl among them.
 
 [:def [#frontend]] Frontend
-    A program that shows or changes the @state: the command line, the terminal interface, a status line.
+    A program that shows or changes the @state: the command line, a status line.
 
 [:def [#local-time]] Local Time
     The time of day and date at which dwa takes the present to be, in the offset @test-local gives.

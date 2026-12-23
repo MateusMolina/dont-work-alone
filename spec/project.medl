@@ -38,7 +38,7 @@ This document specifies the @project a @session is for, the @task-ref that names
 [:req [#start-branch]]
     A @session MUST record the @branch of its @folder, or none when no git repository holds it or no branch is checked out there.
 
-Two @session|pl of one @project at once, such as two @background-session|pl on two issues, each work in a git worktree of their own, so their @folder|pl and @branch|pl tell them apart.
+Two @session|pl of one @project at once, such as on two issues, each work in a git worktree of their own, so their @folder|pl and @branch|pl tell them apart.
 The @branch is the one checked out when the @session started; the repository may have moved on since.
 
 ## The domain of a project

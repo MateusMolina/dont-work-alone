@@ -15,7 +15,7 @@ This document specifies how the @person's @machine|pl share one @state through a
     A git repository, set up on a @machine with `dwa sync init <url>`, through which the @machine|pl that set it up share the @state.
 
 [:def [#record]] Record
-    One thing the @state records: a @session, a @focus-unit with the @extension|pl of it and of the @break after it, a @pause, an @agent-session, a setting of the @person, the @domain of a @project, or the @strategy, @default-target or a @target of a @domain.
+    One thing the @state records: a @session, a span of moments at which a @session has the @focus, a @focus-unit with the @extension|pl of it and of the @break after it, a @pause, an @agent-session with the time of its latest prompt, what an @agent has been @told, a setting of the @person, the @domain of a @project, the @strategy of a @domain, the @default-target, or the @target of a @day.
 
 [:def [#field]] Field
     One value a @record holds, such as the @goal of a @session or the end of a @focus-unit.
@@ -70,17 +70,17 @@ No @machine waits on another being closed or reachable.
     A @merge MUST NOT change the @session-id of a @session the @sync-repo holds.
 
 [:req [#merge-ids-move]]
-    A @merge MUST give each @session that only this @machine holds and whose @session-id the @sync-repo gives another @session, in the order they started, the @session-id @session-id-next gives it, and record that @session-id as the @parent of every @session that had it as its @parent.
+    A @merge MUST give each @session that only this @machine holds and whose @session-id the @sync-repo gives another @session, in the order they started, the @session-id @session-id-next gives it.
 
 [:req [#merge-one]]
-    After a @merge, of several active @focus-session|pl, running @focus-unit|pl or lasting @pause|pl, each but the one that started last MUST end when the next of them started.
+    After a @merge, each @session MUST have lost the @focus no later than its end and than the moment another got it, and of several running @focus-unit|pl or lasting @pause|pl, each but the one that started last MUST end when the next of them started, and each @focus-unit and @pause MUST then be cut as @trim says.
 
 [:req [#merge-newer]]
     When the @sync-repo holds a @state written by a newer dwa than this @machine's, a @merge MUST fail, saying to update dwa, and change nothing.
 
 A @merge never asks the @person anything: every case has a rule, and @merge-clash picks the side the @person is at.
 A @session started on two @machine|pl before either synced gets two @session-id|pl apart; the one only this @machine knew moves (@merge-ids-move), so a @session-id that another @machine, or an @agent there, has already been told keeps naming the same @session.
-Two @focus-session|pl started on two @machine|pl are two moves of the one attention: the later one is where it went (@merge-one).
+The @focus given to two @session|pl on two @machine|pl is two moves of the one attention: the later one is where it went (@merge-one).
 
 ## Syncing
 [#syncing]
@@ -89,19 +89,13 @@ Two @focus-session|pl started on two @machine|pl are two moves of the one attent
     `dwa sync` MUST @sync, and MUST fail when it cannot reach the @sync-repo.
 
 [:req [#sync-before-write]]
-    A command that may change the @state, other than `dwa agent`, MUST first @merge the @sync-repo's @state when it can reach the @sync-repo.
+    A command that may change the @state, other than `dwa agent` and `dwa hook`, MUST first @merge the @sync-repo's @state when it can reach the @sync-repo.
 
 [:req [#sync-after-write]]
-    A command that changed the @state, other than `dwa agent`, MUST @sync once it has succeeded, when it can reach the @sync-repo.
+    A command that changed the @state, other than `dwa agent` and `dwa hook`, MUST @sync once it has succeeded, when it can reach the @sync-repo.
 
 [:req [#sync-offline]]
     A command other than `dwa sync` and `dwa sync init` MUST NOT fail because it cannot reach the @sync-repo, and MUST then act on this @machine's @state.
-
-[:req [#sync-pane]]
-    A running @pane MUST @sync when it opens, at least once a minute, within 15 seconds of a change to the @state, as soon as the @machine wakes from sleep, and when it closes.
-
-[:req [#sync-pane-keys]]
-    A @pane MUST NOT refuse a key because of a @sync.
 
 [:req [#sync-status]]
     `dwa sync status` MUST print the URL of the @sync-repo, the @machine-name, when this @machine last synced and the @machine-name whose change it last brought in, and whether this @machine has changes not sent yet.
@@ -109,4 +103,4 @@ Two @focus-session|pl started on two @machine|pl are two moves of the one attent
 Bringing in the @sync-repo's @state before a command writes means the command acts on what the @person did on the other @machine, such as a @session started there, and a new @session gets the @session-id the next @machine would give it too.
 That @merge is the only time a command waits on the network, and only briefly: sending happens in the background.
 A change a command could not send goes out with the next @sync, which sends this @machine's whole @state.
-`dwa agent` is left out: an @agent's hooks run it on every prompt, and it changes only its own @agent-session (@agent-state-set), which no other @machine changes, so its change goes out with the next @sync.
+`dwa agent` and `dwa hook` are left out: an @agent runs them on every prompt and waits for them, so what they change goes out with the next @sync.
