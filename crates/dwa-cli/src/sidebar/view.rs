@@ -131,6 +131,10 @@ pub fn draw(f: &mut Frame, v: &View) {
 fn head(st: &StatusView, width: usize) -> Vec<Line<'static>> {
     let mut lines = vec![clock(st)];
     lines.extend(day(st, width));
+    let (n, secs) = (st.focused.len(), st.focused.values().sum());
+    if n > 0 {
+        lines.push(Line::styled(format!("   {} in {n} session{}", hours(secs), if n == 1 { "" } else { "s" }), DIM));
+    }
     lines
 }
 
@@ -208,7 +212,6 @@ fn tile(v: &View, s: &Session, agent: Option<&AgentSession>, focused: bool, widt
     };
     let quiet = matches!(state, Some(AgentState::Done | AgentState::Closed)) && !focused;
     let text = if quiet { DIM } else { Style::new() };
-    let stripe = || if focused { Span::styled("▌", Style::new().fg(FOCUS)) } else { Span::raw(" ") };
 
     let age = match (state, agent) {
         (None | Some(AgentState::Closed), _) | (_, None) => String::new(),
@@ -227,6 +230,12 @@ fn tile(v: &View, s: &Session, agent: Option<&AgentSession>, focused: bool, widt
         }
         below.extend(all.into_iter().map(|l| (l, text)));
     }
+    let had = v.status.and_then(|st| st.focused.get(&s.id)).copied();
+    match (focused, had) {
+        (true, _) => below.push((format!("in focus · {} today", hours(had.unwrap_or(0))), Style::new().fg(FOCUS))),
+        (false, Some(secs)) => below.push((format!("{} today", hours(secs)), DIM)),
+        _ => {}
+    }
     if state == Some(AgentState::Waiting) {
         below.push(("waiting for you".into(), icon_style(state)));
     }
@@ -235,13 +244,13 @@ fn tile(v: &View, s: &Session, agent: Option<&AgentSession>, focused: bool, widt
     }
 
     let mut lines = vec![Line::from(vec![
-        stripe(),
+        Span::raw(" "),
         Span::styled(format!("{icon} "), icon_style(state)),
         Span::styled(name, text.add_modifier(if focused { Modifier::BOLD } else { Modifier::empty() })),
         Span::raw(gap),
         Span::styled(format!(" {age}"), DIM),
     ])];
-    lines.extend(below.into_iter().map(|(l, style)| Line::from(vec![stripe(), Span::raw("  "), Span::styled(l, style)])));
+    lines.extend(below.into_iter().map(|(l, style)| Line::from(vec![Span::raw("   "), Span::styled(l, style)])));
     if v.selected == Some(s.id) {
         for l in &mut lines {
             let rest = width.saturating_sub(l.width());
@@ -250,6 +259,12 @@ fn tile(v: &View, s: &Session, agent: Option<&AgentSession>, focused: bool, widt
         }
     }
     lines
+}
+
+/// `secs` as `48m` or `1h05`.
+fn hours(secs: i64) -> String {
+    let m = secs.max(0) / 60;
+    if m < 60 { format!("{m}m") } else { format!("{}h{:02}", m / 60, m % 60) }
 }
 
 /// The last segment of the project, or without one of the folder.
@@ -367,6 +382,7 @@ mod tests {
             }),
             brk: None,
             background: vec![SessionView { session: session(2, None, None), agent: agent("b", AgentState::Waiting, 6) }],
+            focused: Default::default(),
             day: DayView { target: 8, count },
             domains: vec![DomainDay { domain: Some("work".into()), strategy: Some(strategy), units: 0, background: 0, last_day: None }],
             awaiting_result: Vec::new(),
@@ -391,30 +407,33 @@ mod tests {
 
     #[test]
     fn the_day_and_the_sessions() {
-        let st = status(3, Strategy::Daily);
+        let mut st = status(3, Strategy::Daily);
+        st.focused = [(1, 48 * 60), (2, 65 * 60)].into();
         let v = View { titles: HashMap::from([("a", "not this"), ("b", "Fix the parser")]), turn: 2, ..view(&st) };
         assert_eq!(
-            lines(&v, 13),
+            lines(&v, 15),
             [
                 "   18:20 / 45",
                 "   ●●●◐○○○○  3/8",
+                "   1h53 in 2 sessions",
                 "  ──────────────────────────",
-                "▌⠹ dont-work-alone        2m",
-                "▌  all three tasks done.",
+                " ⠹ dont-work-alone        2m",
+                "   all three tasks done.",
+                "   in focus · 48m today",
                 "  ──────────────────────────",
                 " ? notes                  6m",
                 "   Fix the parser",
+                "   1h05 today",
                 "   waiting for you",
                 "  ──────────────────────────",
-                "",
                 "",
                 " ? keys",
             ]
         );
-        let b = buffer(&v, 13);
-        assert_eq!(b[(5, 3)].bg, SELECTED);
-        assert_eq!(b[(5, 6)].bg, Color::Reset);
-        assert_eq!(b[(0, 3)].fg, FOCUS);
+        let b = buffer(&v, 15);
+        assert_eq!(b[(5, 4)].bg, SELECTED);
+        assert_eq!(b[(5, 8)].bg, Color::Reset);
+        assert_eq!(b[(5, 6)].fg, FOCUS);
     }
 
     #[test]
@@ -466,8 +485,8 @@ mod tests {
         st.focus.as_mut().unwrap().agent = None;
         st.background[0].agent = agent("b", AgentState::Closed, 6).map(|a| AgentSession { machine: Some("desk".into()), ..a });
         let l = lines(&view(&st), 12);
-        assert_eq!(l[3], "▌· dont-work-alone");
-        assert_eq!(l[6..8], [" ○ notes", "   on desk"]);
+        assert_eq!(l[3], " · dont-work-alone");
+        assert_eq!(l[7..9], [" ○ notes", "   on desk"]);
     }
 
     #[test]
@@ -477,8 +496,8 @@ mod tests {
         s.project = Some("Me/a-project-with-quite-a-long-name".into());
         s.goal = Some("a goal of so many words that three lines would not be enough for it".into());
         let l = lines(&view(&st), 12);
-        assert_eq!(l[3], "▌⠋ a-project-with-quite-… 2m");
-        assert_eq!(l[4..6], ["▌  a goal of so many words", "▌  that three lines would…"]);
+        assert_eq!(l[3], " ⠋ a-project-with-quite-… 2m");
+        assert_eq!(l[4..6], ["   a goal of so many words", "   that three lines would…"]);
         assert_eq!(cut("日本語", 5), "日本…");
         assert_eq!(cells("日本語", 4), ["日本", "語"]);
     }

@@ -196,6 +196,8 @@ pub struct StatusView {
     pub brk: Option<BreakView>,
     /// The other active sessions, in the order they started (@session/background-session).
     pub background: Vec<SessionView>,
+    /// The seconds of the units of today, the running one too, that belong to each session.
+    pub focused: BTreeMap<Id, i64>,
     pub day: DayView,
     pub domains: Vec<DomainDay>,
     /// The sessions awaiting a result, the most recently ended first.
@@ -1302,11 +1304,23 @@ impl<S: Store> Service<S> {
             .collect())
     }
 
+    fn focused_today(&self) -> Result<BTreeMap<Id, i64>> {
+        let start = self.today()?.start;
+        let t = self.timeline(start, self.now())?;
+        let mut by = BTreeMap::new();
+        for (id, secs) in t.units.iter().filter(|u| u.started_at >= start).flat_map(|u| t.shares(u)) {
+            *by.entry(id).or_default() += secs;
+        }
+        by.retain(|_, secs| *secs > 0);
+        Ok(by)
+    }
+
     pub fn status(&self) -> Result<StatusView> {
         Ok(StatusView {
             focus: self.focus()?,
             brk: self.current_break()?,
             background: self.background()?,
+            focused: self.focused_today()?,
             day: self.day_view(&self.today()?)?,
             domains: self.domains()?,
             awaiting_result: self.store.awaiting_results()?,
