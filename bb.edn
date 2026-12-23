@@ -1,6 +1,6 @@
 ;; The workflow's checks, run from medl's source in a sibling checkout (../medl),
 ;; and the conformance corpus runner (tools/corpus.clj).
-{:paths ["../medl/src" "tools"]
+{:paths ["../medl/src" "../medl/tools" "tools"]
  :tasks
  {corpus       {:doc "Build dwa and run the conformance corpus (test/corpus/**/cases.edn): bb corpus"
                 :task (do (require 'corpus) ((resolve 'corpus/build)) ((resolve 'corpus/-main)))}
