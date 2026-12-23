@@ -4,8 +4,8 @@
 //! src/command/sidebar/ui.rs: Copyright (c) 2025 workmux contributors, MIT licence; see
 //! THIRD_PARTY_LICENSES.
 
-use dwa_core::model::{AgentSession, AgentState, Id, Session, Strategy};
-use dwa_core::service::{DayView, SessionView, StatusView};
+use dwa_core::model::{AgentSession, AgentState, Id, Session};
+use dwa_core::service::StatusView;
 use dwa_core::time::{fmt_clock, Ts};
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -20,15 +20,9 @@ const SELECTED: Color = Color::Indexed(236);
 const WARN: Style = Style::new().fg(Color::Black).bg(Color::Yellow).add_modifier(Modifier::BOLD);
 const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
-const KEYS: [(&str, &str); 12] = [
-    ("j k", "next, previous"),
-    ("Enter", "go to it"),
-    ("x", "end it"),
-    ("u", "stop, start a unit"),
-    ("Space", "pause, resume"),
-    ("+ -", "5 min more, less"),
+const KEYS: [(&str, &str); 6] = [
+    ("Space", "break, and go on"),
     ("t", "today's target"),
-    ("U", "revert"),
     ("Esc", "back to your pane"),
     ("q", "hide the sidebar"),
     ("dwa", "hide, show it"),
@@ -50,7 +44,8 @@ pub struct View<'a> {
     pub machine: &'a str,
     /// The titles of the panes with a mark, by their agent session.
     pub titles: HashMap<&'a str, &'a str>,
-    pub selected: Option<Id>,
+    /// The session of the window, which has the bar.
+    pub here: Option<Id>,
     /// Counts up while a spinner turns.
     pub turn: usize,
     pub asks: Option<Question<'a>>,
@@ -81,18 +76,11 @@ fn icon_style(state: Option<AgentState>) -> Style {
     }
 }
 
-/// Whether a session has the focus and a break lasts that is not over: until then nothing
-/// else asks for attention.
-pub fn resting(st: &StatusView) -> bool {
-    st.focus.is_some() && st.brk.is_some_and(|b| !b.over)
-}
-
 /// The sessions that have a tile, in the order they started, whichever has the focus: a tile
 /// stays where it is.
 pub fn tiles(st: &StatusView) -> Vec<(&Session, Option<&AgentSession>)> {
     let focus = st.focus.iter().map(|f| (&f.session, f.agent.as_ref()));
-    let background: &[SessionView] = if resting(st) { &[] } else { &st.background };
-    let mut all: Vec<_> = focus.chain(background.iter().map(|b| (&b.session, b.agent.as_ref()))).collect();
+    let mut all: Vec<_> = focus.chain(st.background.iter().map(|b| (&b.session, b.agent.as_ref()))).collect();
     all.sort_by_key(|(s, _)| (s.started_at, s.id));
     all
 }
@@ -161,24 +149,22 @@ fn clock(st: &StatusView) -> Line<'static> {
     }
 }
 
+/// The day in circles: one for each stretch of focus as long as the due length, the running
+/// one, and those that miss to the target.
+pub fn circles(st: &StatusView) -> String {
+    let count: u32 = st.circles.values().sum();
+    let running = st.focus.as_ref().is_some_and(|f| f.running.is_some());
+    let short = st.day.target.saturating_sub(count + u32::from(running));
+    format!("{}{}{}  {count}/{}", "●".repeat(count as usize), if running { "◐" } else { "" }, "○".repeat(short as usize), st.day.target).trim_start().to_string()
+}
+
 /// @sidebar/sidebar-day, @sidebar/sidebar-done
 fn day(st: &StatusView, width: usize) -> Vec<Line<'static>> {
-    let DayView { target, count } = st.day;
-    // A unit in a free domain does not count towards the target.
-    let running = st.focus.as_ref().filter(|f| f.running.is_some()).is_some_and(|f| {
-        let strategy = st.domains.iter().find(|d| d.domain == f.session.domain).and_then(|d| d.strategy);
-        f.session.domain.is_none() || strategy != Some(Strategy::Free)
-    });
-    let short = target.saturating_sub(count + u32::from(running));
-    let units = "●".repeat(count as usize) + if running { "◐" } else { "" } + &"○".repeat(short as usize);
-    let done = st.day.done();
+    let done = st.day.target > 0 && st.circles.values().sum::<u32>() >= st.day.target;
     let style = Style::new().fg(if done { Color::Green } else { Color::Reset });
-    let mut lines = cells(&units, width.saturating_sub(4).max(1));
-    let numbers = format!("{count}/{target}");
-    match lines.last_mut() {
-        Some(l) if l.chars().count() + 2 + numbers.len() + 3 < width => l.push_str(&format!("  {numbers}")),
-        _ => lines.push(numbers),
-    }
+    let all = circles(st);
+    let room = width.saturating_sub(4).max(1);
+    let mut lines = if columns(&all) <= room { vec![all] } else { words(&all, room) };
     if done {
         lines.push("the day is done".into());
     }
@@ -195,7 +181,7 @@ fn draw_tiles(f: &mut Frame, area: Rect, v: &View, st: &StatusView) {
     for (s, agent) in &tiles {
         lines.push(Line::styled(format!("  {}", "─".repeat(width.saturating_sub(4))), DIM));
         lines.extend(tile(v, s, *agent, focused == Some(s.id), width));
-        if v.selected == Some(s.id) {
+        if v.here == Some(s.id) {
             reach = lines.len();
         }
     }
@@ -216,7 +202,8 @@ fn tile(v: &View, s: &Session, agent: Option<&AgentSession>, focused: bool, widt
     let quiet = matches!(state, Some(AgentState::Done | AgentState::Closed)) && !focused;
     let text = if quiet { DIM } else { Style::new() };
 
-    let name = cut(&name(s), width.saturating_sub(5));
+    let earned = "●".repeat(v.status.and_then(|st| st.circles.get(&s.id)).map_or(0, |n| *n as usize).min(8));
+    let name = cut(&name(s), width.saturating_sub(5 + columns(&earned) + 2 * usize::from(!earned.is_empty())));
     let title = agent.and_then(|a| v.titles.get(a.id.as_str())).copied();
     let mut below: Vec<(String, Style)> = Vec::new();
     if let Some(what) = title.filter(|t| !t.trim().is_empty()) {
@@ -243,9 +230,10 @@ fn tile(v: &View, s: &Session, agent: Option<&AgentSession>, focused: bool, widt
         Span::raw(" "),
         Span::styled(format!("{icon} "), icon_style(state)),
         Span::styled(name, text.add_modifier(if focused { Modifier::BOLD } else { Modifier::empty() })),
+        Span::styled(format!("  {earned}"), text),
     ])];
     lines.extend(below.into_iter().map(|(l, style)| Line::from(vec![Span::raw("   "), Span::styled(l, style)])));
-    if v.selected == Some(s.id) {
+    if v.here == Some(s.id) {
         for l in &mut lines {
             let rest = width.saturating_sub(l.width());
             l.spans.push(Span::raw(" ".repeat(rest)));
@@ -321,8 +309,8 @@ fn words(s: &str, width: usize) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dwa_core::model::{Pause, Unit};
-    use dwa_core::service::{BreakView, DomainDay, FocusView, UnitView};
+    use dwa_core::model::Unit;
+    use dwa_core::service::{BreakView, DayView, FocusView, SessionView, UnitView};
     use ratatui::backend::TestBackend;
     use ratatui::buffer::Buffer;
     use ratatui::Terminal;
@@ -365,7 +353,7 @@ mod tests {
         BreakView { after: unit(), length, meant: 300, over: length >= 300, over_for: 0, paused: None, paused_for: 0 }
     }
 
-    fn status(count: u32, strategy: Strategy) -> StatusView {
+    fn status(count: u32) -> StatusView {
         StatusView {
             focus: Some(FocusView {
                 session: session(1, Some("Me/dont-work-alone"), Some("all three tasks done.")),
@@ -377,8 +365,9 @@ mod tests {
             brk: None,
             background: vec![SessionView { session: session(2, None, None), agent: agent("b", AgentState::Waiting, 6) }],
             focused: Default::default(),
+            circles: [(1, count)].into(),
             day: DayView { target: 8, count },
-            domains: vec![DomainDay { domain: Some("work".into()), strategy: Some(strategy), units: 0, background: 0, last_day: None }],
+            domains: Vec::new(),
             awaiting_result: Vec::new(),
             quiet_until: None,
         }
@@ -396,12 +385,12 @@ mod tests {
     }
 
     fn view(st: &StatusView) -> View<'_> {
-        View { status: Some(st), now: NOW, machine: "here", selected: Some(1), ..View::default() }
+        View { status: Some(st), now: NOW, machine: "here", here: Some(1), ..View::default() }
     }
 
     #[test]
     fn the_day_and_the_sessions() {
-        let mut st = status(3, Strategy::Daily);
+        let mut st = status(3);
         st.focused = [(1, 48 * 60), (2, 65 * 60)].into();
         let v = View { titles: HashMap::from([("a", "all three tasks done."), ("b", "Fix the parser")]), turn: 2, ..view(&st) };
         assert_eq!(
@@ -411,7 +400,7 @@ mod tests {
                 "   ●●●◐○○○○  3/8",
                 "   1h53 in 2 sessions",
                 "  ──────────────────────────",
-                " ⠹ dont-work-alone",
+                " ⠹ dont-work-alone  ●●●",
                 "   all three tasks done.",
                 "   48m today",
                 "  ──────────────────────────",
@@ -430,51 +419,29 @@ mod tests {
     }
 
     #[test]
-    fn the_units_of_the_day() {
-        // A running unit that will not count is not shown among them.
-        assert_eq!(lines(&view(&status(3, Strategy::Free)), 9)[1], "   ●●●○○○○○  3/8");
-        assert_eq!(lines(&view(&status(8, Strategy::Free)), 9)[1..3], ["   ●●●●●●●●  8/8", "   the day is done"]);
-        let mut st = status(40, Strategy::Daily);
-        assert_eq!(lines(&view(&st), 9)[2], format!("   {}◐  40/8", "●".repeat(14)));
-        st.day = DayView { target: 0, count: 0 };
-        st.focus = None;
+    fn the_circles_of_the_day() {
+        assert_eq!(lines(&view(&status(8)), 9)[1..3], ["   ●●●●●●●●◐  8/8", "   the day is done"]);
+        let mut st = status(3);
+        st.focus.as_mut().unwrap().running = None;
+        assert_eq!(lines(&view(&st), 9)[1], "   ●●●○○○○○  3/8");
+        st.day.target = 0;
+        st.circles.clear();
         assert_eq!(lines(&view(&st), 9)[1], "   0/0");
-        // A session in no domain counts.
-        let mut st = status(3, Strategy::Free);
-        st.focus.as_mut().unwrap().session.domain = None;
-        assert_eq!(lines(&view(&st), 9)[1], "   ●●●◐○○○○  3/8");
     }
 
     #[test]
-    fn the_clock_through_a_unit_and_its_break() {
-        let mut st = status(1, Strategy::Daily);
-        let clock = |st: &StatusView| (lines(&view(st), 12)[0].clone(), buffer(&view(st), 12)[(4, 0)].bg == Color::Yellow);
-        let set = |st: &mut StatusView, r: Option<UnitView>, b: Option<BreakView>| {
-            let f = st.focus.as_mut().unwrap();
-            (f.running, f.brk, st.brk) = (r, b, b);
-        };
-        set(&mut st, Some(running(47 * 60 + 2)), None);
-        assert_eq!(clock(&st), ("   47:02 / 45".into(), true));
-        let pause = Some(Pause { id: 1, started_at: 0, ended_at: None });
-        set(&mut st, Some(UnitView { paused: pause, ..running(600) }), None);
-        assert_eq!(clock(&st), ("   ⏸ 10:00 / 45 paused".into(), false));
-
-        // Background sessions come back once the break is over.
-        set(&mut st, None, Some(rest(200)));
-        assert_eq!((clock(&st), tiles(&st).len()), (("   break 03:20 / 5".into(), false), 1));
-        set(&mut st, None, Some(rest(301)));
-        assert_eq!((clock(&st), tiles(&st).len()), (("   break 05:01 / 5".into(), true), 2));
-
-        // Without a focus a break shows until it is over.
-        st.focus = None;
-        assert_eq!(clock(&st).0, "");
+    fn the_clock_through_focus_and_a_break() {
+        let mut st = status(1);
+        let clock = |st: &StatusView| lines(&view(st), 12)[0].clone();
+        assert_eq!(clock(&st), "   18:20 / 45");
+        st.focus.as_mut().unwrap().running = None;
         st.brk = Some(rest(200));
-        assert_eq!((clock(&st).0.as_str(), tiles(&st).len()), ("   break 03:20 / 5", 1), "the next one to choose");
+        assert_eq!((clock(&st).as_str(), tiles(&st).len()), ("   break 03:20 / 5", 2));
     }
 
     #[test]
     fn a_tile_without_an_agent_and_one_elsewhere() {
-        let mut st = status(0, Strategy::Daily);
+        let mut st = status(0);
         st.focus.as_mut().unwrap().agent = None;
         st.background[0].agent = agent("b", AgentState::Closed, 6).map(|a| AgentSession { machine: Some("desk".into()), ..a });
         let l = lines(&view(&st), 12);
@@ -484,7 +451,7 @@ mod tests {
 
     #[test]
     fn what_is_long_is_cut_or_broken() {
-        let mut st = status(0, Strategy::Daily);
+        let mut st = status(0);
         let s = &mut st.focus.as_mut().unwrap().session;
         s.project = Some("Me/a-project-with-quite-a-long-name".into());
         let title = "a title of so many words that three lines would not be enough for it";
@@ -497,7 +464,7 @@ mod tests {
 
     #[test]
     fn a_question_what_was_said_and_the_keys() {
-        let st = status(0, Strategy::Daily);
+        let st = status(0);
         let long = "x".repeat(400);
         let v = View { asks: Some(Question { prompt: "goal of session 1", answer: &long }), said: Some(("no", true)), ..view(&st) };
         let l = lines(&v, 14);
@@ -505,23 +472,23 @@ mod tests {
         assert!(l[12].ends_with("x▏") && l[13] == " Enter gives · Esc drops", "{l:?}");
         let v = View { said: Some(("no focus unit is running, so there is none to stop", true)), help: true, ..view(&st) };
         let l = lines(&v, 20);
-        assert_eq!(l[2], " j k   next, previous");
-        assert_eq!(l[10], " Esc   back to your pane");
+        assert_eq!(l[2], " Space break, and go on");
+        assert_eq!(l[4], " Esc   back to your pane");
         assert_eq!(l[17..], [" no focus unit is running, so", " there is none to stop", " ? keys"]);
     }
 
     #[test]
     fn the_key_that_leads_here() {
-        let st = status(0, Strategy::Daily);
+        let st = status(0);
         let v = View { prefix: "C-b", ..view(&st) };
         assert_eq!(lines(&v, 14)[13], " ? keys · C-b a comes here");
     }
 
     #[test]
     fn the_selected_tile_is_in_view() {
-        let mut st = status(0, Strategy::Daily);
+        let mut st = status(0);
         st.background = (2..20).map(|id| SessionView { session: session(id, Some(&format!("project-{id}")), None), agent: None }).collect();
-        let v = View { selected: Some(15), ..view(&st) };
+        let v = View { here: Some(15), ..view(&st) };
         assert!(lines(&v, 12).iter().any(|l| l.contains("project-15")));
         // Whatever the size, it draws.
         for (w, h) in [(1, 1), (3, 2), (10, 4)] {

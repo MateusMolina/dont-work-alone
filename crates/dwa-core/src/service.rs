@@ -198,6 +198,9 @@ pub struct StatusView {
     pub background: Vec<SessionView>,
     /// The seconds of the units of today, the running one too, that belong to each session.
     pub focused: BTreeMap<Id, i64>,
+    /// How many times today the due length went by without a break, by the session that had the
+    /// focus longest meanwhile.
+    pub circles: BTreeMap<Id, u32>,
     pub day: DayView,
     pub domains: Vec<DomainDay>,
     /// The sessions awaiting a result, the most recently ended first.
@@ -1304,23 +1307,33 @@ impl<S: Store> Service<S> {
             .collect())
     }
 
-    fn focused_today(&self) -> Result<BTreeMap<Id, i64>> {
+    fn focused_today(&self) -> Result<(BTreeMap<Id, i64>, BTreeMap<Id, u32>)> {
         let start = self.today()?.start;
         let t = self.timeline(start, self.now())?;
-        let mut by = BTreeMap::new();
-        for (id, secs) in t.units.iter().filter(|u| u.started_at >= start).flat_map(|u| t.shares(u)) {
-            *by.entry(id).or_default() += secs;
+        let full = self.due_minutes()? * 60;
+        let (mut by, mut circles) = (BTreeMap::new(), BTreeMap::new());
+        for u in t.units.iter().filter(|u| u.started_at >= start) {
+            let shares = t.shares(u);
+            let n = (t.length(u) / full.max(60)) as u32;
+            if let Some((id, _)) = shares.first().filter(|_| n > 0) {
+                *circles.entry(*id).or_default() += n;
+            }
+            for (id, secs) in shares {
+                *by.entry(id).or_default() += secs;
+            }
         }
         by.retain(|_, secs| *secs > 0);
-        Ok(by)
+        Ok((by, circles))
     }
 
     pub fn status(&self) -> Result<StatusView> {
+        let (focused, circles) = self.focused_today()?;
         Ok(StatusView {
             focus: self.focus()?,
             brk: self.current_break()?,
             background: self.background()?,
-            focused: self.focused_today()?,
+            focused,
+            circles,
             day: self.day_view(&self.today()?)?,
             domains: self.domains()?,
             awaiting_result: self.store.awaiting_results()?,

@@ -92,7 +92,7 @@ pub fn respawn(me: &str) -> Result<()> {
 }
 
 /// Tells every pane of the sidebar to look at tmux again.
-fn nudge() {
+pub fn nudge() {
     if let Ok(d) = dir() {
         let _ = std::fs::write(d.join("nudge"), "");
     }
@@ -133,6 +133,25 @@ fn run_shell(command: &str) -> String {
 /// Has tmux run `dwa sidebar <what>`, without waiting for it.
 pub fn have_run(what: &str) -> Result<()> {
     tmux(&["run-shell", "-b", &command(what).replace('#', "##")]).map(|_| ())
+}
+
+/// The clients that show something, by name.
+pub fn clients() -> Result<Vec<String>> {
+    let out = tmux(&["list-clients", "-F", "#{client_control_mode}\t#{client_name}"])?;
+    Ok(out.lines().filter_map(|l| l.strip_prefix("0\t")).map(str::to_string).collect())
+}
+
+/// Opens the screen of a break on `client`; tmux answers only once it is closed.
+pub fn splash(client: &str) -> Result<()> {
+    let args = ["display-popup", "-c", client, "-B", "-E", "-w", "100%", "-h", "100%", &command("break")].map(str::to_string);
+    let mut child = std::process::Command::new("tmux")
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()?;
+    std::thread::spawn(move || child.wait());
+    Ok(())
 }
 
 fn state() -> Result<String> {
