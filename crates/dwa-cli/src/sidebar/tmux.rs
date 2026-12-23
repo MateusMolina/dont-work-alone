@@ -9,6 +9,7 @@
 //! src/command/sidebar/tmux/{hooks,panes}.rs: Copyright (c) 2025 workmux contributors, MIT
 //! licence; see THIRD_PARTY_LICENSES.
 
+use crate::place::{checkout, Checkout};
 use super::layout;
 use super::view::Window;
 use crate::mux::{env_nonempty, self_command_path, tmux, MARK};
@@ -487,14 +488,14 @@ impl Snapshot {
     }
 
     /// What is checked out where each agent and each window is, asked of git every time.
-    pub fn branches(&self) -> HashMap<String, String> {
-        let mut known: HashMap<&str, Option<String>> = HashMap::new();
+    pub fn git(&self) -> HashMap<String, Checkout> {
+        let mut known: HashMap<&str, Option<Checkout>> = HashMap::new();
         let mut all = HashMap::new();
         let mut panes: Vec<&Pane> = self.panes.iter().filter(|p| !p.sidebar).collect();
         // The one used last speaks for its window.
         panes.sort_by_key(|p| (!p.active, !p.last));
         for p in panes {
-            let Some(b) = known.entry(&p.folder).or_insert_with(|| crate::place::checkout(p.folder.as_ref())) else { continue };
+            let Some(b) = known.entry(&p.folder).or_insert_with(|| checkout(p.folder.as_ref())) else { continue };
             if !p.mark.is_empty() {
                 all.entry(p.mark.clone()).or_insert_with(|| b.clone());
             }

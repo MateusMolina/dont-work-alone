@@ -160,10 +160,10 @@ fn nudged() -> Option<SystemTime> {
 }
 
 /// Prototype: this file stands for the setting.
-const NO_BRANCHES: &str = "no-branches";
+const NO_GIT: &str = "no-git";
 
-fn branches_shown() -> bool {
-    tmux::dir().is_ok_and(|d| !d.join(NO_BRANCHES).exists())
+fn git_shown() -> bool {
+    tmux::dir().is_ok_and(|d| !d.join(NO_GIT).exists())
 }
 
 fn me() -> String {
@@ -281,7 +281,7 @@ impl Pane {
                 self.app.windows = s.windows(&me, |folder| places.entry(folder.to_string()).or_insert_with(|| place::home(folder)).clone());
                 self.app.elsewhere = s.elsewhere(&me);
                 if s.pane(&me).is_none_or(|p| p.seen) {
-                    self.app.branches = branches_shown().then(|| s.branches());
+                    self.app.git = git_shown().then(|| s.git());
                 }
                 self.app.window = s.pane(&me).map(|p| p.window.clone());
                 self.snapshot = s;
@@ -320,10 +320,10 @@ impl Pane {
             Then::Nothing => {}
             Then::Leave => tmux::leave(&me()),
             Then::Tell => tmux::nudge(),
-            Then::Branches => {
+            Then::Git => {
                 if let Ok(d) = tmux::dir() {
-                    let off = d.join(NO_BRANCHES);
-                    let _ = if branches_shown() { std::fs::write(off, "") } else { std::fs::remove_file(off) };
+                    let off = d.join(NO_GIT);
+                    let _ = if git_shown() { std::fs::write(off, "") } else { std::fs::remove_file(off) };
                 }
                 tmux::nudge();
             }

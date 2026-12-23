@@ -69,14 +69,34 @@ pub fn branch_of(dir: &Path) -> Option<String> {
     git(dir, &["symbolic-ref", "--short", "-q", "HEAD"])
 }
 
-/// What is checked out in `dir`, for the sidebar: the branch, or the commit without one, and the
-/// folder after a tab when that is a linked worktree.
-pub fn checkout(dir: &Path) -> Option<String> {
+/// What is checked out in a folder.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Checkout {
+    /// The branch, or the commit without one.
+    pub branch: String,
+    /// The folder, when it is a linked worktree.
+    pub worktree: Option<String>,
+    /// Commits that are not pushed, and those of the remote that are not here, as far as the last
+    /// fetch knows.
+    pub ahead: u32,
+    pub behind: u32,
+}
+
+pub fn checkout(dir: &Path) -> Option<Checkout> {
     let dirs = git(dir, &["rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir", "--show-toplevel"])?;
     let [own, common, root] = dirs.lines().collect::<Vec<_>>()[..] else { return None };
     let branch = branch_of(dir).or_else(|| git(dir, &["rev-parse", "--short", "HEAD"]).map(|c| format!("commit {c}")))?;
-    let folder = Path::new(root).file_name().filter(|_| own != common);
-    Some(folder.map_or(branch.clone(), |f| format!("{branch}\t{}", f.to_string_lossy())))
+    let worktree = Path::new(root).file_name().filter(|_| own != common).map(|f| f.to_string_lossy().into_owned());
+    let count = |s: &str| s.parse().unwrap_or(0);
+    let (ahead, behind) = match git(dir, &["rev-list", "--left-right", "--count", "HEAD...@{upstream}"]) {
+        Some(n) => n.split_once('\t').map_or((0, 0), |(a, b)| (count(a), count(b))),
+        // A branch that was never pushed: what no branch of a remote has, if anything ever came from one.
+        None if git(dir, &["for-each-ref", "--count=1", "refs/remotes"]).is_some() => {
+            (git(dir, &["rev-list", "--count", "HEAD", "--not", "--remotes"]).map_or(0, |n| count(&n)), 0)
+        }
+        None => (0, 0),
+    };
+    Some(Checkout { branch, worktree, ahead, behind })
 }
 
 /// Where an agent is that reports from `folder`, or from the working directory.

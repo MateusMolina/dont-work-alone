@@ -4,6 +4,7 @@
 //! src/command/sidebar/ui.rs: Copyright (c) 2025 workmux contributors, MIT licence; see
 //! THIRD_PARTY_LICENSES.
 
+use crate::place::Checkout;
 use dwa_core::model::{Agent, AgentState, Home};
 use dwa_core::service::Status;
 use dwa_core::time::{fmt_clock, Ts};
@@ -26,7 +27,7 @@ const KEYS: [(&str, &str); 11] = [
     ("x", "close that agent"),
     ("Space", "break, and go on"),
     ("s", "stats"),
-    ("b", "branches, or not"),
+    ("g", "git, or not"),
     ("t", "today's target"),
     ("Esc", "back to your pane"),
     ("q", "hide the sidebar"),
@@ -55,7 +56,7 @@ pub struct View<'a> {
     /// Where the agents in other tmux sessions are.
     pub elsewhere: Option<&'a HashMap<String, String>>,
     /// What is checked out where, by agent and by window, when that is shown.
-    pub branches: Option<&'a HashMap<String, String>>,
+    pub git: Option<&'a HashMap<String, Checkout>>,
     /// What has the bar.
     pub here: Option<Key>,
     /// Counts up while a spinner turns.
@@ -331,7 +332,7 @@ fn place(st: &Status, row: &Row, width: usize) -> Vec<Line<'static>> {
 /// repository.
 fn plain_tile(v: &View, st: &Status, w: &Window, number: &str, width: usize) -> Vec<Line<'static>> {
     let mut lines = vec![Line::styled(format!(" {number}  {}", cut(&w.name, width.saturating_sub(5 + number.len()))), DIM)];
-    if let Some(b) = v.branches.and_then(|b| b.get(&w.id)) {
+    if let Some(b) = v.git.and_then(|g| g.get(&w.id)) {
         let by = " ".repeat(number.len());
         lines.extend(branch(b, width.saturating_sub(5 + number.len())).into_iter().map(|mut l| {
             l.insert(0, Span::raw(by.clone()));
@@ -373,7 +374,7 @@ fn tile(v: &View, a: &Agent, focused: bool, number: &str, width: usize) -> Vec<L
     let room = width.saturating_sub(5 + columns(&first_by).max(number.len()));
     let title = v.titles.get(a.id.as_str()).copied().filter(|t| !t.trim().is_empty());
     // One without a title goes by its branch.
-    let title = title.or(a.branch.as_deref().filter(|_| v.branches.is_none())).unwrap_or(&a.kind);
+    let title = title.or(a.branch.as_deref().filter(|_| v.git.is_none())).unwrap_or(&a.kind);
     let mut title = words(title, room);
     if title.len() > 2 {
         title.truncate(2);
@@ -383,8 +384,10 @@ fn tile(v: &View, a: &Agent, focused: bool, number: &str, width: usize) -> Vec<L
     let mut title = title.into_iter().map(|l| Span::styled(l, bold));
     let first = title.next().unwrap_or_default();
     let mut below: Vec<Vec<Span>> = title.map(|l| vec![l]).collect();
-    if let Some(b) = v.branches.and_then(|b| b.get(&a.id).map(String::as_str).or(a.branch.as_deref())) {
-        below.extend(branch(b, room));
+    if let Some(git) = v.git {
+        // Of one on another machine only the branch is known that it opened with.
+        let opened = || a.branch.clone().map(|branch| Checkout { branch, ..Checkout::default() });
+        below.extend(git.get(&a.id).cloned().or_else(opened).iter().flat_map(|c| branch(c, room)));
     }
     if let Some(st) = v.status.filter(|_| focused) {
         let secs = st.spent.iter().filter(|s| s.agent.as_ref() == Some(&a.id)).map(|s| s.secs).sum();
@@ -410,22 +413,22 @@ fn tile(v: &View, a: &Agent, focused: bool, number: &str, width: usize) -> Vec<L
     lines
 }
 
-/// A branch, and the folder of its worktree beside it, or below when both do not fit. The fonts of
-/// Terminal, Menlo, SF Mono and Fira Code have both symbols.
-fn branch(b: &str, width: usize) -> Vec<Vec<Span<'static>>> {
-    let (branch, folder) = b.split_once('\t').map_or((b, None), |(b, f)| (b, Some(f)));
-    let part = |symbol: &str, name: &str| {
-        let sign = Style::new().fg(Color::Magenta);
-        vec![Span::styled(format!("{symbol} "), sign), Span::styled(cut(name, width.saturating_sub(2)), DIM)]
-    };
-    let mut lines = vec![part("⌥", branch)];
-    if let Some(f) = folder {
-        let own = part("□", f);
-        if columns(branch) + columns(f) + 6 <= width {
+/// A branch with what is not pushed and not pulled, and the folder of its worktree beside it, or
+/// below when it does not fit. The fonts of Terminal, Menlo, SF Mono and Fira Code have the symbols.
+fn branch(c: &Checkout, width: usize) -> Vec<Vec<Span<'static>>> {
+    let sign = |s: &'static str| Span::styled(s, Style::new().fg(Color::Magenta));
+    let arrows: String = [("↑", c.ahead), ("↓", c.behind)].iter().filter(|(_, n)| *n > 0).map(|(a, n)| format!(" {a}{n}")).collect();
+    // A long name gives way to the arrows.
+    let name = cut(&c.branch, width.saturating_sub(2 + columns(&arrows)));
+    let mut lines = vec![vec![sign("⌥ "), Span::styled(name, DIM), Span::raw(arrows)]];
+    if let Some(folder) = &c.worktree {
+        let own = [sign("□ "), Span::styled(cut(folder, width.saturating_sub(2)), DIM)];
+        let used: usize = lines[0].iter().map(Span::width).sum();
+        if used + 4 + columns(folder) <= width {
             lines[0].push(Span::raw("  "));
             lines[0].extend(own);
         } else {
-            lines.push(own);
+            lines.push(own.into());
         }
     }
     lines
