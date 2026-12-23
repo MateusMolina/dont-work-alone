@@ -950,8 +950,11 @@ impl<S: Store> Service<S> {
 
     /// @workspace/agent-close
     fn close(&self, s: Session) -> Result<()> {
-        if s.goal.is_some() {
-            return Ok(());
+        // The time of focus is the person's, and goes on without this session.
+        if self.store.focus()?.is_some_and(|f| f.session == s.id) {
+            if let Some(next) = self.store.active_sessions()?.into_iter().rev().find(|o| o.id != s.id) {
+                self.give_focus(next.id)?;
+            }
         }
         let (s, _) = self.end_session(s, None, false)?;
         if self.store.spans_of(s.id)?.is_empty() {
