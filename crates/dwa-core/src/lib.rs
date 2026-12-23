@@ -7,8 +7,10 @@
 pub mod error;
 pub mod model;
 pub mod project;
+pub mod revert;
 pub mod service;
 pub mod store;
 pub mod time;
+pub mod timeline;
 
 pub use error::{Error, Result};

@@ -8,7 +8,7 @@
     {
       "name": "dwa",
       "source": "./claude",
-      "description": "Focus and background sessions in dwa from Claude Code: the session skill, and dwa's state in every new session."
+      "description": "Your work sessions in dwa from Claude Code: a session starts as soon as you open an agent, and Claude is told only when it has something to do."
     }
   ]
 }

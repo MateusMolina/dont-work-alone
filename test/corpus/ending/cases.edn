@@ -5,11 +5,11 @@
            {:at "2026-12-03T09:45:00Z" :run ["end"]}
            {:at "2026-12-03T09:50:00Z" :run ["status" "--json"]
             :json {"focus" nil "background" []
-                   "today" [{"domain" nil "strategy" nil "done" 1 "sessions" [1] "background" 0 "target" nil "last_day" "2026-12-03"}]
+                   "day" {"target" 8 "count" 1 "done" false} "domains" [{"domain" nil "strategy" nil "units" 1 "background" 0 "last_day" "2026-12-03"}]
                    "awaiting_result" [{"id" 1 "goal" "G"}] "quiet_until" nil}}
            {:run ["end"] :exit :fail :err? true}
            {:run ["sessions" "--from" "2026-12-03" "--to" "2026-12-03" "--json"]
-            :json [{"id" 1 "kind" "focus" "parent" nil "start" "2026-12-03T09:00:00+00:00" "end" "2026-12-03T09:45:00+00:00"
+            :json [{"id" 1 "start" "2026-12-03T09:00:00+00:00" "end" "2026-12-03T09:45:00+00:00"
                     "domain" nil "project" nil "task" nil "folder" "{root}/_" "branch" nil "agent_session" nil
                     "goal" "G" "result" nil "cancelled" false "units" 1 "minutes" 45}]}]}
 
@@ -18,9 +18,9 @@
    :steps [{:at "2026-12-03T09:00:00Z" :run ["start" "--goal" "G"]}
            {:at "2026-12-03T09:45:00Z" :run ["stop"]}
            {:at "2026-12-03T10:00:00Z" :run ["end"]}
-           {:run ["status" "--json"] :json-has {"focus" nil "today" [{"domain" nil "strategy" nil "done" 1 "sessions" [1] "background" 0 "target" nil "last_day" "2026-12-03"}]}}
+           {:run ["status" "--json"] :json-has {"focus" nil "domains" [{"domain" nil "strategy" nil "units" 1 "background" 0 "last_day" "2026-12-03"}]}}
            {:run ["sessions" "--from" "2026-12-03" "--to" "2026-12-03" "--json"]
-            :json [{"id" 1 "kind" "focus" "parent" nil "start" "2026-12-03T09:00:00+00:00" "end" "2026-12-03T10:00:00+00:00"
+            :json [{"id" 1 "start" "2026-12-03T09:00:00+00:00" "end" "2026-12-03T10:00:00+00:00"
                     "domain" nil "project" nil "task" nil "folder" "{root}/_" "branch" nil "agent_session" nil
                     "goal" "G" "result" nil "cancelled" false "units" 1 "minutes" 45}]}]}
 
@@ -30,21 +30,21 @@
            {:at "2026-12-03T09:30:00Z" :run ["end" "--result" "Found it"]}
            {:run ["status" "--json"] :json-has {"awaiting_result" []}}
            {:run ["sessions" "--from" "2026-12-03" "--to" "2026-12-03" "--json"]
-            :json [{"id" 1 "kind" "focus" "parent" nil "start" "2026-12-03T09:00:00+00:00" "end" "2026-12-03T09:30:00+00:00"
+            :json [{"id" 1 "start" "2026-12-03T09:00:00+00:00" "end" "2026-12-03T09:30:00+00:00"
                     "domain" nil "project" nil "task" nil "folder" "{root}/_" "branch" nil "agent_session" nil
                     "goal" "G" "result" "Found it" "cancelled" false "units" 1 "minutes" 30}]}]}
 
   {:name "end-a-named-session"
-   :satisfy [session/end-session session/end-result session/session-name dwa/cmd-exit dwa/cmd-atomic]
+   :satisfy [session/session-meant session/end-result session/session-name dwa/cmd-exit dwa/cmd-atomic]
    :steps [{:at "2026-12-03T09:00:00Z" :run ["start" "--goal" "Focus"]}
-           {:at "2026-12-03T09:05:00Z" :run ["delegate" "--goal" "BG" "--no-agent"]}
+           {:at "2026-12-03T09:05:00Z" :run ["agent" "working" "--agent-session" "bg" "--open"]}
            {:at "2026-12-03T09:15:00Z" :run ["end" "--session" "2" "--result" "BG done"]}
            {:run ["status" "--json"] :json-has {"focus" {"id" 1} "background" []}}
            ;; already ended -> fail
            {:run ["end" "--session" "2"] :exit :fail :err? true}
            ;; nonexistent -> fail
            {:run ["end" "--session" "99"] :exit :fail :err? true}
-           ;; end active focus session by id (ends its running unit too)
+           ;; the one that has the focus, by id (ends its running unit too)
            {:at "2026-12-03T09:30:00Z" :run ["end" "--session" "1"]}
            {:run ["status" "--json"] :json-has {"focus" nil "awaiting_result" [{"id" 1 "goal" "Focus"}]}}]}
 
@@ -61,10 +61,10 @@
            {:run ["status" "--json"] :json-has {"awaiting_result" []}}
            {:run ["result" "R3"] :exit :fail :err? true}
            {:run ["sessions" "--from" "2026-12-03" "--to" "2026-12-03" "--json"]
-            :json [{"id" 1 "kind" "focus" "parent" nil "start" "2026-12-03T09:00:00+00:00" "end" "2026-12-03T09:45:00+00:00"
+            :json [{"id" 1 "start" "2026-12-03T09:00:00+00:00" "end" "2026-12-03T09:45:00+00:00"
                     "domain" nil "project" nil "task" nil "folder" "{root}/_" "branch" nil "agent_session" nil
                     "goal" "A" "result" "R2" "cancelled" false "units" 1 "minutes" 45}
-                   {"id" 2 "kind" "focus" "parent" nil "start" "2026-12-03T10:00:00+00:00" "end" "2026-12-03T10:30:00+00:00"
+                   {"id" 2 "start" "2026-12-03T10:00:00+00:00" "end" "2026-12-03T10:30:00+00:00"
                     "domain" nil "project" nil "task" nil "folder" "{root}/_" "branch" nil "agent_session" nil
                     "goal" "B" "result" "R1" "cancelled" false "units" 1 "minutes" 30}]}]}
 
@@ -83,17 +83,17 @@
            ;; already has a result -> fail
            {:run ["result" "RA2" "--session" "1"] :exit :fail :err? true}]}
 
-  {:name "a-cancelled-focus-session-is-not-awaiting-a-result"
+  {:name "a-cancelled-session-is-not-awaiting-a-result"
    :satisfy [session/end-cancel status/status-json report/sessions-list session/result-later session/result-session dwa/cmd-exit dwa/cmd-atomic]
    :steps [{:at "2026-12-03T09:00:00Z" :run ["start" "--goal" "A"]}
            {:at "2026-12-03T09:45:00Z" :run ["end" "--cancel"]}
            ;; its unit ended with it and still counts; nothing awaits a result
            {:run ["status" "--json"]
             :json {"focus" nil "background" []
-                   "today" [{"domain" nil "strategy" nil "done" 1 "sessions" [1] "background" 0 "target" nil "last_day" "2026-12-03"}]
+                   "day" {"target" 8 "count" 1 "done" false} "domains" [{"domain" nil "strategy" nil "units" 1 "background" 0 "last_day" "2026-12-03"}]
                    "awaiting_result" [] "quiet_until" nil}}
            {:run ["sessions" "--from" "2026-12-03" "--to" "2026-12-03" "--json"]
-            :json [{"id" 1 "kind" "focus" "parent" nil "start" "2026-12-03T09:00:00+00:00" "end" "2026-12-03T09:45:00+00:00"
+            :json [{"id" 1 "start" "2026-12-03T09:00:00+00:00" "end" "2026-12-03T09:45:00+00:00"
                     "domain" nil "project" nil "task" nil "folder" "{root}/_" "branch" nil "agent_session" nil
                     "goal" "A" "result" nil "cancelled" true "units" 1 "minutes" 45}]}
            ;; it takes no result, with or without its id, and cannot be cancelled again
@@ -113,56 +113,31 @@
            {:run ["status" "--json"] :json-has {"awaiting_result" []}}]}
 
   {:name "a-cancelled-background-session-counts-nothing"
-   :satisfy [session/end-cancel session/end-session domain/bu-count]
+   :satisfy [session/end-cancel session/session-meant domain/bu-count]
    :steps [{:at "2026-12-03T09:00:00Z" :run ["start" "--goal" "Focus"]}
-           {:at "2026-12-03T09:05:00Z" :run ["delegate" "--goal" "BG" "--no-agent"]}
+           {:at "2026-12-03T09:05:00Z" :run ["agent" "working" "--agent-session" "bg" "--open"]}
+           {:run ["goal" "BG" "--session" "2"]}
            {:at "2026-12-03T09:15:00Z" :run ["end" "--session" "2" "--cancel"]}
            {:run ["status" "--json"] :json-has {"focus" {"id" 1} "background" [] "awaiting_result" []}}
            {:run ["time" "--from" "2026-12-03" "--to" "2026-12-03" "--json"] :json []}
            {:run ["sessions" "--from" "2026-12-03" "--to" "2026-12-03" "--json"]
-            :json [{"id" 1 "kind" "focus" "parent" nil "start" "2026-12-03T09:00:00+00:00" "end" nil
+            :json [{"id" 1 "start" "2026-12-03T09:00:00+00:00" "end" nil
                     "domain" nil "project" nil "task" nil "folder" "{root}/_" "branch" nil "agent_session" nil
                     "goal" "Focus" "result" nil "cancelled" false "units" 0 "minutes" 0}
-                   {"id" 2 "kind" "background" "parent" 1 "start" "2026-12-03T09:05:00+00:00" "end" "2026-12-03T09:15:00+00:00"
-                    "domain" nil "project" nil "task" nil "folder" "{root}/_" "branch" nil "agent_session" nil
+                   {"id" 2 "start" "2026-12-03T09:05:00+00:00" "end" "2026-12-03T09:15:00+00:00"
+                    "domain" nil "project" nil "task" nil "folder" "{root}/_" "branch" nil "agent_session" "bg"
                     "goal" "BG" "result" nil "cancelled" true "units" 0 "minutes" 0}]}]}
 
   {:name "cancel-takes-no-result"
-   :satisfy [session/end-cancel-result dwa/cmd-atomic]
+   :satisfy [session/end-cancel dwa/cmd-atomic]
    :steps [{:at "2026-12-03T09:00:00Z" :run ["start" "--goal" "A"]}
            {:at "2026-12-03T09:10:00Z" :run ["end" "--cancel" "--result" "R"] :exit :fail :err? true}
            {:run ["status" "--json"] :json-has {"focus" {"id" 1 "unit" {"minutes" 10}}}}]}
 
-  {:name "start-from-a-background-session-can-cancel-it"
-   :satisfy [session/end-cancel session/end-cancel-result session/start-from session/start-result-from]
-   :steps [{:at "2026-12-03T09:00:00Z" :run ["start" "--goal" "Focus"]}
+  {:name "a-session-without-a-goal-awaits-no-result"
+   :satisfy [session/end session/result-session session/result-later status/status-json]
+   :steps [{:at "2026-12-03T09:00:00Z" :run ["start"]}
            {:at "2026-12-03T09:30:00Z" :run ["end"]}
-           {:run ["delegate" "--goal" "BG" "--no-agent"]}
-           {:at "2026-12-03T10:00:00Z" :run ["start" "--goal" "Next" "--parent" "2" "--cancel"]}
-           {:run ["status" "--json"] :json-has {"focus" {"id" 3 "parent" 2} "background" [] "awaiting_result" [{"id" 1 "goal" "Focus"}]}}
-           {:run ["end" "--cancel"]}
-           ;; not with a result, and not when it ends no session
-           {:run ["start" "--goal" "X" "--parent" "2" "--cancel" "--result" "R"] :exit :fail :err? true}
-           {:run ["start" "--goal" "X" "--cancel"] :exit :fail :err? true}
-           {:run ["start" "--goal" "X" "--parent" "2" "--cancel"] :exit :fail :err? true}
-           {:run ["sessions" "--from" "2026-12-03" "--to" "2026-12-03" "--json"]
-            :json [{"id" 1 "kind" "focus" "parent" nil "start" "2026-12-03T09:00:00+00:00" "end" "2026-12-03T09:30:00+00:00"
-                    "domain" nil "project" nil "task" nil "folder" "{root}/_" "branch" nil "agent_session" nil
-                    "goal" "Focus" "result" nil "cancelled" false "units" 1 "minutes" 30}
-                   {"id" 2 "kind" "background" "parent" nil "start" "2026-12-03T09:30:00+00:00" "end" "2026-12-03T10:00:00+00:00"
-                    "domain" nil "project" nil "task" nil "folder" "{root}/_" "branch" nil "agent_session" nil
-                    "goal" "BG" "result" nil "cancelled" true "units" 0 "minutes" 0}
-                   {"id" 3 "kind" "focus" "parent" 2 "start" "2026-12-03T10:00:00+00:00" "end" "2026-12-03T10:00:00+00:00"
-                    "domain" nil "project" nil "task" nil "folder" "{root}/_" "branch" nil "agent_session" nil
-                    "goal" "Next" "result" nil "cancelled" true "units" 0 "minutes" 0}]}]}
-
-  {:name "move-can-cancel-the-session-it-ends"
-   :satisfy [session/end-cancel session/end-cancel-result session/move session/move-from]
-   :steps [{:at "2026-12-03T09:00:00Z" :run ["start" "--goal" "A"]}
-           {:at "2026-12-03T09:40:00Z" :run ["move" "--goal" "B" "--cancel"]}
-           {:run ["status" "--json"] :json-has {"focus" {"id" 2 "parent" 1} "awaiting_result" []}}
-           {:run ["move" "--goal" "C" "--cancel" "--result" "R"] :exit :fail :err? true}
-           ;; from a background session: it is the one cancelled, the focus session ends without a result
-           {:run ["delegate" "--goal" "BG" "--no-agent"]}
-           {:at "2026-12-03T09:50:00Z" :run ["move" "--goal" "D" "--parent" "3" "--cancel"]}
-           {:run ["status" "--json"] :json-has {"focus" {"id" 4 "parent" 3} "background" [] "awaiting_result" [{"id" 2 "goal" "B"}]}}]}]}
+           {:run ["status" "--json"] :json-has {"focus" nil "awaiting_result" []}}
+           {:run ["result" "R"] :exit :fail :err? true}
+           {:run ["result" "R" "--session" "1"] :exit :fail :err? true}]}]}

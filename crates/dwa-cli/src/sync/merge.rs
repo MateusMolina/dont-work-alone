@@ -1,6 +1,6 @@
 //! The merge of a sync (spec/sync.medl, @sync/merging): the remote's edits since the base go
 //! into the live database, field by field, in one transaction, with the database open in other
-//! processes (a pane, a command): SQLite's own locking keeps it whole.
+//! processes (a command, a hook): SQLite's own locking keeps it whole.
 //!
 //! For each record (a row, by its primary key), with `b`, `l` and `r` its version in the base,
 //! here and in the remote:
@@ -17,8 +17,11 @@
 //! The base and the remote are snapshot files, brought to this dwa's schema first.
 
 use anyhow::{anyhow, Context, Result};
+use dwa_core::store::Store;
+use dwa_core::timeline::one_attention;
+use dwa_store::SqliteStore;
 use rusqlite::types::Value;
-use rusqlite::{params_from_iter, Connection, Transaction, TransactionBehavior};
+use rusqlite::{params_from_iter, Connection};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::Duration;
@@ -32,7 +35,7 @@ pub struct Report {
     pub clashes: usize,
     /// Sessions only this machine had whose id the remote gives another: (old, new) (@sync/merge-ids-move).
     pub moved: Vec<(i64, i64)>,
-    /// Sessions, units and pauses ended so that one of each is open at most (@sync/merge-one).
+    /// How often the focus, a unit or a pause was open twice, and the earlier ended (@sync/merge-one).
     pub ended: usize,
 }
 
@@ -85,7 +88,7 @@ fn prepare(path: &Path) -> Result<()> {
         return Err(Newer(v).into());
     }
     if v < dwa_store::VERSION {
-        drop(dwa_store::SqliteStore::open(path).map_err(|e| anyhow!("{e}"))?);
+        drop(SqliteStore::open(path).map_err(|e| anyhow!("{e}"))?);
     }
     Ok(())
 }
@@ -96,21 +99,23 @@ pub fn merge(live: &Path, base: Option<&Path>, remote: &Path) -> Result<Report> 
         prepare(p)?;
     }
     // The live database at this dwa's schema too (created when it isn't there yet).
-    drop(dwa_store::SqliteStore::open(live).map_err(|e| anyhow!("{e}"))?);
-    let mut c = Connection::open(live).with_context(|| format!("opening {}", live.display()))?;
+    let store = SqliteStore::open(live).with_context(|| format!("opening {}", live.display()))?;
+    let c = store.connection();
     c.busy_timeout(Duration::from_secs(10))?;
     c.execute("ATTACH DATABASE ?1 AS r", [remote.to_string_lossy()])?;
     if let Some(b) = base {
         c.execute("ATTACH DATABASE ?1 AS b", [b.to_string_lossy()])?;
     }
-    let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let mut report = Report::default();
-    for t in tables(&tx)? {
-        merge_table(&tx, &t, base.is_some(), &mut report)?;
-    }
-    report.ended = dwa_store::one_at_a_time(&tx)?;
-    tx.commit()?;
-    Ok(report)
+    store.atomically(|| {
+        let mut report = Report::default();
+        for t in tables(c)? {
+            merge_table(c, &t, base.is_some(), &mut report)?;
+        }
+        if report.applied > 0 || !report.moved.is_empty() {
+            report.ended = one_attention(&store)?;
+        }
+        Ok(report)
+    })
 }
 
 fn tables(c: &Connection) -> Result<Vec<Table>> {
@@ -141,6 +146,9 @@ fn tables(c: &Connection) -> Result<Vec<Table>> {
         let numbered = pk.len() == 1 && pk[0].2 == "INTEGER";
         out.push(Table { name, cols, pk: pk.into_iter().map(|p| p.1).collect(), numbered });
     }
+    // Sessions first: one that moves takes along what refers to it here, before the remote's
+    // records, which refer to the session that keeps the id, come in.
+    out.sort_by_key(|t| t.name != "session");
     Ok(out)
 }
 
@@ -188,7 +196,7 @@ fn delete(c: &Connection, t: &Table, row: &Row) -> Result<()> {
 /// Moves the records of a numbered table that both sides added under one number: this
 /// machine's go to the next free numbers, in the order they started (@sync/merge-added,
 /// @sync/merge-ids-move). Returns whether any moved.
-fn move_added(c: &Transaction, t: &Table, b: &Rows, l: &Rows, r: &Rows, report: &mut Report) -> Result<bool> {
+fn move_added(c: &Connection, t: &Table, b: &Rows, l: &Rows, r: &Rows, report: &mut Report) -> Result<bool> {
     let id = t.pk[0];
     let started = t.cols.iter().position(|c| c == "started_at");
     let mut clash: Vec<&Row> = l.iter().filter(|(k, row)| !b.contains_key(*k) && r.get(*k).is_some_and(|o| o != *row)).map(|(_, row)| row).collect();
@@ -203,7 +211,7 @@ fn move_added(c: &Transaction, t: &Table, b: &Rows, l: &Rows, r: &Rows, report: 
         let old = int(&row[id]);
         c.execute(&format!("UPDATE main.{} SET {col} = ?1 WHERE {col} = ?2", quote(&t.name)), [next, old])?;
         if t.name == "session" {
-            // Only this machine's records are here yet: what refers to `old` refers to the one that moves.
+            // What refers to `old` here refers to the one that moves (see `tables`).
             for (table, column) in dwa_store::SESSION_ID_REFS {
                 c.execute(&format!("UPDATE main.{} SET {} = ?1 WHERE {} = ?2", quote(table), quote(column), quote(column)), [next, old])?;
             }
@@ -214,7 +222,7 @@ fn move_added(c: &Transaction, t: &Table, b: &Rows, l: &Rows, r: &Rows, report: 
     Ok(true)
 }
 
-fn merge_table(c: &Transaction, t: &Table, has_base: bool, report: &mut Report) -> Result<()> {
+fn merge_table(c: &Connection, t: &Table, has_base: bool, report: &mut Report) -> Result<()> {
     let b = if has_base { rows(c, "b", t)? } else { Rows::new() };
     let r = rows(c, "r", t)?;
     let mut l = rows(c, "main", t)?;
@@ -271,7 +279,7 @@ mod tests {
 
     /// A dwa database at `path` holding what `sql` adds to a fresh one.
     fn state(path: &Path, sql: &str) {
-        drop(dwa_store::SqliteStore::open(path).unwrap());
+        drop(SqliteStore::open(path).unwrap());
         Connection::open(path).unwrap().execute_batch(sql).unwrap();
     }
 
@@ -298,7 +306,8 @@ mod tests {
         .collect()
     }
 
-    const S: &str = "INSERT INTO session (id, kind, goal, started_at, ended_at) VALUES";
+    const S: &str = "INSERT INTO session (id, goal, started_at, ended_at) VALUES";
+    const F: &str = "INSERT INTO focus (id, session, started_at, ended_at) VALUES";
 
     /// The base, here, and the remote, each from the base plus its own SQL.
     fn three(name: &str, base: &str, here: &str, there: &str) -> (PathBuf, PathBuf, PathBuf) {
@@ -316,7 +325,7 @@ mod tests {
     fn edits_to_different_fields_are_all_kept_and_a_clash_keeps_this_machines() {
         let (b, l, r) = three(
             "fields",
-            &format!("{S} (1, 'focus', 'g', 100, 200); INSERT INTO setting VALUES ('due-length', '45'), ('break-length', '10');"),
+            &format!("{S} (1, 'g', 100, 200); INSERT INTO setting VALUES ('due-length', '45'), ('break-length', '10');"),
             "UPDATE session SET result = 'mine' WHERE id = 1; UPDATE setting SET value = '50' WHERE key = 'due-length';",
             "UPDATE session SET goal = 'theirs' WHERE id = 1; UPDATE setting SET value = '40' WHERE key = 'due-length';
              UPDATE setting SET value = '5' WHERE key = 'break-length'; INSERT INTO project VALUES ('dwa', 'work');",
@@ -349,47 +358,65 @@ mod tests {
     fn sessions_added_on_both_sides_are_all_kept_and_only_this_machines_move() {
         let (b, l, r) = three(
             "added",
-            &format!("{S} (1, 'focus', 'old', 100, 200);"),
-            // Here: 2 and 3 (3 started from 2), and a unit; the remote: 2, and a unit under the same number.
-            &format!("{S} (2, 'background', 'here 2', 300, NULL); {S} (3, 'focus', 'here 3', 400, NULL); UPDATE session SET parent = 2 WHERE id = 3;
+            &format!("{S} (1, 'old', 100, 200);"),
+            // Here: 2, which had the focus, and 3, and a unit; the remote: the same under other times.
+            &format!("{S} (2, 'here 2', 300, NULL), (3, 'here 3', 400, NULL); {F} (1, 2, 400, 500);
                       INSERT INTO unit (id, started_at, ended_at) VALUES (1, 400, 500);"),
-            &format!("{S} (2, 'focus', 'there 2', 350, 360); INSERT INTO unit (id, started_at, ended_at) VALUES (1, 350, 360);"),
+            &format!("{S} (2, 'there 2', 350, 360); {F} (1, 2, 350, 360); INSERT INTO unit (id, started_at, ended_at) VALUES (1, 350, 360);"),
         );
         let rep = merge(&l, Some(&b), &r).unwrap();
         // Only the session whose id the remote gives another moves; 3 keeps its id.
         assert_eq!(rep.moved, [(2, 4)]);
         assert_eq!(
-            query(&l, "SELECT id, goal, parent FROM session ORDER BY id"),
-            ["1 old -", "2 there 2 -", "3 here 3 4", "4 here 2 -"]
+            query(&l, "SELECT id, goal FROM session ORDER BY id"),
+            ["1 old", "2 there 2", "3 here 3", "4 here 2"]
         );
+        // What had the focus moves along.
+        assert_eq!(query(&l, "SELECT id, session, started_at FROM focus ORDER BY id"), ["1 2 350", "2 4 400"]);
         assert_eq!(query(&l, "SELECT id, started_at FROM unit ORDER BY id"), ["1 350", "2 400"]);
     }
 
     #[test]
-    fn one_focus_session_unit_and_pause_stay_open() {
-        let (b, l, r) = three(
-            "one",
-            "",
-            &format!("{S} (1, 'focus', 'here', 100, NULL); INSERT INTO unit (id, started_at) VALUES (1, 100); INSERT INTO pause (id, started_at) VALUES (1, 150);"),
-            &format!("{S} (1, 'focus', 'there', 200, NULL); INSERT INTO unit (id, started_at) VALUES (1, 200); INSERT INTO pause (id, started_at) VALUES (1, 250);"),
-        );
+    fn one_session_has_the_focus_and_one_unit_and_pause_stay_open() {
+        let open = |goal: &str, at: i64| {
+            format!(
+                "{S} (1, '{goal}', {at}, NULL); {F} (1, 1, {at}, NULL); INSERT INTO unit (id, started_at) VALUES (1, {at});
+                 INSERT INTO pause (id, started_at) VALUES (1, {at} + 50);"
+            )
+        };
+        let (b, l, r) = three("one", "", &open("here", 100), &open("there", 200));
         let rep = merge(&l, Some(&b), &r).unwrap();
-        assert_eq!(query(&l, "SELECT goal, started_at, ended_at FROM session ORDER BY id"), ["there 200 -", "here 100 200"]);
+        assert_eq!(query(&l, "SELECT goal, started_at, ended_at FROM session ORDER BY id"), ["there 200 -", "here 100 -"], "both go on");
+        assert_eq!(query(&l, "SELECT session, started_at, ended_at FROM focus ORDER BY started_at"), ["2 100 200", "1 200 -"]);
         assert_eq!(query(&l, "SELECT started_at, ended_at FROM unit ORDER BY started_at"), ["100 200", "200 -"]);
         assert_eq!(query(&l, "SELECT started_at, ended_at FROM pause ORDER BY started_at"), ["150 250", "250 -"]);
         assert_eq!(rep.ended, 3);
     }
 
     #[test]
+    fn a_session_ended_there_loses_the_focus_and_its_units_here() {
+        let (b, l, r) = three(
+            "ended",
+            &format!("{S} (1, 'a', 100, NULL), (2, 'b', 100, NULL);"),
+            &format!("{F} (1, 1, 150, NULL); INSERT INTO unit (id, started_at) VALUES (1, 150);"),
+            "UPDATE session SET ended_at = 300 WHERE id = 1; DELETE FROM session WHERE id = 2;",
+        );
+        Connection::open(&l).unwrap().execute_batch(&format!("{F} (7, 2, 120, 140);")).unwrap();
+        merge(&l, Some(&b), &r).unwrap();
+        assert_eq!(query(&l, "SELECT id, session, ended_at FROM focus"), ["1 1 300"], "none for the session removed there");
+        assert_eq!(query(&l, "SELECT started_at, ended_at FROM unit"), ["150 300"]);
+    }
+
+    #[test]
     fn an_older_snapshot_is_brought_up_and_a_newer_one_refused() {
-        let (b, l, r) = three("versions", &format!("{S} (1, 'focus', 'g', 100, 200);"), "", "UPDATE session SET result = 'r';");
+        let (b, l, r) = three("versions", &format!("{S} (1, 'g', 100, 200);"), "", "UPDATE session SET result = 'r';");
         Connection::open(&r).unwrap().pragma_update(None, "user_version", dwa_store::VERSION + 1).unwrap();
         let before = query(&l, "SELECT result FROM session");
         let e = merge(&l, Some(&b), &r).unwrap_err();
         assert!(e.downcast_ref::<Newer>().is_some(), "{e}");
         assert_eq!(query(&l, "SELECT result FROM session"), before, "nothing changed");
 
-        // A remote from before agent sessions had a machine: migrated, and merged.
+        // A remote no newer dwa has touched: migrated, and merged.
         let d = scratch("old");
         let (b, l, r) = (d.join("b.db"), d.join("l.db"), d.join("r.db"));
         for p in [&b, &l, &r] {
@@ -397,7 +424,12 @@ mod tests {
         }
         for p in [&b, &r] {
             let c = Connection::open(p).unwrap();
-            c.execute_batch("ALTER TABLE agent_session DROP COLUMN machine; PRAGMA user_version = 6;").unwrap();
+            c.execute_batch(
+                "ALTER TABLE agent_session DROP COLUMN prompted_at; ALTER TABLE unit DROP COLUMN due_told; ALTER TABLE unit ADD COLUMN extended INTEGER;
+                 ALTER TABLE session ADD COLUMN kind TEXT; DROP TABLE focus; DROP TABLE day_told; CREATE TABLE target (domain TEXT);
+                 PRAGMA user_version = 7;",
+            )
+            .unwrap();
         }
         Connection::open(&r).unwrap().execute_batch("UPDATE agent_session SET state = 'waiting';").unwrap();
         merge(&l, Some(&b), &r).unwrap();

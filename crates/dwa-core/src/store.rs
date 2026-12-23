@@ -1,152 +1,116 @@
 //! Storage port. `dwa-store` implements it with SQLite.
 //!
-//! Several processes (the TUI, the command line, agents in other repositories) write the
-//! same store, so every operation that checks before it writes does both atomically.
+//! It holds rows and decides nothing: the rules are in [`crate::service`]. Several processes
+//! (the command line, agents' hooks) write the same store, so whatever reads before it writes
+//! does both within [`Store::atomically`].
 
 use crate::model::*;
 use crate::time::Ts;
-use crate::Result;
-
-/// What `dwa extend` changed (@session/extend).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Extended {
-    /// The running unit's extension, now.
-    Unit(i64),
-    /// The extension of the break, now.
-    Break(i64),
-    /// The time it is meant to last would be under a minute (@session/extend-fail).
-    TooShort,
-    /// No focus session is active.
-    Idle,
-}
-
-/// What `dwa pause` did (@session/pause-start, @session/pause-one).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Pausing {
-    /// Started this pause of the running unit.
-    Unit(Pause),
-    /// Started this pause of the break, while no unit runs.
-    Break(Pause),
-    /// A pause lasts already.
-    Lasting(Pause),
-    /// No focus session is active.
-    Idle,
-}
-
-/// The outcome of an operation that needs the one timer in a given state.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Claim<T> {
-    Done(T),
-    /// Taken: the active focus session.
-    Busy(Session),
-    /// Nothing to act on: no focus session is active.
-    Idle,
-}
+use crate::{Error, Result};
 
 pub trait Store {
-    /// Starts a session at `at`, in the domain its project is in at that moment, with the id
-    /// one more than the number of sessions so far, ending what `ending` says at the same
-    /// moment. A focus session started while none is active (`ending.focus` is `None`) gets
-    /// its first unit, and is `Busy` while one is; one that ends the active focus session
-    /// (`dwa move`) is `Idle` while none is, and takes over the running unit or the break, with
-    /// its pauses.
-    /// Fails, changing nothing, when `ending.background` names no active background session.
-    fn start_session(&self, s: &NewSession, ending: &Ending, at: Ts) -> Result<Claim<Session>>;
-    fn session(&self, id: Id) -> Result<Option<Session>>;
-    fn active_focus(&self) -> Result<Option<Session>>;
-    /// The active background sessions, in the order they started.
-    fn active_background(&self) -> Result<Vec<Session>>;
-    /// Sessions of either kind that started before `to` and had not ended before `from`,
-    /// in the order they started.
-    fn sessions_between(&self, from: Ts, to: Ts) -> Result<Vec<Session>>;
-    /// Focus sessions that started at or before `to` and had not ended before `from`.
-    fn focus_sessions_between(&self, from: Ts, to: Ts) -> Result<Vec<Session>>;
+    /// Takes the write lock and starts a transaction: what is read from now on is still true
+    /// when it is written.
+    fn begin(&self) -> Result<()>;
+    fn commit(&self) -> Result<()>;
+    fn rollback(&self) -> Result<()>;
 
-    fn running_unit(&self) -> Result<Option<Unit>>;
-    /// The unit that ended last: while a focus session is active and none runs, the break follows it.
-    fn last_ended_unit(&self) -> Result<Option<Unit>>;
-    /// Units that started before `to` and had not ended before `from`, in the order they started.
-    fn units_between(&self, from: Ts, to: Ts) -> Result<Vec<Unit>>;
-    /// Starts a unit, unless one runs (`Busy`) or no focus session is active (`Idle`), ending
-    /// the break and so a pause of it (@session/pause-end).
-    fn start_unit(&self, at: Ts) -> Result<Claim<Unit>>;
-    /// Ends the running unit, and a pause of it (@session/pause-end); `Ok(None)` when none runs.
-    fn end_unit(&self, at: Ts) -> Result<Option<Unit>>;
-    /// Ends the active session `id`, or without one the active focus session, recording
-    /// `result`, and the running unit or the break, with a lasting pause, when it is the focus
-    /// session; `Ok(None)` when it is not active. It is a cancelled session when `cancelled`.
-    /// Like `end_unit` and a `start_session` that ends a session, a revertible action
-    /// (@session/revertible-action).
-    fn end_session(&self, id: Option<Id>, at: Ts, result: Option<&str>, cancelled: bool) -> Result<Option<Session>>;
+    /// Runs `f` in one transaction, which leaves no trace when `f` fails (@dwa/cmd-atomic).
+    fn atomically<T, E: From<Error>>(&self, f: impl FnOnce() -> std::result::Result<T, E>) -> std::result::Result<T, E>
+    where
+        Self: Sized,
+    {
+        self.begin()?;
+        match f() {
+            Ok(v) => {
+                self.commit()?;
+                Ok(v)
+            }
+            Err(e) => {
+                let _ = self.rollback();
+                Err(e)
+            }
+        }
+    }
+
+    /// Every session, in the order they started.
+    fn sessions(&self) -> Result<Vec<Session>>;
+    fn session(&self, id: Id) -> Result<Option<Session>>;
+    /// The active sessions, in the order they started.
+    fn active_sessions(&self) -> Result<Vec<Session>>;
+    /// The sessions that refer to agent session `agent`, in the order they started.
+    fn sessions_of(&self, agent: &str) -> Result<Vec<Session>>;
+    /// Sessions that started before `to` and had not ended before `from`, in the order they started.
+    fn sessions_between(&self, from: Ts, to: Ts) -> Result<Vec<Session>>;
+    /// Ended sessions whose result was recorded in `[from, to)`.
+    fn results_between(&self, from: Ts, to: Ts) -> Result<Vec<Session>>;
     /// The sessions awaiting a result, the most recently ended first (@session/awaiting-result).
     fn awaiting_results(&self) -> Result<Vec<Session>>;
-    /// Records `result` at `at` for session `id` when it is awaiting one, or without
-    /// `id` for the session awaiting one that ended most recently; `Ok(None)` when it can't.
-    fn add_result(&self, id: Option<Id>, result: &str, at: Ts) -> Result<Option<Session>>;
-    /// Background sessions whose result was recorded in `[from, to)`.
-    fn results_between(&self, from: Ts, to: Ts) -> Result<Vec<Session>>;
-    /// Per domain (`None`: none), the latest moment a focus unit that ended started at, in
-    /// the domain of the focus session it counts for, or a background session's result was recorded;
-    /// a unit shorter than `min_len` seconds counts for none (@session/unit-short).
-    fn last_counts(&self, min_len: Ts) -> Result<Vec<(Option<String>, Ts)>>;
-    /// Marks the unit as alerted; `false` when it already was (another pane alerted).
-    fn mark_alerted(&self, unit_id: Id) -> Result<bool>;
-    /// Adds `minutes` to the extension of the running unit, or while none runs to that of the
-    /// break, unless its length in minutes (`due` for a unit, `brk` for a break) plus the
-    /// new extension would be under one minute. A unit extended can alert again.
-    fn extend(&self, minutes: i64, due: i64, brk: i64) -> Result<Extended>;
+    /// Adds an active session at `at`, in the domain its project is in at that moment, with
+    /// the id one more than the greatest (@session/session-id-next).
+    fn add_session(&self, s: &NewSession, at: Ts) -> Result<Session>;
+    /// Writes `s` over the session of its id, or adds it.
+    fn put_session(&self, s: &Session) -> Result<()>;
+    /// Removes a session, with the agent session it refers to when no other refers to it, and
+    /// the spans in which it had the focus.
+    fn remove_session(&self, s: &Session) -> Result<()>;
 
-    /// Pauses that started before `to` and had not ended before `from`, in the order they started.
-    fn pauses_between(&self, from: Ts, to: Ts) -> Result<Vec<Pause>>;
-    /// The pause that lasts, if any.
+    /// The span of the session that has the focus.
+    fn focus(&self) -> Result<Option<Span>>;
+    fn spans_of(&self, session: Id) -> Result<Vec<Span>>;
+    /// Spans, units and pauses that started before `to` and had not ended before `from`, each
+    /// in the order they started.
+    fn spans_between(&self, from: Ts, to: Ts) -> Result<Vec<Span>>;
+    fn add_span(&self, session: Id, at: Ts, day_done: bool) -> Result<Span>;
+    fn put_span(&self, s: &Span) -> Result<()>;
+    fn remove_span(&self, id: Id) -> Result<()>;
+
+    fn running_unit(&self) -> Result<Option<Unit>>;
+    /// The unit that ended last: while a session has the focus and none runs, the break follows it.
+    fn last_ended_unit(&self) -> Result<Option<Unit>>;
+    fn units_between(&self, from: Ts, to: Ts) -> Result<Vec<Unit>>;
+    fn add_unit(&self, at: Ts) -> Result<Unit>;
+    fn put_unit(&self, u: &Unit) -> Result<()>;
+    fn remove_unit(&self, id: Id) -> Result<()>;
+
     fn lasting_pause(&self) -> Result<Option<Pause>>;
-    /// Starts a pause of the running unit, or while none runs of the break, unless one lasts
-    /// or no focus session is active.
-    fn start_pause(&self, at: Ts) -> Result<Pausing>;
-    /// Ends the pause that lasts; `Ok(None)` when none does.
-    fn end_pause(&self, at: Ts) -> Result<Option<Pause>>;
+    fn pauses_between(&self, from: Ts, to: Ts) -> Result<Vec<Pause>>;
+    fn add_pause(&self, at: Ts) -> Result<Pause>;
+    fn put_pause(&self, p: &Pause) -> Result<()>;
+    fn remove_pause(&self, id: Id) -> Result<()>;
 
-    /// Changes session `id` as `edit` says, at `at` (the present), and trims the units and
-    /// pauses to the focus sessions (@session/edit, @session/edit-result, @session/reopen,
-    /// @session/trim). Fails, changing nothing, as @session/edit-fail and @session/reopen-fail
-    /// say for what only the stored sessions can tell: overlapping focus sessions, a reopen.
-    fn edit_session(&self, id: Id, edit: &SessionEdit, at: Ts) -> Result<Session>;
-    /// Removes session `id` as @session/delete says, and trims the units and pauses
-    /// (@session/trim). The session as it was.
-    fn delete_session(&self, id: Id, at: Ts) -> Result<Session>;
-    /// Puts back what the latest revertible action of this machine changed
-    /// (@session/revert), unless @session/revert-fail says it can't be.
-    fn revert(&self, at: Ts) -> Result<Reverted>;
-    /// A digest of the state, as `revert` compares it: what `dwa agent` changes left out. A pane
-    /// reverts only its own action, so only while this is what it left (@tui/pane-revert).
-    fn fingerprint(&self) -> Result<i64>;
-
+    fn agents(&self) -> Result<Vec<AgentSession>>;
     fn agent(&self, id: &str) -> Result<Option<AgentSession>>;
-    /// Records `state` from `at` for agent session `id`, unless it is in that state already;
-    /// `false` when dwa doesn't record it.
-    fn set_agent_state(&self, id: &str, state: AgentState, at: Ts) -> Result<bool>;
+    fn put_agent(&self, a: &AgentSession) -> Result<()>;
+    /// Makes active session `session` refer to the agent session `new` instead of `old`, which
+    /// goes on under the new id: its record moves, or is copied while another session refers
+    /// to it (@agent/agent-clear).
+    fn rename_agent(&self, session: Id, old: &str, new: &str) -> Result<()>;
 
     /// Puts `project` in `domain`, or in none, and the project's active sessions with it.
     fn set_project_domain(&self, project: &str, domain: Option<&str>) -> Result<()>;
     fn project_domain(&self, project: &str) -> Result<Option<String>>;
     /// Every project a session records or a domain holds, by name, with its domain.
     fn projects(&self) -> Result<Vec<(String, Option<String>)>>;
-    /// The domains of all sessions, each once.
-    fn session_domains(&self) -> Result<Vec<String>>;
 
     fn set_strategy(&self, domain: &str, strategy: Strategy) -> Result<()>;
     /// Every strategy a command set, by domain name.
     fn strategies(&self) -> Result<Vec<(String, Strategy)>>;
 
-    /// Sets a domain's default target.
-    fn set_target(&self, domain: &str, target: u32) -> Result<()>;
-    /// Every domain's default target, by domain name.
-    fn targets(&self) -> Result<Vec<(String, u32)>>;
-    /// Sets a domain's target on the day `day` (`YYYY-MM-DD`).
-    fn set_day_target(&self, domain: &str, day: &str, target: u32) -> Result<()>;
-    /// The targets set for the day `day`, by domain name.
-    fn day_targets(&self, day: &str) -> Result<Vec<(String, u32)>>;
+    /// The target set for the day `day` (`YYYY-MM-DD`) alone.
+    fn day_target(&self, day: &str) -> Result<Option<u32>>;
+    fn set_day_target(&self, day: &str, target: u32) -> Result<()>;
+    /// Whether an agent was told that the day `day` is done (@agent/agent-day-done).
+    fn day_told(&self, day: &str) -> Result<bool>;
+    fn set_day_told(&self, day: &str) -> Result<()>;
 
     fn setting(&self, key: &str) -> Result<Option<String>>;
     fn set_setting(&self, key: &str, value: Option<&str>) -> Result<()>;
+
+    /// A digest of the whole state.
+    fn fingerprint(&self) -> Result<i64>;
+    /// This machine's record of its latest revertible action, kept beside the state and not in
+    /// it (@session/revert).
+    fn action(&self) -> Result<Option<String>>;
+    fn set_action(&self, record: Option<&str>) -> Result<()>;
 }

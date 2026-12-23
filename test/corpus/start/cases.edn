@@ -7,31 +7,30 @@
          "outer/inner" {:origin "ssh://git@host:22/team/inner.git"}}
  :cases
  [{:name "starts-a-session-and-its-first-unit"
-   :satisfy [session/start session/session-id-next session/session-print-id domain/session-domain project/start-folder project/start-project project/start-task project/start-branch status/status-json status/status-focus status/status-session status/status-today]
+   :satisfy [session/start session/session-id-next domain/session-domain project/start-folder project/start-project project/start-task project/start-branch status/status-json status/status-focus status/status-session status/status-day status/status-domain]
    :steps [{:run ["config" "set" "min-unit-length" "0"]}
            {:at "2026-12-03T09:00:00Z" :run ["start" "--goal" "G"] :out-has "session 1"}
            {:at "2026-12-03T09:10:00Z" :run ["status" "--json"]
-            :json {"focus" {"id" 1 "parent" nil "goal" "G" "domain" nil "project" nil "task" nil
+            :json {"focus" {"id" 1 "goal" "G" "domain" nil "project" nil "task" nil
                             "folder" "{root}/_" "branch" nil "agent" nil
                             "units" 1 "unit" {"minutes" 10 "extension" 0 "due" false "due_minutes" 0 "paused" false "paused_minutes" 0} "break" nil}
                    "background" []
-                   "today" [{"domain" nil "strategy" nil "done" 0 "sessions" [0] "background" 0 "target" nil "last_day" nil}]
+                   "day" {"target" 8 "count" 0 "done" false} "domains" [{"domain" nil "strategy" nil "units" 0 "background" 0 "last_day" nil}]
                    "awaiting_result" [] "quiet_until" nil}}]}
 
-  {:name "needs-a-goal"
-   :satisfy [session/start-goal dwa/cmd-exit dwa/cmd-atomic]
-   :steps [{:at "2026-12-03T09:00:00Z" :run ["start"] :exit :fail :err? true}
-           {:run ["start" "--goal" ""] :exit :fail :err? true}
-           {:run ["delegate" "--no-agent"] :exit :fail :err? true}
-           {:run ["delegate" "--no-agent" "--goal" ""] :exit :fail :err? true}
-           {:run ["status" "--json"] :json {"focus" nil "background" [] "today" [] "awaiting_result" [] "quiet_until" nil}}]}
+  {:name "a-goal-is-not-needed"
+   :satisfy [session/start status/status-session dwa/cmd-exit]
+   :steps [{:at "2026-12-03T09:00:00Z" :run ["start"] :out-has "session 1"}
+           {:run ["status" "--json"] :json-has {"focus" {"id" 1 "goal" nil "unit" {"minutes" 0}}}}
+           {:run ["start" "--goal" ""] :out-has "session 2"}
+           {:run ["status" "--json"] :json-has {"focus" {"id" 2 "goal" nil} "background" [{"id" 1 "goal" nil}]}}]}
 
-  {:name "one-active-focus-session"
-   :satisfy [session/start-one dwa/cmd-exit dwa/cmd-atomic]
-   :steps [{:run ["config" "set" "min-unit-length" "0"]}
-           {:at "2026-12-03T09:00:00Z" :run ["start" "--goal" "First"]}
-           {:at "2026-12-03T09:05:00Z" :run ["start" "--goal" "Second"] :exit :fail :err-has "First"}
-           {:run ["status" "--json"] :json-has {"focus" {"id" 1 "goal" "First" "units" 1 "unit" {"minutes" 5}}}}]}
+  {:name "a-session-started-takes-the-focus"
+   :satisfy [session/start session/focus-give session/focus-carry]
+   :steps [{:at "2026-12-03T09:00:00Z" :run ["start" "--goal" "First"]}
+           {:at "2026-12-03T09:05:00Z" :run ["start" "--goal" "Second"] :out-has "session 2"}
+           {:run ["status" "--json"]
+           :json-has {"focus" {"id" 2 "goal" "Second" "unit" {"minutes" 5}} "background" [{"id" 1 "goal" "First"}] "awaiting_result" []}}]}
 
   {:name "a-session-starts-in-its-projects-domain"
    :satisfy [domain/session-domain project/project-domain-set]
@@ -52,7 +51,7 @@
   {:name "start-takes-no-domain"
    :satisfy [domain/session-domain dwa/cmd-exit dwa/cmd-atomic]
    :steps [{:at "2026-12-03T09:00:00Z" :run ["start" "--goal" "G" "--domain" "music"] :exit :fail :err? true}
-           {:run ["status" "--json"] :json {"focus" nil "background" [] "today" [] "awaiting_result" [] "quiet_until" nil}}]}
+           {:run ["status" "--json"] :json {"focus" nil "background" [] "day" {"target" 8 "count" 0 "done" false} "domains" [] "awaiting_result" [] "quiet_until" nil}}]}
 
   {:name "task-as-given-or-none"
    :satisfy [project/start-task]
@@ -90,7 +89,7 @@
   {:name "folder-and-branch-recorded-at-start"
    :satisfy [project/start-folder project/start-project project/start-branch dwa/cmd-exit dwa/cmd-atomic]
    :steps [{:at "2026-12-03T09:00:00Z" :run ["start" "--goal" "G" "--folder" "../missing"] :exit :fail :err? true}
-           {:run ["status" "--json"] :json {"focus" nil "background" [] "today" [] "awaiting_result" [] "quiet_until" nil}}
+           {:run ["status" "--json"] :json {"focus" nil "background" [] "day" {"target" 8 "count" 0 "done" false} "domains" [] "awaiting_result" [] "quiet_until" nil}}
            {:run ["start" "--goal" "G" "--folder" "../notes"]}
            {:run ["status" "--json"] :json-has {"focus" {"folder" "{root}/notes" "project" "alice/notes" "branch" "main"}}}
            {:run ["end"]}
@@ -101,21 +100,4 @@
            {:run ["status" "--json"] :json-has {"focus" {"folder" "{root}/detached" "project" "detached" "branch" nil}}}
            {:run ["end"]}
            {:run ["start" "--goal" "G"]}
-           {:run ["status" "--json"] :json-has {"focus" {"folder" "{root}/_" "project" nil "branch" nil}}}]}
-
-  {:name "start-from-ended-or-parent-defaults"
-   :satisfy [session/start-from session/start-result-from session/parent-defaults session/session-id-next session/session-name dwa/cmd-exit dwa/cmd-atomic]
-   :steps [{:at "2026-12-03T09:00:00Z" :in "notes" :run ["start" "--goal" "First" "--project" "custom"] :out-has "session 1"}
-           {:at "2026-12-03T09:20:00Z" :run ["end" "--result" "Done"]}
-           ;; --result when nothing ends fails
-           {:run ["start" "--goal" "Bad" "--result" "R"] :exit :fail :err? true}
-           {:run ["start" "--goal" "Bad" "--parent" "1" "--result" "R"] :exit :fail :err? true}
-           {:run ["start" "--goal" "Bad" "--parent" "99"] :exit :fail :err? true}
-           {:run ["status" "--json"] :json-has {"focus" nil}}
-           ;; --parent without --folder or --project takes parent's folder and project
-           {:at "2026-12-03T09:30:00Z" :run ["start" "--goal" "Again" "--parent" "1"] :out-has "session 2"}
-           {:run ["status" "--json"] :json-has {"focus" {"id" 2 "parent" 1 "folder" "{root}/notes" "project" "custom" "branch" "main"}}}
-           {:run ["end"]}
-           ;; --parent with --folder overrides folder and takes that folder's project
-           {:at "2026-12-03T10:00:00Z" :run ["start" "--goal" "Elsewhere" "--parent" "1" "--folder" "../feat"] :out-has "session 3"}
-           {:run ["status" "--json"] :json-has {"focus" {"id" 3 "parent" 1 "folder" "{root}/feat" "project" "alice/feat" "branch" "topic"}}}]}]}
+           {:run ["status" "--json"] :json-has {"focus" {"folder" "{root}/_" "project" nil "branch" nil}}}]}]}

@@ -5,13 +5,13 @@
            {:at "2026-12-03T09:45:00Z" :run ["end" "--result" "R"]}
            {:at "2026-12-03T11:00:00Z" :run ["edit" "1" "--goal" "G2" "--task" "t2" "--result" "R2" "--start" "08:50" "--end" "2026-12-03T09:40:00Z"]}
            {:run ["sessions" "--from" "2026-12-03" "--to" "2026-12-03" "--json"]
-            :json [{"id" 1 "kind" "focus" "parent" nil "start" "2026-12-03T08:50:00+00:00" "end" "2026-12-03T09:40:00+00:00"
+            :json [{"id" 1 "start" "2026-12-03T08:50:00+00:00" "end" "2026-12-03T09:40:00+00:00"
                     "domain" nil "project" nil "task" "t2" "folder" "{root}/_" "branch" nil "agent_session" nil
                     "goal" "G2" "result" "R2" "cancelled" false "units" 1 "minutes" 40}]}
            ;; an empty task takes it away; nothing else changes
            {:run ["edit" "1" "--task" ""]}
            {:run ["sessions" "--from" "2026-12-03" "--to" "2026-12-03" "--json"]
-            :json [{"id" 1 "kind" "focus" "parent" nil "start" "2026-12-03T08:50:00+00:00" "end" "2026-12-03T09:40:00+00:00"
+            :json [{"id" 1 "start" "2026-12-03T08:50:00+00:00" "end" "2026-12-03T09:40:00+00:00"
                     "domain" nil "project" nil "task" nil "folder" "{root}/_" "branch" nil "agent_session" nil
                     "goal" "G2" "result" "R2" "cancelled" false "units" 1 "minutes" 40}]}]}
 
@@ -36,107 +36,102 @@
            {:run ["edit" "1" "--start" "09:40"] :exit :fail :err? true}
            {:run ["edit" "1" "--end" "10:30"] :exit :fail :err? true}
            {:run ["edit" "2" "--start" "10:20"] :exit :fail :err? true}
-           ;; A would share 09:50-10:00 with B, and B 09:20-09:30 with A
-           {:run ["edit" "1" "--end" "10:01"] :exit :fail :err? true}
-           {:run ["edit" "2" "--start" "09:20"] :exit :fail :err? true}
            {:run ["edit" "99" "--goal" "X"] :exit :fail :err? true}
-           ;; ending exactly where the next starts is no shared span
            {:run ["edit" "1" "--end" "10:00"]}
            {:run ["sessions" "--from" "2026-12-03" "--to" "2026-12-03" "--json"]
             :json-has [{"id" 1 "goal" "A" "end" "2026-12-03T10:00:00+00:00" "units" 1 "minutes" 30}
                        {"id" 2 "goal" "B" "start" "2026-12-03T10:00:00+00:00"}]}]}
 
-  {:name "background-sessions-may-overlap-anything"
+  {:name "sessions-may-overlap"
    :satisfy [session/edit-session]
    :steps [{:at "2026-12-03T09:00:00Z" :run ["start" "--goal" "F"]}
-           {:at "2026-12-03T09:10:00Z" :run ["delegate" "--goal" "BG" "--no-agent"]}
+           {:at "2026-12-03T09:10:00Z" :run ["agent" "working" "--agent-session" "bg" "--open"]}
            {:at "2026-12-03T09:20:00Z" :run ["end" "--session" "2"]}
            {:at "2026-12-03T09:30:00Z" :run ["edit" "2" "--start" "08:00"]}
            {:run ["sessions" "--from" "2026-12-03" "--to" "2026-12-03" "--json"]
-            :json-has [{"id" 2 "start" "2026-12-03T08:00:00+00:00"} {"id" 1}]}]}
+           :json-has [{"id" 2 "start" "2026-12-03T08:00:00+00:00"} {"id" 1}]}]}
 
   {:name "a-result-edited-keeps-its-day-and-a-new-one-counts-now"
-   :satisfy [session/edit-result domain/bu-count status/status-today]
-   :steps [{:at "2026-12-03T09:00:00Z" :run ["delegate" "--goal" "A" "--no-agent"]}
+   :satisfy [session/edit-result domain/bu-count status/status-day status/status-domain]
+   :steps [{:at "2026-12-03T09:00:00Z" :run ["agent" "working" "--agent-session" "a" "--open"]}
            {:at "2026-12-03T09:30:00Z" :run ["end" "--session" "1" "--result" "RA"]}
-           {:at "2026-12-03T09:31:00Z" :run ["delegate" "--goal" "B" "--no-agent"]}
+           {:at "2026-12-03T09:31:00Z" :run ["agent" "working" "--agent-session" "b" "--open"]}
            {:at "2026-12-03T09:32:00Z" :run ["end" "--session" "2" "--cancel"]}
            ;; the next day: A's result changes, B gets one
            {:at "2026-12-04T09:00:00Z" :run ["edit" "1" "--result" "RA2"]}
            {:run ["edit" "2" "--result" "RB"]}
            {:run ["status" "--json"]
-            :json-has {"today" [{"domain" nil "done" 0 "background" 1 "last_day" "2026-12-04"}]}}
+            :json-has {"domains" [{"domain" nil "units" 0 "background" 1 "last_day" "2026-12-04"}]}}
            {:run ["time" "--from" "2026-12-03" "--to" "2026-12-03" "--json"]
             :json [{"project" nil "minutes" 0 "background" 1 "tasks" [{"task" nil "minutes" 0 "background" 1}]}]}
            {:run ["sessions" "--from" "2026-12-03" "--to" "2026-12-03" "--json"]
             :json-has [{"id" 1 "result" "RA2" "cancelled" false} {"id" 2 "result" "RB" "cancelled" false}]}]}
 
-  {:name "reopen-takes-up-a-focus-session-ended-too-early"
-   :satisfy [session/reopen status/status-focus]
+  {:name "reopen-takes-up-a-session-ended-too-early"
+   :satisfy [session/reopen session/focus-first-unit status/status-focus]
    :steps [{:at "2026-12-03T09:00:00Z" :run ["start" "--goal" "G"]}
            {:at "2026-12-03T09:30:00Z" :run ["end" "--result" "R"]}
            {:at "2026-12-03T09:35:00Z" :run ["edit" "1" "--reopen"]}
-           {:run ["status" "--json"]
-            :json-has {"focus" {"id" 1 "goal" "G" "unit" nil "break" {"minutes" 5}} "awaiting_result" []}}
+           ;; active, but without the focus
+           {:run ["status" "--json"] :json-has {"focus" nil "background" [{"id" 1 "goal" "G"}] "awaiting_result" []}}
            {:run ["sessions" "--from" "2026-12-03" "--to" "2026-12-03" "--json"]
-            :json-has [{"id" 1 "end" nil "result" nil "cancelled" false}]}
-           {:at "2026-12-03T09:40:00Z" :run ["unit"]}
-           {:run ["status" "--json"] :json-has {"focus" {"id" 1 "unit" {"minutes" 0}}}}]}
+           :json-has [{"id" 1 "end" nil "result" nil "cancelled" false "units" 1 "minutes" 30}]}
+           {:run ["focus" "1"]}
+           {:run ["status" "--json"] :json-has {"focus" {"id" 1 "unit" nil "break" {"minutes" 5}}}}]}
 
-  {:name "reopen-a-cancelled-background-session"
+  {:name "reopen-a-cancelled-session"
    :satisfy [session/reopen]
-   :steps [{:at "2026-12-03T09:00:00Z" :run ["delegate" "--goal" "BG" "--no-agent"]}
+   :steps [{:at "2026-12-03T09:00:00Z" :run ["agent" "working" "--agent-session" "a" "--open"]}
            {:at "2026-12-03T09:30:00Z" :run ["end" "--session" "1" "--cancel"]}
            {:at "2026-12-03T09:40:00Z" :run ["edit" "1" "--reopen"]}
-           {:run ["status" "--json"] :json-has {"background" [{"id" 1 "goal" "BG"}]}}
+           {:run ["status" "--json"] :json-has {"background" [{"id" 1}]}}
            {:run ["sessions" "--from" "2026-12-03" "--to" "2026-12-03" "--json"]
-            :json-has [{"id" 1 "end" nil "cancelled" false}]}]}
+           :json-has [{"id" 1 "end" nil "cancelled" false}]}]}
 
   {:name "reopen-fails"
-   :satisfy [session/reopen-fail dwa/cmd-atomic]
-   :steps [{:at "2026-12-03T09:00:00Z" :run ["start" "--goal" "A"]}
-           {:at "2026-12-03T09:30:00Z" :run ["move" "--goal" "B"]}
-           {:at "2026-12-03T09:40:00Z" :run ["edit" "2" "--reopen"] :exit :fail :err? true}
+   :satisfy [session/reopen dwa/cmd-atomic]
+   :steps [{:at "2026-12-03T09:00:00Z" :run ["agent" "working" "--agent-session" "a" "--open"]}
+           {:run ["edit" "1" "--reopen"] :exit :fail :err? true}
+           {:at "2026-12-03T09:30:00Z" :run ["end" "--session" "1"]}
            {:run ["edit" "1" "--reopen" "--goal" "X"] :exit :fail :err? true}
-           ;; B is active
+           ;; its agent carries another session now
+           {:run ["agent" "working" "--agent-session" "a" "--open"]}
            {:run ["edit" "1" "--reopen"] :exit :fail :err? true}
-           ;; B started at the moment A ended
-           {:at "2026-12-03T09:50:00Z" :run ["end"]}
-           {:run ["edit" "1" "--reopen"] :exit :fail :err? true}
-           {:run ["status" "--json"] :json-has {"focus" nil}}]}
+           {:run ["status" "--json"] :json-has {"background" [{"id" 2}]}}
+           {:run ["end" "--session" "2"]}
+           {:run ["edit" "1" "--reopen"]}
+           {:run ["status" "--json"] :json-has {"background" [{"id" 1}]}}]}
 
   {:name "delete-removes-a-session-and-its-units"
-   :satisfy [session/delete session/trim report/sessions-list report/time-report status/status-today]
+   :satisfy [session/delete session/trim report/sessions-list report/time-report status/status-domain]
    :steps [{:run ["config" "set" "min-unit-length" "0"]}
            {:at "2026-12-03T09:00:00Z" :run ["start" "--goal" "A"]}
-           {:at "2026-12-03T09:20:00Z" :run ["delegate" "--goal" "BG" "--no-agent"]}
-           {:at "2026-12-03T09:30:00Z" :run ["move" "--goal" "B"]}
+           {:at "2026-12-03T09:30:00Z" :run ["start" "--goal" "B"]}
+           {:run ["end" "--session" "1"]}
            {:at "2026-12-03T10:00:00Z" :run ["end"]}
-           {:at "2026-12-03T10:10:00Z" :run ["start" "--goal" "C" "--parent" "3"]}
+           {:at "2026-12-03T10:10:00Z" :run ["start" "--goal" "C"]}
            {:at "2026-12-03T10:20:00Z" :run ["end"]}
            ;; A goes: the unit that ran from A into B keeps only B's moments
            {:run ["delete" "1"]}
            {:run ["sessions" "--from" "2026-12-03" "--to" "2026-12-03" "--json"]
-            :json-has [{"id" 2 "goal" "BG" "parent" nil} {"id" 3 "goal" "B" "parent" nil "units" 1 "minutes" 30} {"id" 4 "goal" "C" "parent" 3 "units" 1 "minutes" 10}]}
+           :json-has [{"id" 2 "goal" "B" "units" 1 "minutes" 30} {"id" 3 "goal" "C" "units" 1 "minutes" 10}]}
            {:run ["time" "--from" "2026-12-03" "--to" "2026-12-03" "--json"]
-            :json [{"project" nil "minutes" 40 "background" 0 "tasks" [{"task" nil "minutes" 40 "background" 0}]}]}
-           ;; B goes: C's parent becomes B's (none)
-           {:run ["delete" "3"]}
+           :json [{"project" nil "minutes" 40 "background" 0 "tasks" [{"task" nil "minutes" 40 "background" 0}]}]}
+           {:run ["delete" "2"]}
            {:run ["sessions" "--from" "2026-12-03" "--to" "2026-12-03" "--json"]
-            :json-has [{"id" 2} {"id" 4 "parent" nil "units" 1 "minutes" 10}]}
-           {:run ["status" "--json"]
-            :json-has {"today" [{"domain" nil "done" 1 "sessions" [1]}]}}]}
+           :json-has [{"id" 3 "units" 1 "minutes" 10}]}
+           {:run ["status" "--json"] :json-has {"domains" [{"domain" nil "units" 1}]}}]}
 
   {:name "delete-fails-for-an-active-session"
-   :satisfy [session/delete-fail session/session-name dwa/cmd-atomic]
+   :satisfy [session/delete session/session-name dwa/cmd-atomic]
    :steps [{:at "2026-12-03T09:00:00Z" :run ["start" "--goal" "A"]}
-           {:at "2026-12-03T09:10:00Z" :run ["delegate" "--goal" "BG" "--no-agent"]}
+           {:at "2026-12-03T09:10:00Z" :run ["agent" "working" "--agent-session" "bg" "--open"]}
            {:run ["delete" "1"] :exit :fail :err? true}
            {:run ["delete" "2"] :exit :fail :err? true}
            {:run ["delete" "9"] :exit :fail :err? true}
            {:run ["status" "--json"] :json-has {"focus" {"id" 1} "background" [{"id" 2}]}}]}
 
-  {:name "a-focus-session-given-other-times-takes-its-units-along"
+  {:name "a-session-given-other-times-takes-its-units-along"
    :satisfy [session/trim session/edit-session]
    :steps [{:run ["config" "set" "min-unit-length" "0"]}
            {:at "2026-12-03T09:00:00Z" :run ["start" "--goal" "A"]}
@@ -164,20 +159,35 @@
    :satisfy [session/trim-gap dwa/cmd-atomic]
    :steps [{:run ["config" "set" "min-unit-length" "0"]}
            {:at "2026-12-03T09:00:00Z" :run ["start" "--goal" "A"]}
-           {:at "2026-12-03T09:30:00Z" :run ["move" "--goal" "B"]}
-           {:at "2026-12-03T09:40:00Z" :run ["move" "--goal" "C"]}
+           {:at "2026-12-03T09:30:00Z" :run ["start" "--goal" "B"]}
+           {:at "2026-12-03T09:40:00Z" :run ["start" "--goal" "C"]}
+           {:run ["end" "--session" "1"]}
+           {:run ["end" "--session" "2"]}
            {:at "2026-12-03T10:00:00Z" :run ["end"]}
            ;; the one unit runs 09:00-10:00 across A, B and C
            {:run ["delete" "2"] :exit :fail :err? true}
            {:run ["edit" "1" "--end" "09:20"] :exit :fail :err? true}
            {:run ["sessions" "--from" "2026-12-03" "--to" "2026-12-03" "--json"]
-            :json-has [{"id" 1 "minutes" 30 "units" 1} {"id" 2 "minutes" 10 "units" 0} {"id" 3 "minutes" 20 "units" 0}]}]}
+           :json-has [{"id" 1 "minutes" 30 "units" 1} {"id" 2 "minutes" 10 "units" 0} {"id" 3 "minutes" 20 "units" 0}]}]}
 
   {:name "edit-and-delete-take-no-cancel"
-   :satisfy [session/start-result-from session/end-cancel]
+   :satisfy [session/end-cancel]
    :steps [{:at "2026-12-03T09:00:00Z" :run ["start" "--goal" "A"]}
            {:at "2026-12-03T09:30:00Z" :run ["end"]}
            {:run ["edit" "1" "--cancel"] :exit :fail :err? true}
            {:run ["edit" "1" "--result" "R"]}
            {:run ["sessions" "--from" "2026-12-03" "--to" "2026-12-03" "--json"]
-            :json-has [{"id" 1 "result" "R" "cancelled" false}]}]}]}
+            :json-has [{"id" 1 "result" "R" "cancelled" false}]}]}
+
+  {:name "an-edit-of-one-session-leaves-the-focus-of-the-others"
+   :satisfy [session/trim session/trim-gap session/edit-session]
+   :steps [{:run ["config" "set" "min-unit-length" "0"]}
+           {:at "2026-12-03T09:00:00Z" :run ["start" "--goal" "A"]}
+           {:at "2026-12-03T09:20:00Z" :run ["start" "--goal" "B"]}
+           {:at "2026-12-03T09:50:00Z" :run ["stop"]}
+           {:run ["end" "--session" "1"]}
+           ;; A had the focus until 09:20 only: ending it at 09:10 leaves a gap, starting it at 09:05 does not
+           {:run ["edit" "1" "--end" "09:10"] :exit :fail :err? true}
+           {:run ["edit" "1" "--start" "09:05"]}
+           {:run ["sessions" "--from" "2026-12-03" "--to" "2026-12-03" "--json"]
+           :json-has [{"id" 1 "minutes" 15} {"id" 2 "minutes" 30 "units" 1}]}]}]}

@@ -29,10 +29,10 @@
            {:at "2026-12-03T10:15:00Z" :run ["status" "--json"]
             :json-has {"focus" {"unit" nil "break" {"minutes" 10 "over" true "over_minutes" 0 "paused" false "paused_minutes" 0}}}}]}
 
-  {:name "one-pause-at-a-time-in-an-active-focus-session"
+  {:name "one-pause-at-a-time-while-a-session-has-the-focus"
    :satisfy [session/pause-one dwa/cmd-exit dwa/cmd-atomic]
    :steps [{:at "2026-12-03T09:00:00Z" :run ["pause"] :exit :fail :err? true}
-           {:run ["delegate" "--goal" "BG" "--no-agent"]}
+           {:run ["agent" "working" "--agent-session" "bg" "--open"]}
            {:run ["pause"] :exit :fail :err? true}
            {:run ["status" "--json"] :json-has {"focus" nil}}
            {:run ["start" "--goal" "G"]}
@@ -62,7 +62,7 @@
            {:run ["resume"] :exit :fail :err? true}
            {:run ["end"]}
            {:run ["sessions" "--from" "2026-12-03" "--to" "2026-12-03" "--json"]
-            :json [{"id" 1 "kind" "focus" "parent" nil "start" "2026-12-03T09:00:00+00:00" "end" "2026-12-03T09:40:00+00:00"
+            :json [{"id" 1 "start" "2026-12-03T09:00:00+00:00" "end" "2026-12-03T09:40:00+00:00"
                     "domain" nil "project" nil "task" nil "folder" "{root}/_" "branch" nil "agent_session" nil
                     "goal" "G" "result" nil "cancelled" false "units" 1 "minutes" 20}]}]}
 
@@ -77,7 +77,7 @@
            {:run ["time" "--from" "2026-12-03" "--to" "2026-12-03" "--json"]
             :json [{"project" nil "minutes" 20 "background" 0 "tasks" [{"task" nil "minutes" 20 "background" 0}]}]}
            {:run ["sessions" "--from" "2026-12-03" "--to" "2026-12-03" "--json"]
-            :json [{"id" 1 "kind" "focus" "parent" nil "start" "2026-12-03T09:00:00+00:00" "end" "2026-12-03T09:50:00+00:00"
+            :json [{"id" 1 "start" "2026-12-03T09:00:00+00:00" "end" "2026-12-03T09:50:00+00:00"
                     "domain" nil "project" nil "task" nil "folder" "{root}/_" "branch" nil "agent_session" nil
                     "goal" "G" "result" nil "cancelled" false "units" 1 "minutes" 20}]}]}
 
@@ -105,30 +105,30 @@
            {:at "2026-12-03T10:10:00Z" :run ["status" "--json"] :json-has {"focus" {"unit" {"minutes" 10 "paused" false}}}}]}
 
   {:name "a-paused-unit-is-still-running"
-   :satisfy [session/unit-one dwa/cmd-exit dwa/cmd-atomic]
+   :satisfy [session/unit-start dwa/cmd-exit dwa/cmd-atomic]
    :steps [{:run ["config" "set" "min-unit-length" "0"]}
            {:at "2026-12-03T09:00:00Z" :run ["start" "--goal" "G"]}
            {:at "2026-12-03T09:10:00Z" :run ["pause"]}
            {:at "2026-12-03T09:15:00Z" :run ["unit"] :exit :fail :err? true}
            {:run ["status" "--json"] :json-has {"focus" {"units" 1 "unit" {"minutes" 10 "paused" true "paused_minutes" 5}}}}]}
 
-  {:name "move-carries-a-pause-over"
-   :satisfy [session/move-carry session/move]
+  {:name "the-focus-moves-with-a-paused-unit"
+   :satisfy [session/focus-carry]
    :steps [{:at "2026-12-03T09:00:00Z" :run ["start" "--goal" "G"]}
            {:at "2026-12-03T09:20:00Z" :run ["pause"]}
-           {:at "2026-12-03T09:30:00Z" :run ["move" "--goal" "H"]}
+           {:at "2026-12-03T09:30:00Z" :run ["start" "--goal" "H"]}
            {:run ["status" "--json"]
-            :json-has {"focus" {"id" 2 "parent" 1 "goal" "H" "unit" {"minutes" 20 "due" false "paused" true "paused_minutes" 10} "break" nil}}}
+            :json-has {"focus" {"id" 2 "goal" "H" "unit" {"minutes" 20 "due" false "paused" true "paused_minutes" 10} "break" nil}}}
            {:at "2026-12-03T09:40:00Z" :run ["resume"]}
            {:at "2026-12-03T10:00:00Z" :run ["status" "--json"]
             :json-has {"focus" {"id" 2 "unit" {"minutes" 40 "paused" false "paused_minutes" 0}}}}]}
 
-  {:name "move-carries-a-paused-break-over"
-   :satisfy [session/move-carry]
+  {:name "the-focus-moves-with-a-paused-break"
+   :satisfy [session/focus-carry]
    :steps [{:at "2026-12-03T09:00:00Z" :run ["start" "--goal" "G"]}
            {:at "2026-12-03T09:45:00Z" :run ["stop"]}
            {:at "2026-12-03T09:48:00Z" :run ["pause"]}
-           {:at "2026-12-03T09:55:00Z" :run ["move" "--goal" "H"]}
+           {:at "2026-12-03T09:55:00Z" :run ["start" "--goal" "H"]}
            {:run ["status" "--json"]
             :json-has {"focus" {"id" 2 "unit" nil "break" {"minutes" 3 "over" false "paused" true "paused_minutes" 7}}}}]}
 
@@ -138,28 +138,20 @@
            {:at "2026-12-03T09:00:00Z" :run ["start" "--goal" "G"]}
            {:at "2026-12-03T09:05:00Z" :run ["pause"]}
            ;; 35 paused minutes in G: the unit ran 5 minutes there, and 10 in H
-           {:at "2026-12-03T09:40:00Z" :run ["move" "--goal" "H"]}
+           {:at "2026-12-03T09:40:00Z" :run ["start" "--goal" "H"]}
            {:run ["resume"]}
            {:at "2026-12-03T09:50:00Z" :run ["stop"]}
            {:run ["status" "--json"]
             :json-has {"focus" {"id" 2 "units" 1}
-                       "today" [{"domain" nil "strategy" nil "done" 1 "sessions" [1] "background" 0 "target" nil "last_day" "2026-12-03"}]}}
+                       "domains" [{"domain" nil "strategy" nil "units" 1 "background" 0 "last_day" "2026-12-03"}]}}
            {:run ["end"]}
            {:run ["sessions" "--from" "2026-12-03" "--to" "2026-12-03" "--json"]
-            :json [{"id" 1 "kind" "focus" "parent" nil "start" "2026-12-03T09:00:00+00:00" "end" "2026-12-03T09:40:00+00:00"
+            :json [{"id" 1 "start" "2026-12-03T09:00:00+00:00" "end" nil
                     "domain" nil "project" nil "task" nil "folder" "{root}/_" "branch" nil "agent_session" nil
                     "goal" "G" "result" nil "cancelled" false "units" 0 "minutes" 5}
-                   {"id" 2 "kind" "focus" "parent" 1 "start" "2026-12-03T09:40:00+00:00" "end" "2026-12-03T09:50:00+00:00"
+                   {"id" 2 "start" "2026-12-03T09:40:00+00:00" "end" "2026-12-03T09:50:00+00:00"
                     "domain" nil "project" nil "task" nil "folder" "{root}/_" "branch" nil "agent_session" nil
                     "goal" "H" "result" nil "cancelled" false "units" 1 "minutes" 10}]}]}
-
-  {:name "delegate-leaves-a-pause-as-it-is"
-   :satisfy [session/delegate]
-   :steps [{:at "2026-12-03T09:00:00Z" :run ["start" "--goal" "G"]}
-           {:at "2026-12-03T09:10:00Z" :run ["pause"]}
-           {:at "2026-12-03T09:15:00Z" :run ["delegate" "--goal" "B" "--no-agent"]}
-           {:run ["status" "--json"]
-            :json-has {"focus" {"id" 1 "unit" {"minutes" 10 "paused" true "paused_minutes" 5}}}}]}
 
   {:name "extend-gives-a-paused-unit-more-time"
    :satisfy [session/extend status/status-focus]

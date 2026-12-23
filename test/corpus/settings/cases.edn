@@ -18,9 +18,9 @@
    :satisfy [dwa/setting-set dwa/setting-defaults domain/unit-count]
    :steps [{:at "2026-12-03T05:00:00Z" :run ["start" "--goal" "G"]}
            {:at "2026-12-03T05:30:00Z" :run ["end"]}
-           {:at "2026-12-03T06:30:00Z" :run ["status" "--json"] :json-has {"today" [{"domain" nil "strategy" nil "done" 1 "sessions" [1] "background" 0 "target" nil "last_day" "2026-12-03"}]}}
+           {:at "2026-12-03T06:30:00Z" :run ["status" "--json"] :json-has {"domains" [{"domain" nil "strategy" nil "units" 1 "background" 0 "last_day" "2026-12-03"}]}}
            {:run ["config" "set" "day-start" "6"]}
-           {:run ["status" "--json"] :json-has {"today" []}}]}
+           {:run ["status" "--json"] :json-has {"domains" []}}]}
 
   {:name "a-bad-setting-fails"
    :satisfy [dwa/cmd-exit dwa/cmd-atomic]
@@ -35,28 +35,13 @@
            {:run ["stop"]}
            {:at "2026-12-03T09:55:00Z" :run ["status" "--json"] :json-has {"focus" {"break" {"over" true}}}}]}
 
-  {:name "target-set-for-every-day"
-   :satisfy [domain/target-set status/status-json]
-   :steps [{:at "2026-12-03T09:00:00Z" :run ["target" "work" "4"]}
-           {:run ["status" "--json"] :json {"focus" nil "background" [] "today" [{"domain" "work" "strategy" "daily" "done" 0 "sessions" [] "background" 0 "target" 4 "last_day" nil}] "awaiting_result" [] "quiet_until" nil}}
-           {:run ["target" "music" "2"]}
-           {:run ["status" "--json"] :json-has {"today" [{"domain" "music" "strategy" "daily" "done" 0 "sessions" [] "background" 0 "target" 2 "last_day" nil} {"domain" "work" "strategy" "daily" "done" 0 "sessions" [] "background" 0 "target" 4 "last_day" nil}]}}
-           {:at "2026-12-05T09:00:00Z" :run ["status" "--json"] :json-has {"today" [{"domain" "music" "strategy" "daily" "done" 0 "sessions" [] "background" 0 "target" 2 "last_day" nil} {"domain" "work" "strategy" "daily" "done" 0 "sessions" [] "background" 0 "target" 4 "last_day" nil}]}}
-           {:run ["target" "work" "3"]}
-           {:run ["status" "--json"] :json-has {"today" [{"domain" "music" "strategy" "daily" "done" 0 "sessions" [] "background" 0 "target" 2 "last_day" nil} {"domain" "work" "strategy" "daily" "done" 0 "sessions" [] "background" 0 "target" 3 "last_day" nil}]}}
-           {:run ["target" "work" "many"] :exit :fail}]}
-
   {:name "agent-kind-defaults-and-settings"
-   :satisfy [workspace/agent-kind-default workspace/agent-kind-set workspace/agent-kind-missing dwa/cmd-exit dwa/cmd-atomic]
-   :steps [{:at "2026-12-03T09:00:00Z" :run ["config" "get" "agent"] :out-has "claude"}
-           {:run ["config" "get" "agent.claude.open"] :out-has "claude --session-id {id} --model={model} {brief}"}
-           {:run ["config" "get" "agent.claude.resume"] :out-has "claude --resume {id}"}
-           {:run ["config" "set" "agent.codex.open" "codex --id {id} {brief}"]}
+   :satisfy [workspace/agent-kind-default workspace/agent-kind-set workspace/go-fail dwa/cmd-exit dwa/cmd-atomic]
+   :steps [{:at "2026-12-03T09:00:00Z" :run ["config" "get" "agent.claude.resume"] :out-has "claude --resume {id}"}
+           {:run ["config" "set" "agent.claude.resume" "claude --verbose --resume {id}"]}
+           {:run ["config" "get" "agent.claude.resume"] :out-has "claude --verbose --resume {id}"}
            {:run ["config" "set" "agent.codex.resume" "codex --resume {id}"]}
-           {:run ["config" "set" "agent" "codex"]}
-           {:run ["config" "get" "agent"] :out-has "codex"}
-           {:run ["config" "get" "agent.codex.open"] :out-has "codex --id {id} {brief}"}
            {:run ["config" "get" "agent.codex.resume"] :out-has "codex --resume {id}"}
-           ;; missing template fails before opening a window or writing state
-           {:run ["delegate" "--goal" "G" "--agent" "unsetkind"] :exit :fail :err? true}
-           {:run ["status" "--json"] :json {"focus" nil "background" [] "today" [] "awaiting_result" [] "quiet_until" nil}}]}]}
+           ;; a kind without a resume command
+           {:run ["config" "get" "agent.other.resume"] :exit :fail :err? true}
+           {:run ["config" "set" "agent.codex.open" "codex {id}"] :exit :fail :err? true}]}]}

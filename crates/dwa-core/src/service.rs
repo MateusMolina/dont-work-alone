@@ -1,8 +1,10 @@
 //! What every command does (spec/*.medl). Frontends parse and print; this decides.
 
 use crate::model::*;
-use crate::store::{Claim, Extended, Pausing, Store};
+use crate::revert;
+use crate::store::Store;
 use crate::time::{rfc3339, Clock, Day, Ts};
+use crate::timeline::{due_at, one_attention, trim, Timeline};
 use crate::{Error, Result};
 use chrono::NaiveDate;
 use serde_json::{json, Value};
@@ -20,65 +22,96 @@ pub mod keys {
     pub const DAY_START: &str = "day-start";
     /// End of the quiet span (internal, set by `dwa quiet`).
     pub const QUIET_UNTIL: &str = "quiet-until";
-    /// The default agent kind (@workspace/agent-kind-set).
-    pub const AGENT: &str = "agent";
+    /// The default target (internal, set by `dwa target`, @domain/default-target).
+    pub const TARGET: &str = "target";
     /// The settings that hold a whole number.
     pub const USER: &[&str] = &[DUE_LENGTH, BREAK_LENGTH, MIN_UNIT_LENGTH, DAY_START];
     /// The agent kind dwa knows until the person sets others (@workspace/agent-kind-default).
     pub const CLAUDE: &str = "claude";
 
-    /// @dwa/setting-defaults, @workspace/agent-kind-default
+    /// @dwa/setting-defaults, @domain/target-default, @workspace/agent-kind-default
     pub fn default_of(key: &str) -> Option<&'static str> {
         match key {
             DUE_LENGTH => Some("45"),
             BREAK_LENGTH => Some("10"),
             MIN_UNIT_LENGTH => Some("25"),
             DAY_START => Some("4"),
-            AGENT => Some(CLAUDE),
-            "agent.claude.open" => Some("claude --session-id {id} --model={model} {brief}"),
+            TARGET => Some("8"),
             "agent.claude.resume" => Some("claude --resume {id}"),
             _ => None,
         }
     }
 
-    /// `agent.<kind>.open` and `agent.<kind>.resume`: the kind, and whether it is the open command.
-    pub fn template(key: &str) -> Option<(&str, bool)> {
-        let (kind, which) = key.strip_prefix("agent.")?.rsplit_once('.')?;
-        if kind.trim().is_empty() {
-            return None;
-        }
-        match which {
-            "open" => Some((kind, true)),
-            "resume" => Some((kind, false)),
-            _ => None,
-        }
+    /// The agent kind whose resume command `agent.<kind>.resume` sets.
+    pub fn resume_kind(key: &str) -> Option<&str> {
+        key.strip_prefix("agent.")?.strip_suffix(".resume").filter(|k| !k.trim().is_empty())
     }
 
-    pub fn template_key(kind: &str, open: bool) -> String {
-        format!("agent.{kind}.{}", if open { "open" } else { "resume" })
+    pub fn resume_key(kind: &str) -> String {
+        format!("agent.{kind}.resume")
     }
 }
 
-/// What a command that starts a session is given, its folder, project and branch already
-/// decided by the frontend (@project/start-folder, @project/start-project,
-/// @project/start-branch, @session/parent-defaults).
+/// What `dwa start` is given, its folder, project and branch already decided by the frontend
+/// (@project/start-folder, @project/start-project, @project/start-branch).
 #[derive(Clone, Debug, Default)]
 pub struct Start {
     pub goal: Option<String>,
-    /// `--parent`
-    pub parent: Option<Id>,
-    /// `--result`: for the session the command ends.
-    pub result: Option<String>,
-    /// `--cancel`: cancels the session `--result` would be for (@session/end-cancel).
-    pub cancel: bool,
     pub project: Option<String>,
     pub task: Option<String>,
     pub folder: Option<String>,
     pub branch: Option<String>,
-    /// `--agent-session`, or the one `dwa delegate` opened.
-    pub agent_session: Option<String>,
-    /// `--agent`
-    pub agent_kind: Option<String>,
+}
+
+/// Where the session that `dwa agent --open` starts works, and the machine its agent runs on.
+#[derive(Clone, Debug, Default)]
+pub struct Opening {
+    pub folder: Option<String>,
+    pub project: Option<String>,
+    pub branch: Option<String>,
+    pub machine: Option<String>,
+}
+
+/// What an agent reports (@workspace/reporting).
+#[derive(Clone, Debug)]
+pub struct Report<'a> {
+    /// The id of its agent session.
+    pub agent: &'a str,
+    pub kind: &'a str,
+    pub state: AgentState,
+    /// With `--open`: for the session to start when no active one refers to the agent session.
+    pub open: Option<Opening>,
+    /// Whether it reports a prompt of the person's (`UserPromptSubmit`).
+    pub prompt: bool,
+}
+
+/// What `dwa edit` changes of a session (@session/edit-session, @session/reopen), as given;
+/// `None` leaves a field as it is.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SessionEdit {
+    pub goal: Option<String>,
+    /// Empty: takes its task away.
+    pub task: Option<String>,
+    pub result: Option<String>,
+    /// @session/edit-time
+    pub start: Option<String>,
+    pub end: Option<String>,
+    /// Makes the ended session active again; with nothing else.
+    pub reopen: bool,
+}
+
+/// How many focus units count towards the target of a day (@domain/target-count).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DayView {
+    pub target: u32,
+    pub count: u32,
+}
+
+impl DayView {
+    /// @domain/day-done
+    pub fn done(&self) -> bool {
+        self.target > 0 && self.count >= self.target
+    }
 }
 
 /// The running unit as the status shows it.
@@ -99,7 +132,7 @@ pub struct UnitView {
     pub paused_for: i64,
 }
 
-/// The break (@session/break): after the latest ended unit, while a focus session is active.
+/// The break (@session/break): after the latest ended unit, while a session has the focus.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BreakView {
     /// The unit it follows; its `break_extension` is the break's extension.
@@ -125,7 +158,7 @@ pub struct SessionView {
     pub agent: Option<AgentSession>,
 }
 
-/// The active focus session (@status/status-focus).
+/// The session that has the focus (@status/status-focus).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FocusView {
     pub session: Session,
@@ -137,20 +170,17 @@ pub struct FocusView {
     pub brk: Option<BreakView>,
 }
 
-/// A domain's current day (@status/status-today); `domain: None` is no domain.
+/// What counts for the current day in a domain (@status/status-domain); `domain: None` is no
+/// domain.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DomainDay {
     pub domain: Option<String>,
     /// `None` for no domain.
     pub strategy: Option<Strategy>,
-    /// Ended focus units that count for the current day.
-    pub done: u32,
-    /// Per focus session in the domain with such a unit counted as its own, or active, in the
-    /// order they started: how many of its units count.
-    pub sessions: Vec<u32>,
-    /// Background units that count for the current day (@domain/bu-count).
+    /// @domain/unit-count
+    pub units: u32,
+    /// @domain/bu-count
     pub background: u32,
-    pub target: Option<u32>,
     /// The day of the latest focus unit or background unit that counts in it.
     pub last_day: Option<NaiveDate>,
 }
@@ -159,10 +189,11 @@ pub struct DomainDay {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StatusView {
     pub focus: Option<FocusView>,
-    /// The active background sessions, in the order they started.
+    /// The other active sessions, in the order they started (@session/background-session).
     pub background: Vec<SessionView>,
-    pub today: Vec<DomainDay>,
-    /// The sessions that ended without a result, the most recently ended first.
+    pub day: DayView,
+    pub domains: Vec<DomainDay>,
+    /// The sessions awaiting a result, the most recently ended first.
     pub awaiting_result: Vec<Session>,
     pub quiet_until: Option<Ts>,
 }
@@ -170,8 +201,6 @@ pub struct StatusView {
 pub struct Service<S: Store> {
     store: S,
     clock: Box<dyn Clock>,
-    /// This machine's name, recorded with each new agent session (@workspace/agent-record-kind).
-    machine: Option<String>,
 }
 
 /// Sorts `None` last: (is none, value).
@@ -187,48 +216,13 @@ fn nonempty(s: Option<String>) -> Option<String> {
     s.filter(|v| !v.trim().is_empty())
 }
 
-/// A task given to `dwa edit`: `None` when empty (@project/start-task).
-fn nonempty_some(s: String) -> Option<String> {
-    nonempty(Some(s))
-}
-
 fn minutes(secs: i64) -> i64 {
     secs.max(0) / 60
 }
 
-/// The focus session a unit counts as one of: the one it ran longest in, the later of them on
-/// a tie (@session/unit-session), its pauses no moments of it. `focus` must hold every focus
-/// session the unit touches, and `pauses` every pause within it.
-pub fn owner<'a>(u: &Unit, focus: &'a [Session], pauses: &[Pause], now: Ts) -> Option<&'a Session> {
-    let end = u.ended_at.unwrap_or(now);
-    focus
-        .iter()
-        .filter(|s| s.kind == Kind::Focus && s.started_at <= end && s.ended_at.map_or(true, |e| e >= u.started_at))
-        .max_by_key(|s| (u.within(s, pauses, now), s.started_at, s.id))
-}
-
-/// The focus session a unit is counted as one of: its `owner` when it lasts at least `min_len`
-/// seconds (@session/unit-session), none when it is shorter (@session/unit-short).
-pub fn counted_owner<'a>(u: &Unit, focus: &'a [Session], pauses: &[Pause], now: Ts, min_len: i64) -> Option<&'a Session> {
-    if u.length(pauses, now) < min_len {
-        return None;
-    }
-    owner(u, focus, pauses, now)
-}
-
 impl<S: Store> Service<S> {
     pub fn new(store: S, clock: Box<dyn Clock>) -> Self {
-        Service { store, clock, machine: None }
-    }
-
-    /// The machine new agent sessions are recorded on.
-    pub fn on_machine(mut self, machine: String) -> Self {
-        self.machine = Some(machine);
-        self
-    }
-
-    pub fn machine(&self) -> Option<&str> {
-        self.machine.as_deref()
+        Service { store, clock }
     }
 
     pub fn now(&self) -> Ts {
@@ -246,89 +240,76 @@ impl<S: Store> Service<S> {
     // --- settings -----------------------------------------------------------------------
 
     fn unknown(key: &str) -> Error {
-        Error::invalid(format!(
-            "unknown setting '{key}' (one of: {}, {}, agent.<kind>.open, agent.<kind>.resume)",
-            keys::USER.join(", "),
-            keys::AGENT
-        ))
+        Error::invalid(format!("unknown setting '{key}' (one of: {}, agent.<kind>.resume)", keys::USER.join(", ")))
     }
 
-    /// A setting, or its default; fails for an unknown key and for an agent kind's template
-    /// that is not set (@workspace/agent-kind-missing).
+    /// A setting, or its default; fails for an unknown key and for an agent kind that has no
+    /// resume command (@workspace/go-fail).
     pub fn setting(&self, key: &str) -> Result<String> {
-        let known = keys::USER.contains(&key) || key == keys::AGENT || keys::template(key).is_some();
-        if !known {
+        let kind = keys::resume_kind(key);
+        if !keys::USER.contains(&key) && kind.is_none() {
             return Err(Self::unknown(key));
         }
         if let Some(v) = self.store.setting(key)? {
             return Ok(v);
         }
-        match (keys::default_of(key), keys::template(key)) {
-            (Some(d), _) => Ok(d.to_string()),
-            (None, Some((kind, open))) => Err(Error::invalid(format!(
-                "the agent kind '{kind}' has no {} command: dwa config set {key} <template>",
-                if open { "open" } else { "resume" }
+        match keys::default_of(key) {
+            Some(d) => Ok(d.to_string()),
+            None => Err(Error::invalid(format!(
+                "the agent kind '{}' has no resume command: dwa config set {key} <template>",
+                kind.unwrap_or(key)
             ))),
-            (None, None) => unreachable!("every other known key has a default"),
         }
     }
 
     /// Sets a setting, or with `None` goes back to its default (@dwa/setting-set,
     /// @workspace/agent-kind-set).
     pub fn set_setting(&self, key: &str, value: Option<&str>) -> Result<()> {
-        if key == keys::AGENT || keys::template(key).is_some() {
-            if let Some(v) = value {
-                if v.trim().is_empty() {
+        let value = match value {
+            _ if keys::resume_kind(key).is_some() => {
+                if value.is_some_and(|v| v.trim().is_empty()) {
                     return Err(Error::invalid(format!("{key} can't be empty")));
                 }
-                if key == keys::AGENT && v.trim().contains(char::is_whitespace) {
-                    return Err(Error::invalid(format!("an agent kind is one word, not '{v}'")));
+                value.map(str::to_string)
+            }
+            _ if !keys::USER.contains(&key) => return Err(Self::unknown(key)),
+            Some(v) => {
+                let n: u32 = v.trim().parse().map_err(|_| Error::invalid(format!("{key} must be a whole number, not '{v}'")))?;
+                match key {
+                    keys::DUE_LENGTH | keys::BREAK_LENGTH if n == 0 => return Err(Error::invalid(format!("{key} must be at least 1 minute"))),
+                    keys::DAY_START if n > 23 => return Err(Error::invalid("day-start must be an hour from 0 to 23")),
+                    _ => {}
                 }
-                let v = if key == keys::AGENT { v.trim() } else { v };
-                return self.store.set_setting(key, Some(v));
+                Some(n.to_string())
             }
-            return self.store.set_setting(key, None);
-        }
-        if !keys::USER.contains(&key) {
-            return Err(Self::unknown(key));
-        }
-        if let Some(v) = value {
-            let n: u32 = v.trim().parse().map_err(|_| Error::invalid(format!("{key} must be a whole number, not '{v}'")))?;
-            match key {
-                keys::DUE_LENGTH | keys::BREAK_LENGTH if n == 0 => return Err(Error::invalid(format!("{key} must be at least 1 minute"))),
-                keys::DAY_START if n > 23 => return Err(Error::invalid("day-start must be an hour from 0 to 23")),
-                _ => {}
-            }
-            return self.store.set_setting(key, Some(&n.to_string()));
-        }
-        self.store.set_setting(key, None)
+            None => None,
+        };
+        self.command(|| self.store.set_setting(key, value.as_deref()))
     }
 
-    fn due_minutes(&self) -> Result<i64> {
-        Ok(i64::from(self.setting(keys::DUE_LENGTH)?.parse::<u32>().unwrap_or(45)))
+    fn number(&self, key: &str) -> Result<u32> {
+        let v = self.store.setting(key)?;
+        let default = keys::default_of(key).unwrap_or("0");
+        Ok(v.and_then(|v| v.parse().ok()).unwrap_or_else(|| default.parse().unwrap_or(0)))
     }
 
-    fn break_minutes(&self) -> Result<i64> {
-        Ok(i64::from(self.setting(keys::BREAK_LENGTH)?.parse::<u32>().unwrap_or(10)))
+    /// The due length, in minutes (@session/due-length).
+    pub fn due_minutes(&self) -> Result<i64> {
+        self.number(keys::DUE_LENGTH).map(i64::from)
+    }
+
+    /// The break length, in minutes (@session/break-length).
+    pub fn break_minutes(&self) -> Result<i64> {
+        self.number(keys::BREAK_LENGTH).map(i64::from)
     }
 
     /// The minimum unit length in seconds (@session/min-unit-length).
     fn min_unit_secs(&self) -> Result<i64> {
-        Ok(i64::from(self.setting(keys::MIN_UNIT_LENGTH)?.parse::<u32>().unwrap_or(25)) * 60)
+        self.number(keys::MIN_UNIT_LENGTH).map(|m| i64::from(m) * 60)
     }
 
     fn day_start(&self) -> Result<u32> {
-        Ok(self.setting(keys::DAY_START)?.parse::<u32>().unwrap_or(4).min(23))
-    }
-
-    /// The default agent kind (@workspace/agent-kind-default).
-    pub fn default_agent_kind(&self) -> Result<String> {
-        self.setting(keys::AGENT)
-    }
-
-    /// The open (or resume) command template of an agent kind (@workspace/agent-kind-missing).
-    pub fn agent_template(&self, kind: &str, open: bool) -> Result<String> {
-        self.setting(&keys::template_key(kind, open))
+        self.number(keys::DAY_START).map(|h| h.min(23))
     }
 
     pub fn today(&self) -> Result<Day> {
@@ -350,6 +331,117 @@ impl<S: Store> Service<S> {
         Ok((start, end))
     }
 
+    // --- the state, up to the present --------------------------------------------------
+
+    /// Runs `f`, a command that changes the state, in one transaction on the state as it is at
+    /// the present (@session/focus-day).
+    fn command<T>(&self, f: impl FnOnce() -> Result<T>) -> Result<T> {
+        self.store.atomically(|| {
+            self.settle()?;
+            f()
+        })
+    }
+
+    /// `command`, for what an agent's hook runs: `dwa revert` can still revert what the person
+    /// did before it (@session/revert).
+    fn hook<T>(&self, f: impl FnOnce() -> Result<T>) -> Result<T> {
+        self.store.atomically(|| {
+            revert::carry(&self.store, self.now(), || {
+                self.settle_now()?;
+                f()
+            })
+        })
+    }
+
+    /// `command`, for a revertible action (@session/revertible-action).
+    fn revertible<T>(&self, action: &str, f: impl FnOnce() -> Result<T>) -> Result<T> {
+        self.command(|| {
+            let before = revert::before(&self.store)?;
+            let out = f()?;
+            revert::record(&self.store, action, self.now(), &before)?;
+            Ok(out)
+        })
+    }
+
+    /// For a command that only reads: from here on it reads the state as it is at the present,
+    /// which `look_away` or the end of the process forgets again, so reading writes nothing.
+    pub fn look(&self) -> Result<()> {
+        if self.day_ended()?.is_some() {
+            self.store.begin()?;
+            self.settle_now()?;
+        }
+        Ok(())
+    }
+
+    pub fn look_away(&self) {
+        let _ = self.store.rollback();
+    }
+
+    fn settle(&self) -> Result<()> {
+        if self.day_ended()?.is_some() {
+            revert::carry(&self.store, self.now(), || self.settle_now())?;
+        }
+        Ok(())
+    }
+
+    /// The focus held since before the current day started, and the day it was given on.
+    fn day_ended(&self) -> Result<Option<(Span, Day)>> {
+        let Some(f) = self.store.focus()? else { return Ok(None) };
+        let h = self.day_start()?;
+        let day = Day::of(self.clock(), f.started_at, h);
+        Ok((self.now() >= day.end(self.clock(), h)).then_some((f, day)))
+    }
+
+    /// @session/focus-day
+    fn settle_now(&self) -> Result<()> {
+        let Some((f, day)) = self.day_ended()? else { return Ok(()) };
+        let end = day.end(self.clock(), self.day_start()?);
+        let mut lost = end;
+        if let Some(u) = self.store.running_unit()? {
+            let at = match self.store.lasting_pause()? {
+                Some(p) => p.started_at,
+                None => {
+                    let pauses = self.store.pauses_between(u.started_at, end)?;
+                    let due = due_at(&u, &pauses, (self.due_minutes()? + u.extension) * 60);
+                    let prompt = self.session(f.session)?.agent_session.map(|a| self.store.agent(&a)).transpose()?.flatten().and_then(|a| a.prompted_at);
+                    prompt.map_or(due, |p| p.max(due))
+                }
+            };
+            let at = at.min(end).max(u.started_at);
+            self.end_unit(&u, at)?;
+            if self.day_view(&day)?.done() {
+                lost = at;
+            }
+        }
+        self.lose_focus(&f, lost)
+    }
+
+    /// `f` ends at `at`, and with it a pause of the break (@session/pause-end).
+    fn lose_focus(&self, f: &Span, at: Ts) -> Result<()> {
+        self.end_pause(at)?;
+        self.store.put_span(&Span { ended_at: Some(at.max(f.started_at)), ..*f })
+    }
+
+    /// Ends the pause that lasts, if one does; one that has no moment is none.
+    fn end_pause(&self, at: Ts) -> Result<Option<Pause>> {
+        let Some(p) = self.store.lasting_pause()? else { return Ok(None) };
+        let p = Pause { ended_at: Some(at), ..p };
+        if at > p.started_at {
+            self.store.put_pause(&p)?;
+        } else {
+            self.store.remove_pause(p.id)?;
+        }
+        Ok(Some(p))
+    }
+
+    /// @session/unit-stop, @session/pause-end
+    fn end_unit(&self, u: &Unit, at: Ts) -> Result<Unit> {
+        self.end_pause(at)?;
+        let u = Unit { ended_at: Some(at), ..*u };
+        self.store.put_unit(&u)?;
+        Ok(u)
+    }
+
     // --- sessions and units ---------------------------------------------------------------
 
     /// The session of that id (@session/session-name).
@@ -357,174 +449,201 @@ impl<S: Store> Service<S> {
         self.store.session(id)?.ok_or_else(|| Error::invalid(format!("no session has the id {id}")))
     }
 
-    /// The new session's record, from what the command was given; `parent` is the session it
-    /// names with `--parent`, whose agent session it refers to unless given another
-    /// (@workspace/agent-record, @workspace/agent-record-kind).
-    fn new_session(&self, kind: Kind, a: &Start, parent: Option<&Session>, inherit_agent: bool) -> Result<NewSession> {
-        let goal = nonempty(a.goal.clone()).ok_or_else(|| Error::invalid("a session needs a goal (--goal)"))?;
-        let agent = match nonempty(a.agent_session.clone()) {
-            Some(id) => Some(NewAgent { session: id.trim().to_string(), kind: self.agent_kind(a)?, machine: self.machine.clone() }),
-            // Recorded already: the store keeps its own kind and folder.
-            None if inherit_agent => match parent.and_then(|p| p.agent_session.clone()) {
-                Some(id) => Some(NewAgent { session: id, kind: self.default_agent_kind()?, machine: self.machine.clone() }),
-                None => None,
-            },
-            None => None,
-        };
-        Ok(NewSession {
-            kind,
-            parent: parent.map(|p| p.id),
-            project: nonempty(a.project.clone()),
-            task: nonempty(a.task.clone()),
-            folder: nonempty(a.folder.clone()),
-            branch: nonempty(a.branch.clone()),
-            goal,
-            agent,
+    /// The span of the session that has the focus, or why there is nothing to do.
+    fn focused(&self) -> Result<Span> {
+        self.store.focus()?.ok_or_else(|| Error::invalid("no session has the focus (dwa focus <id>, or dwa start)"))
+    }
+
+    /// The session `dwa goal` and `dwa end` act on (@session/session-meant): the one named, or
+    /// the active one of the agent session `agent` when a session refers to it, or the one that
+    /// has the focus. It may have ended when it is named.
+    fn meant(&self, id: Option<Id>, agent: Option<&str>) -> Result<Session> {
+        if let Some(id) = id {
+            return self.session(id);
+        }
+        let own = agent.map(|a| self.store.sessions_of(a)).transpose()?.unwrap_or_default();
+        if own.is_empty() {
+            return self.session(self.focused()?.session);
+        }
+        own.into_iter().rfind(Session::is_active).ok_or_else(|| Error::invalid("the session of this agent has ended: name one with --session <id>"))
+    }
+
+    /// `dwa start`: @session/start; in its project's domain (@domain/session-domain, in the
+    /// store).
+    pub fn start(&self, a: Start) -> Result<Session> {
+        self.command(|| {
+            let new = NewSession {
+                project: nonempty(a.project),
+                task: nonempty(a.task),
+                folder: nonempty(a.folder),
+                branch: nonempty(a.branch),
+                goal: nonempty(a.goal),
+                agent_session: None,
+            };
+            let s = self.store.add_session(&new, self.now())?;
+            self.give_focus(s.id)?;
+            Ok(s)
         })
     }
 
-    fn agent_kind(&self, a: &Start) -> Result<String> {
-        match nonempty(a.agent_kind.clone()) {
-            Some(k) => Ok(k.trim().to_string()),
-            None => self.default_agent_kind(),
+    /// `dwa goal <goal>`: @session/goal-set, @session/session-meant; replacing a goal can be
+    /// reverted (@session/revertible-action).
+    pub fn set_goal(&self, id: Option<Id>, agent: Option<&str>, goal: &str) -> Result<Session> {
+        if goal.trim().is_empty() {
+            return Err(Error::invalid("the goal is empty"));
         }
-    }
-
-    fn parent(&self, a: &Start) -> Result<Option<Session>> {
-        a.parent.map(|id| self.session(id)).transpose()
-    }
-
-    fn started(claim: Claim<Session>, idle: &str) -> Result<Session> {
-        match claim {
-            Claim::Done(s) => Ok(s),
-            Claim::Busy(s) => Err(Error::invalid(format!("a focus session is active: {} (session {})", s.goal, s.id))),
-            Claim::Idle => Err(Error::invalid(idle.to_string())),
-        }
-    }
-
-    /// The result a command is given, which `--cancel` leaves out (@session/end-cancel-result).
-    fn result_of(a: &Start) -> Result<Option<String>> {
-        let result = nonempty(a.result.clone());
-        if a.cancel && result.is_some() {
-            return Err(Error::invalid("--cancel takes no --result"));
-        }
-        Ok(result)
-    }
-
-    /// `dwa start`: @session/start, @session/start-goal, @session/start-one,
-    /// @session/start-from, @session/start-result-from; in its project's domain
-    /// (@domain/session-domain, in the store).
-    pub fn start(&self, a: Start) -> Result<Session> {
-        let parent = self.parent(&a)?;
-        let new = self.new_session(Kind::Focus, &a, parent.as_ref(), true)?;
-        if let Some(f) = self.store.active_focus()? {
-            return Err(Error::invalid(format!("a focus session is active: {} (session {})", f.goal, f.id)));
-        }
-        let mut ending = Ending { cancel: a.cancel, ..Default::default() };
-        let result = Self::result_of(&a)?;
-        match &parent {
-            Some(p) if p.kind == Kind::Background && p.is_active() => ending.background = Some((p.id, result)),
-            _ if result.is_some() || a.cancel => {
-                return Err(Error::invalid("--result and --cancel are for the session a command ends, and this one ends none"))
+        let set = || {
+            let s = self.meant(id, agent)?;
+            if !s.is_active() {
+                return Err(Error::invalid(format!("session {} has ended: `dwa edit {} --goal ...` changes it", s.id, s.id)));
             }
-            _ => {}
-        }
-        Self::started(self.store.start_session(&new, &ending, self.now())?, "")
-    }
-
-    /// `dwa move`: @session/move, @session/move-from, @session/move-carry, @session/move-none.
-    pub fn move_on(&self, a: Start) -> Result<Session> {
-        let named = self.parent(&a)?;
-        let focus = self.store.active_focus()?.ok_or_else(|| Error::invalid("no focus session is active (dwa start)"))?;
-        let result = Self::result_of(&a)?;
-        let mut ending = Ending { cancel: a.cancel, ..Default::default() };
-        let parent = match named {
-            Some(p) if p.kind == Kind::Background && p.is_active() => {
-                ending.background = Some((p.id, result));
-                ending.focus = Some(None);
-                p
-            }
-            Some(p) => {
-                ending.focus = Some(result);
-                p
-            }
-            None => {
-                ending.focus = Some(result);
-                focus.clone()
-            }
+            let s = Session { goal: Some(goal.to_string()), ..s };
+            self.store.put_session(&s)?;
+            Ok(s)
         };
-        let new = self.new_session(Kind::Focus, &a, Some(&parent), a.parent.is_some())?;
-        Self::started(self.store.start_session(&new, &ending, self.now())?, "no focus session is active (dwa start)")
-    }
-
-    /// `dwa delegate`: @session/delegate. Its parent is the active focus session.
-    pub fn delegate(&self, a: Start) -> Result<Session> {
-        if nonempty(a.result.clone()).is_some() {
-            return Err(Error::invalid("--result is for the session a command ends, and this one ends none"));
-        }
-        let focus = self.store.active_focus()?;
-        let new = self.new_session(Kind::Background, &Start { parent: None, ..a }, focus.as_ref(), false)?;
-        Self::started(self.store.start_session(&new, &Ending::default(), self.now())?, "")
-    }
-
-    /// Checks what `dwa delegate` is given before it opens a window: a goal.
-    pub fn check_delegate(&self, a: &Start) -> Result<()> {
-        nonempty(a.goal.clone()).map(|_| ()).ok_or_else(|| Error::invalid("a session needs a goal (--goal)"))
-    }
-
-    /// @session/unit-start, @session/unit-one, @session/pause-end
-    pub fn start_unit(&self) -> Result<Unit> {
-        match self.store.start_unit(self.now())? {
-            Claim::Done(u) => Ok(u),
-            Claim::Busy(s) => Err(Error::invalid(format!("a focus unit is running in: {}", s.goal))),
-            Claim::Idle => Err(Error::invalid("no focus session is active (dwa start)")),
-        }
-    }
-
-    /// @session/unit-stop, @session/pause-end: the unit ended, and its length in seconds.
-    pub fn stop_unit(&self) -> Result<(Unit, i64)> {
-        let u = self.store.end_unit(self.now())?.ok_or_else(|| Error::invalid("no focus unit is running"))?;
-        let end = u.ended_at.unwrap_or(self.now());
-        let pauses = self.store.pauses_between(u.started_at, end.saturating_add(1))?;
-        Ok((u, u.length(&pauses, end)))
-    }
-
-    /// `dwa pause`: @session/pause-start, @session/pause-one.
-    pub fn pause(&self) -> Result<Pausing> {
-        match self.store.start_pause(self.now())? {
-            Pausing::Idle => Err(Error::invalid("no focus session is active (dwa start)")),
-            Pausing::Lasting(p) => {
-                Err(Error::invalid(format!("paused already, for {} min (dwa resume goes on)", minutes(p.length(self.now())))))
+        self.store.atomically(|| {
+            self.settle()?;
+            if self.meant(id, agent)?.goal.is_none() {
+                return set();
             }
-            done => Ok(done),
+            let before = revert::before(&self.store)?;
+            let s = set()?;
+            revert::record(&self.store, "goal", self.now(), &before)?;
+            Ok(s)
+        })
+    }
+
+    /// `dwa focus <id>`: @session/focus-give
+    pub fn focus_on(&self, id: Id) -> Result<Session> {
+        self.command(|| {
+            let s = self.session(id)?;
+            if !s.is_active() {
+                return Err(Error::invalid(format!("session {id} has ended: `dwa edit {id} --reopen` makes it active again")));
+            }
+            if self.store.focus()?.is_some_and(|f| f.session == id) {
+                return Err(Error::invalid(format!("session {id} has the focus already")));
+            }
+            self.give_focus(id)?;
+            Ok(s)
+        })
+    }
+
+    /// Gives the active session `id` the focus: from the session that has it, with the unit or
+    /// the break as it is (@session/focus-carry), or while none has it, with a first unit
+    /// unless the break after the latest unit goes on (@session/focus-first-unit).
+    fn give_focus(&self, id: Id) -> Result<()> {
+        let now = self.now();
+        let from = self.store.focus()?;
+        if let Some(f) = &from {
+            self.store.put_span(&Span { ended_at: Some(now), ..*f })?;
         }
+        self.store.add_span(id, now, self.day_view(&self.today()?)?.done())?;
+        if from.is_none() && !self.break_goes_on()? {
+            self.store.add_unit(now)?;
+        }
+        Ok(())
+    }
+
+    fn break_goes_on(&self) -> Result<bool> {
+        let today = self.today()?;
+        let Some(u) = self.store.last_ended_unit()?.filter(|u| u.started_at >= today.start) else { return Ok(false) };
+        let pauses = self.store.pauses_between(u.started_at, Ts::MAX)?;
+        Ok(u.length(&pauses, self.now()) >= self.min_unit_secs()? && !self.break_view(u)?.over)
+    }
+
+    /// @session/unit-start, @session/pause-end
+    pub fn start_unit(&self) -> Result<Unit> {
+        self.command(|| {
+            let f = self.focused()?;
+            if self.store.running_unit()?.is_some() {
+                return Err(Error::invalid(format!("a focus unit is running in: {}", self.session(f.session)?.title())));
+            }
+            self.next_unit()
+        })
+    }
+
+    fn next_unit(&self) -> Result<Unit> {
+        self.end_pause(self.now())?;
+        self.store.add_unit(self.now())
+    }
+
+    /// `dwa stop`: @session/unit-stop, @session/pause-end, @session/unit-day-done. The unit
+    /// ended, its length in seconds, and the day when that made it done; `by_agent` when an
+    /// agent ran the command, and so has been told (@domain/day-done-said).
+    pub fn stop_unit(&self, by_agent: bool) -> Result<(Unit, i64, Option<DayView>)> {
+        self.revertible("stop", || {
+            let u = self.store.running_unit()?.ok_or_else(|| Error::invalid("no focus unit is running"))?;
+            let now = self.now();
+            let u = self.end_unit(&u, now)?;
+            let length = u.length(&self.store.pauses_between(u.started_at, now.saturating_add(1))?, now);
+            let done = self.day_done_said(by_agent)?;
+            if let (Some(_), Some(f)) = (&done, self.store.focus()?) {
+                self.lose_focus(&f, now)?;
+            }
+            Ok((u, length, done))
+        })
+    }
+
+    /// The current day when it is done, now that a unit has ended (@domain/day-done-said).
+    fn day_done_said(&self, by_agent: bool) -> Result<Option<DayView>> {
+        let today = self.today()?;
+        let day = self.day_view(&today)?;
+        if day.done() && by_agent {
+            self.store.set_day_told(&today.key())?;
+        }
+        Ok(Some(day).filter(DayView::done))
+    }
+
+    /// `dwa pause`: @session/pause-start, @session/pause-one. Whether it pauses a unit, not
+    /// the break.
+    pub fn pause(&self) -> Result<bool> {
+        self.command(|| {
+            self.focused()?;
+            if let Some(p) = self.store.lasting_pause()? {
+                return Err(Error::invalid(format!("paused already, for {} min (dwa resume goes on)", minutes(p.length(self.now())))));
+            }
+            self.store.add_pause(self.now())?;
+            Ok(self.store.running_unit()?.is_some())
+        })
     }
 
     /// `dwa resume`: @session/pause-resume, @session/pause-resume-none. The pause it ended.
     pub fn resume(&self) -> Result<Pause> {
-        self.store.end_pause(self.now())?.ok_or_else(|| Error::invalid("nothing is paused"))
+        self.command(|| self.end_pause(self.now())?.ok_or_else(|| Error::invalid("nothing is paused")))
     }
 
-    /// `dwa end [--session <id>]`: @session/end, @session/end-session, @session/end-result
-    pub fn end(&self, id: Option<Id>, result: Option<String>) -> Result<Session> {
-        self.end_as(id, nonempty(result), false)
-    }
-
-    /// `dwa end --cancel [--session <id>]`: @session/end-cancel
-    pub fn cancel(&self, id: Option<Id>) -> Result<Session> {
-        self.end_as(id, None, true)
-    }
-
-    fn end_as(&self, id: Option<Id>, result: Option<String>, cancelled: bool) -> Result<Session> {
-        if let Some(id) = id {
-            if !self.session(id)?.is_active() {
-                return Err(Error::invalid(format!("session {id} has ended")));
-            }
+    /// `dwa end`: @session/end, @session/end-result, @session/end-cancel. The session, and the
+    /// day when the unit it ended made it done (@domain/day-done-said).
+    pub fn end(&self, id: Option<Id>, agent: Option<&str>, result: Option<String>, cancel: bool, by_agent: bool) -> Result<(Session, Option<DayView>)> {
+        let result = nonempty(result);
+        if cancel && result.is_some() {
+            return Err(Error::invalid("--cancel takes no --result"));
         }
-        self.store.end_session(id, self.now(), result.as_deref(), cancelled)?.ok_or_else(|| match id {
-            Some(id) => Error::invalid(format!("session {id} has ended")),
-            None => Error::invalid("no focus session is active"),
+        self.revertible(if cancel { "end --cancel" } else { "end" }, || {
+            let s = self.meant(id, agent)?;
+            if !s.is_active() {
+                return Err(Error::invalid(format!("session {} has ended", s.id)));
+            }
+            let (s, unit) = self.end_session(s, result, cancel)?;
+            Ok((s, if unit { self.day_done_said(by_agent)? } else { None }))
         })
+    }
+
+    /// Ends the active session `s`, taking the focus from it and then ending the running unit
+    /// (@session/end); whether it ended one.
+    fn end_session(&self, s: Session, result: Option<String>, cancelled: bool) -> Result<(Session, bool)> {
+        let now = self.now();
+        let mut unit = None;
+        if let Some(f) = self.store.focus()?.filter(|f| f.session == s.id) {
+            unit = self.store.running_unit()?;
+            if let Some(u) = &unit {
+                self.end_unit(u, now)?;
+            }
+            self.lose_focus(&f, now)?;
+        }
+        let s = Session { ended_at: Some(now), result_at: result.as_ref().map(|_| now), result, cancelled, ..s };
+        self.store.put_session(&s)?;
+        Ok((s, unit.is_some()))
     }
 
     /// `dwa result <text> [--session <id>]`: @session/result-later, @session/result-session
@@ -532,21 +651,29 @@ impl<S: Store> Service<S> {
         if result.trim().is_empty() {
             return Err(Error::invalid("the result is empty"));
         }
-        if let Some(id) = id {
-            let s = self.session(id)?;
-            if s.is_active() {
-                return Err(Error::invalid(format!("session {id} is active: `dwa end --session {id} --result ...` ends it with one")));
-            }
-            if s.result.is_some() {
-                return Err(Error::invalid(format!("session {id} has a result already")));
-            }
-            if s.cancelled {
-                return Err(Error::invalid(format!("session {id} was cancelled")));
-            }
-        }
-        self.store.add_result(id, result, self.now())?.ok_or_else(|| match id {
-            Some(id) => Error::invalid(format!("session {id} can't take a result")),
-            None => Error::invalid("no ended session is awaiting a result"),
+        self.command(|| {
+            let s = match id {
+                None => self.store.awaiting_results()?.into_iter().next().ok_or_else(|| Error::invalid("no ended session is awaiting a result"))?,
+                Some(id) => {
+                    let s = self.session(id)?;
+                    if s.is_active() {
+                        return Err(Error::invalid(format!("session {id} is active: `dwa end --session {id} --result ...` ends it with one")));
+                    }
+                    if s.result.is_some() {
+                        return Err(Error::invalid(format!("session {id} has a result already")));
+                    }
+                    if s.cancelled {
+                        return Err(Error::invalid(format!("session {id} was cancelled")));
+                    }
+                    if s.goal.is_none() {
+                        return Err(Error::invalid(format!("session {id} has no goal, so it awaits no result (`dwa edit {id}` gives it both)")));
+                    }
+                    s
+                }
+            };
+            let s = Session { result: Some(result.to_string()), result_at: Some(self.now()), ..s };
+            self.store.put_session(&s)?;
+            Ok(s)
         })
     }
 
@@ -566,102 +693,327 @@ impl<S: Store> Service<S> {
     }
 
     /// `dwa edit <id>`: @session/edit-session, @session/edit-time, @session/edit-fail,
-    /// @session/edit-result, @session/reopen, @session/reopen-fail, @session/trim.
-    pub fn edit(&self, id: Id, goal: Option<String>, task: Option<String>, result: Option<String>, start: Option<String>, end: Option<String>, reopen: bool) -> Result<Session> {
-        let s = self.session(id)?;
-        for (what, v) in [("goal", &goal), ("result", &result)] {
+    /// @session/edit-result, @session/reopen, @session/trim.
+    pub fn edit(&self, id: Id, e: SessionEdit) -> Result<Session> {
+        if e == SessionEdit::default() {
+            return Err(Error::invalid("nothing to change: give --goal, --task, --result, --start, --end or --reopen"));
+        }
+        if e.reopen && e != (SessionEdit { reopen: true, ..Default::default() }) {
+            return Err(Error::invalid("--reopen takes no other change"));
+        }
+        for (what, v) in [("goal", &e.goal), ("result", &e.result)] {
             if v.as_deref().is_some_and(|v| v.trim().is_empty()) {
                 return Err(Error::invalid(format!("the {what} is empty")));
             }
         }
-        let start = start.map(|t| self.edit_time(&t, s.started_at)).transpose()?;
-        let end = end.map(|t| self.edit_time(&t, s.ended_at.unwrap_or(s.started_at))).transpose()?;
-        let edit = SessionEdit {
-            goal: goal.map(|g| g.trim().to_string()),
-            task: task.map(nonempty_some),
-            result: result.map(|r| r.trim().to_string()),
-            start,
-            end,
-            reopen,
-        };
-        if edit.is_empty() {
-            return Err(Error::invalid("nothing to change: give --goal, --task, --result, --start, --end or --reopen"));
-        }
-        if reopen && edit != (SessionEdit { reopen: true, ..Default::default() }) {
-            return Err(Error::invalid("--reopen takes no other change"));
-        }
-        self.store.edit_session(id, &edit, self.now())
+        self.revertible("edit", || {
+            let s = self.session(id)?;
+            if e.reopen {
+                self.reopen(s)
+            } else {
+                self.change(s, e)
+            }
+        })
     }
 
-    /// `dwa delete <id>`: @session/delete, @session/delete-fail, @session/trim.
+    /// @session/reopen
+    fn reopen(&self, s: Session) -> Result<Session> {
+        if s.is_active() {
+            return Err(Error::invalid(format!("session {} is active", s.id)));
+        }
+        let own = s.agent_session.as_deref().map(|a| self.store.sessions_of(a)).transpose()?.unwrap_or_default();
+        if let Some(o) = own.iter().find(|o| o.is_active()) {
+            return Err(Error::invalid(format!("its agent carries session {} now: {}", o.id, o.title())));
+        }
+        let s = Session { ended_at: None, result: None, result_at: None, cancelled: false, ..s };
+        self.store.put_session(&s)?;
+        Ok(s)
+    }
+
+    fn change(&self, s: Session, e: SessionEdit) -> Result<Session> {
+        let id = s.id;
+        if s.is_active() && e.result.is_some() {
+            return Err(Error::invalid(format!("session {id} is active: `dwa end --session {id} --result ...` ends it with one")));
+        }
+        if s.is_active() && e.end.is_some() {
+            return Err(Error::invalid(format!("session {id} is active: it has no end to change")));
+        }
+        let now = self.now();
+        let start = e.start.map(|t| self.edit_time(&t, s.started_at)).transpose()?.unwrap_or(s.started_at);
+        let end = match (e.end, s.ended_at) {
+            (Some(t), Some(was)) => Some(self.edit_time(&t, was)?),
+            (_, was) => was,
+        };
+        if start > now || end.is_some_and(|x| x > now) {
+            return Err(Error::invalid("a session can't start or end after the present"));
+        }
+        if end.is_some_and(|x| start > x) {
+            return Err(Error::invalid("a session can't start after it ends"));
+        }
+        let mut new = Session { started_at: start, ended_at: end, ..s };
+        if let Some(g) = e.goal {
+            new.goal = Some(g.trim().to_string());
+        }
+        if let Some(t) = e.task {
+            new.task = nonempty(Some(t));
+        }
+        if let Some(r) = e.result {
+            // A result it had keeps the moment it was recorded (@domain/bu-count).
+            new.result_at = new.result_at.filter(|_| new.result.is_some()).or(Some(now));
+            new.result = Some(r.trim().to_string());
+            new.cancelled = false;
+        }
+        self.store.put_session(&new)?;
+        // The moments at which it has the focus outside its new start and end go.
+        let spans = self.store.spans_of(id)?;
+        for f in &spans {
+            let from = f.started_at.max(start);
+            let to = f.ended_at.into_iter().chain(end).min();
+            if to.is_some_and(|t| t <= from) && (from, to) != (f.started_at, f.ended_at) {
+                self.store.remove_span(f.id)?;
+            } else {
+                self.store.put_span(&Span { started_at: from, ended_at: to, ..*f })?;
+            }
+        }
+        self.trim_to(&spans)?;
+        Ok(new)
+    }
+
+    /// Trims the units and pauses that share a moment with `spans`, held before a change
+    /// (@session/trim, @session/trim-gap).
+    fn trim_to(&self, spans: &[Span]) -> Result<()> {
+        match (spans.first(), spans.iter().map(|f| f.ended_at.unwrap_or(Ts::MAX)).max()) {
+            (Some(first), Some(hi)) => trim(&self.store, first.started_at, hi, false),
+            _ => Ok(()),
+        }
+    }
+
+    /// `dwa delete <id>`: @session/delete, @session/trim.
     pub fn delete(&self, id: Id) -> Result<Session> {
-        self.session(id)?;
-        self.store.delete_session(id, self.now())
+        self.revertible("delete", || {
+            let s = self.session(id)?;
+            if s.is_active() {
+                return Err(Error::invalid(format!("session {id} is active: end it, or cancel it (`dwa end --session {id} --cancel`)")));
+            }
+            let spans = self.store.spans_of(id)?;
+            self.store.remove_session(&s)?;
+            self.trim_to(&spans)?;
+            Ok(s)
+        })
     }
 
     /// `dwa revert`: @session/revert, @session/revert-fail.
     pub fn revert(&self) -> Result<Reverted> {
-        self.store.revert(self.now())
+        self.command(|| {
+            let done = revert::revert(&self.store, self.now())?;
+            one_attention(&self.store)?;
+            self.settle_now()?;
+            Ok(done)
+        })
     }
 
-    /// @session/extend, @session/extend-fail: what was extended and its extension now.
-    pub fn extend(&self, minutes: &str) -> Result<Extended> {
-        let m: i64 = minutes
+    /// @session/extend, @session/extend-fail: whether it extended the running unit, not the
+    /// break, and the minutes that is meant to last now.
+    pub fn extend(&self, given: &str) -> Result<(bool, i64)> {
+        let m: i64 = given
             .trim()
             .parse::<i32>()
-            .map_err(|_| Error::invalid(format!("extend takes a whole number of minutes, not '{minutes}'")))?
+            .map_err(|_| Error::invalid(format!("extend takes a whole number of minutes, not '{given}'")))?
             .into();
-        match self.store.extend(m, self.due_minutes()?, self.break_minutes()?)? {
-            Extended::Idle => Err(Error::invalid("no focus session is active")),
-            Extended::TooShort => Err(Error::invalid("that would leave less than a minute")),
-            done => Ok(done),
-        }
+        let meant = |length: i64| if length < 1 { Err(Error::invalid("that would leave less than a minute")) } else { Ok(length) };
+        self.command(|| {
+            self.focused()?;
+            if let Some(u) = self.store.running_unit()? {
+                let extension = u.extension + m;
+                let length = meant(self.due_minutes()? + extension)?;
+                // A unit extended is due anew, and said to be once more (@agent/agent-due).
+                let (alerted, due_told) = (u.alerted && m == 0, u.due_told && m == 0);
+                self.store.put_unit(&Unit { extension, alerted, due_told, ..u })?;
+                return Ok((true, length));
+            }
+            let u = self.store.last_ended_unit()?.ok_or_else(|| Error::invalid("there is no break to extend"))?;
+            let break_extension = u.break_extension + m;
+            let length = meant(self.break_minutes()? + break_extension)?;
+            self.store.put_unit(&Unit { break_extension, ..u })?;
+            Ok((false, length))
+        })
     }
 
     // --- agents ---------------------------------------------------------------------------
 
-    /// `dwa agent <state> --agent-session <id>`: @workspace/agent-state-set,
-    /// @workspace/agent-state-unknown. `false` when dwa doesn't record that agent session.
-    pub fn agent_report(&self, state: &str, id: &str) -> Result<(AgentState, bool)> {
-        let st = AgentState::parse(state.trim())
-            .ok_or_else(|| Error::invalid(format!("an agent state is working, waiting or closed, not '{state}'")))?;
-        let id = id.trim();
-        if id.is_empty() {
+    /// The agent session dwa records under that id.
+    pub fn agent(&self, id: &str) -> Result<Option<AgentSession>> {
+        self.store.agent(id)
+    }
+
+    /// The active session that refers to agent session `id`.
+    pub fn session_of(&self, id: &str) -> Result<Option<Session>> {
+        Ok(self.store.sessions_of(id)?.into_iter().rfind(Session::is_active))
+    }
+
+    /// `dwa agent`, and `dwa hook` with it (@workspace/reporting, @agent/agent-report). On a
+    /// prompt, what the agent is told (@agent/telling).
+    pub fn report(&self, r: Report) -> Result<Vec<String>> {
+        if r.agent.trim().is_empty() {
             return Err(Error::invalid("no agent session (--agent-session)"));
         }
-        Ok((st, self.store.set_agent_state(id, st, self.now())?))
+        self.hook(|| {
+            let now = self.now();
+            let mut session = self.session_of(r.agent)?;
+            let mut started = false;
+            if let (None, Some(o)) = (&session, r.open) {
+                if self.store.agent(r.agent)?.is_none() {
+                    self.store.put_agent(&AgentSession {
+                        id: r.agent.to_string(),
+                        kind: r.kind.to_string(),
+                        folder: o.folder.clone(),
+                        state: r.state,
+                        since: now,
+                        machine: o.machine,
+                        prompted_at: None,
+                    })?;
+                }
+                let new = NewSession {
+                    project: nonempty(o.project),
+                    folder: o.folder,
+                    branch: o.branch,
+                    agent_session: Some(r.agent.to_string()),
+                    ..Default::default()
+                };
+                session = Some(self.store.add_session(&new, now)?);
+                started = true;
+            }
+            let Some(mut a) = self.store.agent(r.agent)? else { return Ok(Vec::new()) };
+            if a.state != r.state || r.prompt {
+                if a.state != r.state {
+                    (a.state, a.since) = (r.state, now);
+                }
+                if r.prompt {
+                    a.prompted_at = Some(now);
+                }
+                self.store.put_agent(&a)?;
+            }
+            match session {
+                Some(s) if r.state == AgentState::Closed => self.close(s).map(|_| Vec::new()),
+                Some(s) if r.prompt => self.prompted(s, started),
+                _ => Ok(Vec::new()),
+            }
+        })
+    }
+
+    /// @workspace/agent-close
+    fn close(&self, s: Session) -> Result<()> {
+        if s.goal.is_some() {
+            return Ok(());
+        }
+        let (s, _) = self.end_session(s, None, false)?;
+        if self.store.spans_of(s.id)?.is_empty() {
+            self.store.remove_session(&s)?;
+        }
+        Ok(())
+    }
+
+    /// The conversation `old` was cleared, and goes on as `new` (@agent/agent-clear).
+    pub fn cleared(&self, old: &str, new: &str) -> Result<()> {
+        self.hook(|| match (self.session_of(old)?, self.session_of(new)?) {
+            (Some(s), None) => self.store.rename_agent(s.id, old, new),
+            _ => Ok(()),
+        })
+    }
+
+    /// The person prompted the agent of the active session `s`, which that prompt `started`:
+    /// what it does to the focus and the units, and what the agent is told.
+    fn prompted(&self, s: Session, started: bool) -> Result<Vec<String>> {
+        let now = self.now();
+        let today = self.today()?;
+        let day = self.day_view(&today)?;
+        // @agent/agent-takes-focus
+        let free = match self.store.focus()? {
+            None => true,
+            Some(f) if f.session == s.id => false,
+            Some(f) => self.agent_of(&self.session(f.session)?)?.is_some_and(|a| a.state == AgentState::Closed),
+        };
+        if free && !day.done() {
+            self.give_focus(s.id)?;
+        }
+        let Some(f) = self.store.focus()? else {
+            // @agent/agent-day-done
+            if !day.done() || self.store.day_told(&today.key())? {
+                return Ok(Vec::new());
+            }
+            self.store.set_day_told(&today.key())?;
+            return Ok(vec![format!(
+                "dwa: {} focus units count towards today's target of {}. Tell the person that the day is done; if they want to go on, run `dwa focus {}`.",
+                day.count, day.target, s.id
+            )]);
+        };
+        if f.session != s.id {
+            return Ok(Vec::new());
+        }
+        let mut told = Vec::new();
+        // @agent/agent-next-unit
+        if self.store.running_unit()?.is_none() && (!day.done() || f.day_done) {
+            let over = self.store.last_ended_unit()?.map(|u| self.break_view(u)).transpose()?.is_none_or(|b| b.over);
+            if over {
+                self.next_unit()?;
+            }
+        }
+        // @agent/agent-ask-goal
+        let again = started && self.store.sessions_of(s.agent_session.as_deref().unwrap_or_default())?.iter().any(|o| !o.is_active());
+        if s.goal.is_none() && !s.goal_told && !again {
+            self.store.put_session(&Session { goal_told: true, ..s })?;
+            told.push(
+                "dwa: this session has no goal yet. Before you do anything else, ask the person what they expect to have when it ends, \
+                 and record their answer in their own words with `dwa goal \"<their words>\"`; go on without one when they give none."
+                    .to_string(),
+            );
+        }
+        // @agent/agent-due
+        if let Some(u) = self.store.running_unit()?.filter(|u| !u.due_told) {
+            let v = self.unit_view(u)?;
+            if v.due {
+                self.store.put_unit(&Unit { due_told: true, ..u })?;
+                let ended = DayView { count: day.count + u32::from(self.would_count(&u, now)?), ..day };
+                let last = if !day.done() && ended.done() { " It is the last one for the day: with it, the day is done." } else { "" };
+                told.push(format!(
+                    "dwa: the running focus unit is due, for {} min now: time for a break. Tell the person; `dwa stop` ends it.{last}",
+                    minutes(v.due_for)
+                ));
+            }
+        }
+        Ok(told)
+    }
+
+    /// Whether the running unit `u` would count towards the target if it ended now.
+    fn would_count(&self, u: &Unit, now: Ts) -> Result<bool> {
+        let t = self.timeline(u.started_at, now)?;
+        Ok(match t.counted(u) {
+            Some(id) => self.counts_towards_target(&self.session(id)?, &self.strategies()?),
+            None => false,
+        })
     }
 
     /// The session `dwa go` goes to and its agent session (@workspace/go, @workspace/go-fail).
     pub fn go_target(&self, id: Option<Id>) -> Result<(Session, AgentSession)> {
-        let s = match id {
-            Some(id) => self.session(id)?,
-            None => self.store.active_focus()?.ok_or_else(|| Error::invalid("no focus session is active: name a session"))?,
+        let id = match id {
+            Some(id) => id,
+            None => self.store.focus()?.ok_or_else(|| Error::invalid("no session has the focus: name one"))?.session,
         };
-        let agent = s.agent_session.as_deref().map(|a| self.store.agent(a)).transpose()?.flatten();
-        match agent {
+        let s = self.session(id)?;
+        match self.agent_of(&s)? {
             Some(a) => Ok((s, a)),
-            None => Err(Error::invalid(format!("session {} refers to no agent session", s.id))),
+            None => Err(Error::invalid(format!("session {id} refers to no agent session"))),
         }
     }
 
     // --- projects, domains, targets ----------------------------------------------------
-
-    /// @domain/domain-name
-    fn domain_name(domain: &str) -> Result<&str> {
-        let d = domain.trim();
-        if d.is_empty() {
-            return Err(Error::invalid("the domain is empty"));
-        }
-        Ok(d)
-    }
 
     /// @project/project-domain-set: puts `project` in `domain`, or in none when it is empty;
     /// the active sessions of the project move with it (@domain/session-domain-switch).
     pub fn set_project_domain(&self, project: Option<String>, domain: &str) -> Result<(String, Option<String>)> {
         let project = Self::project_named(project)?;
         let domain = Some(domain.trim()).filter(|d| !d.is_empty()).map(str::to_string);
-        self.store.set_project_domain(&project, domain.as_deref())?;
+        self.command(|| self.store.set_project_domain(&project, domain.as_deref()))?;
         Ok((project, domain))
     }
 
@@ -684,31 +1036,61 @@ impl<S: Store> Service<S> {
         Ok(Value::Array(out))
     }
 
-    fn strategy_of(&self, domain: &str) -> Result<Strategy> {
-        Ok(self.store.strategies()?.into_iter().find(|(d, _)| d == domain).map(|(_, s)| s).unwrap_or_default())
-    }
-
     /// @domain/strategy-set, @domain/strategy-default
     pub fn set_strategy(&self, domain: &str, strategy: &str) -> Result<Strategy> {
-        let domain = Self::domain_name(domain)?;
+        let domain = domain.trim();
+        if domain.is_empty() {
+            return Err(Error::invalid("the domain is empty"));
+        }
         let s = Strategy::parse(strategy).ok_or_else(|| Error::invalid(format!("a strategy is `daily` or `free`, not '{strategy}'")))?;
-        self.store.set_strategy(domain, s)?;
+        self.command(|| self.store.set_strategy(domain, s))?;
         Ok(s)
     }
 
-    /// @domain/target-set, and with `today` @domain/target-today; @domain/target-free-set.
-    pub fn set_target(&self, domain: &str, target: &str, today: bool) -> Result<u32> {
-        let domain = Self::domain_name(domain)?;
+    fn strategies(&self) -> Result<BTreeMap<String, Strategy>> {
+        Ok(self.store.strategies()?.into_iter().collect())
+    }
+
+    /// @domain/target-set
+    pub fn set_target(&self, target: &str, today: bool) -> Result<u32> {
         let n: u32 = target.trim().parse().map_err(|_| Error::invalid(format!("a target is a whole number of focus units, not '{target}'")))?;
-        if self.strategy_of(domain)? == Strategy::Free {
-            return Err(Error::invalid(format!("{domain} is free: it has no target (`dwa strategy {domain} daily` first)")));
-        }
-        if today {
-            self.store.set_day_target(domain, &self.today()?.key(), n)?;
-        } else {
-            self.store.set_target(domain, n)?;
-        }
+        self.command(|| {
+            if today {
+                self.store.set_day_target(&self.today()?.key(), n)
+            } else {
+                self.store.set_setting(keys::TARGET, Some(&n.to_string()))
+            }
+        })?;
         Ok(n)
+    }
+
+    /// @domain/target-count
+    fn counts_towards_target(&self, s: &Session, strategies: &BTreeMap<String, Strategy>) -> bool {
+        s.domain.as_ref().and_then(|d| strategies.get(d)) != Some(&Strategy::Free)
+    }
+
+    /// The ended units that count for `day` (@domain/unit-count): how many in each session.
+    fn units_of(&self, day: &Day) -> Result<Vec<(Session, u32)>> {
+        let end = day.end(self.clock(), self.day_start()?);
+        let t = self.timeline(day.start, end)?;
+        let mut by: BTreeMap<Id, u32> = BTreeMap::new();
+        for u in t.units.iter().filter(|u| !u.is_running() && u.started_at >= day.start && u.started_at < end) {
+            if let Some(id) = t.counted(u) {
+                *by.entry(id).or_default() += 1;
+            }
+        }
+        by.into_iter().map(|(id, n)| Ok((self.session(id)?, n))).collect()
+    }
+
+    /// The target of `day` and what counts towards it (@domain/target-day, @domain/target-count).
+    fn day_view(&self, day: &Day) -> Result<DayView> {
+        let target = match self.store.day_target(&day.key())? {
+            Some(t) => t,
+            None => self.number(keys::TARGET)?,
+        };
+        let strategies = self.strategies()?;
+        let count = self.units_of(day)?.iter().filter(|(s, _)| self.counts_towards_target(s, &strategies)).map(|(_, n)| n).sum();
+        Ok(DayView { target, count })
     }
 
     // --- quiet ----------------------------------------------------------------------------
@@ -719,11 +1101,11 @@ impl<S: Store> Service<S> {
             Some(m) if m <= 0 => Err(Error::invalid("quiet needs a positive number of minutes")),
             Some(m) => {
                 let until = self.now() + m * 60;
-                self.store.set_setting(keys::QUIET_UNTIL, Some(&until.to_string()))?;
+                self.command(|| self.store.set_setting(keys::QUIET_UNTIL, Some(&until.to_string())))?;
                 Ok(Some(until))
             }
             None => {
-                self.store.set_setting(keys::QUIET_UNTIL, None)?;
+                self.command(|| self.store.set_setting(keys::QUIET_UNTIL, None))?;
                 Ok(None)
             }
         }
@@ -734,20 +1116,20 @@ impl<S: Store> Service<S> {
         Ok(until.filter(|u| *u > self.now()))
     }
 
-    /// @alert/quiet-silent: the running unit that just fell due, with the focus session, if
-    /// dwa should alert now. Marks it alerted, so one pane alerts once, whichever pane asks
-    /// first. While quiet nothing is marked, so the alert comes once the quiet span ends.
+    /// @alert/quiet-silent: the running unit that just fell due, with the session that has the
+    /// focus, if dwa should alert now. Marks it alerted, so one frontend alerts once, whichever
+    /// asks first. While quiet nothing is marked, so the alert comes once the quiet span ends.
     /// Nothing else alerts (@alert/alert-background).
     pub fn take_due_alert(&self) -> Result<Option<(Session, UnitView)>> {
-        if self.quiet_until()?.is_some() {
+        if self.quiet_until()?.is_some() || self.store.running_unit()?.is_none_or(|u| u.alerted) {
             return Ok(None);
         }
-        let Some(f) = self.focus()? else { return Ok(None) };
-        let Some(r) = f.running else { return Ok(None) };
-        if r.due && self.store.mark_alerted(r.unit.id)? {
-            return Ok(Some((f.session, r)));
-        }
-        Ok(None)
+        self.hook(|| {
+            let Some(f) = self.focus()? else { return Ok(None) };
+            let Some(r) = f.running.filter(|r| r.due && !r.unit.alerted) else { return Ok(None) };
+            self.store.put_unit(&Unit { alerted: true, ..r.unit })?;
+            Ok(Some((f.session, r)))
+        })
     }
 
     // --- views ----------------------------------------------------------------------------
@@ -756,127 +1138,147 @@ impl<S: Store> Service<S> {
         s.agent_session.as_deref().map(|a| self.store.agent(a)).transpose().map(Option::flatten)
     }
 
-    /// The units that touch `[from, to]`, every focus session they touch, and every pause within them.
-    fn units_and_owners(&self, from: Ts, to: Ts) -> Result<(Vec<Unit>, Vec<Session>, Vec<Pause>)> {
+    fn timeline(&self, from: Ts, to: Ts) -> Result<Timeline> {
+        Timeline::load(&self.store, from, to, self.now(), self.min_unit_secs()?)
+    }
+
+    /// @session/due
+    fn unit_view(&self, unit: Unit) -> Result<UnitView> {
         let now = self.now();
-        let units = self.store.units_between(from, to.saturating_add(1))?;
-        let lo = units.iter().map(|u| u.started_at).min().unwrap_or(from);
-        let hi = units.iter().map(|u| u.ended_at.unwrap_or(now)).max().unwrap_or(to);
-        Ok((units, self.store.focus_sessions_between(lo, hi)?, self.store.pauses_between(lo, hi.saturating_add(1))?))
+        let paused = self.store.lasting_pause()?;
+        let length = unit.length(&self.store.pauses_between(unit.started_at, now.saturating_add(1))?, now);
+        let meant = (self.due_minutes()? + unit.extension) * 60;
+        let due = paused.is_none() && length >= meant;
+        let due_for = if due { length - meant } else { 0 };
+        Ok(UnitView { unit, length, meant, due, due_for, paused, paused_for: paused.map_or(0, |p| p.length(now)) })
+    }
+
+    /// The break after the ended unit `after` (@session/break, @session/over).
+    fn break_view(&self, after: Unit) -> Result<BreakView> {
+        let now = self.now();
+        let paused = self.store.lasting_pause()?;
+        let ended = after.ended_at.unwrap_or(now);
+        let pauses = self.store.pauses_between(ended, now.saturating_add(1))?;
+        let length = ((now - ended) - paused_within(&pauses, ended, now, now)).max(0);
+        let meant = (self.break_minutes()? + after.break_extension) * 60;
+        let over = paused.is_none() && length >= meant;
+        let over_for = if over { length - meant } else { 0 };
+        Ok(BreakView { after, length, meant, over, over_for, paused, paused_for: paused.map_or(0, |p| p.length(now)) })
     }
 
     pub fn focus(&self) -> Result<Option<FocusView>> {
-        let Some(session) = self.store.active_focus()? else { return Ok(None) };
-        let now = self.now();
-        let (due, brk) = (self.due_minutes()?, self.break_minutes()?);
-        let lasting = self.store.lasting_pause()?;
-        let paused_for = lasting.map_or(0, |p| p.length(now));
-        let running = match self.store.running_unit()? {
-            Some(u) => {
-                let length = u.length(&self.store.pauses_between(u.started_at, now.saturating_add(1))?, now);
-                let meant = (due + u.extension) * 60;
-                let due = lasting.is_none() && length >= meant;
-                Some(UnitView { unit: u, length, meant, due, due_for: if due { length - meant } else { 0 }, paused: lasting, paused_for })
-            }
-            None => None,
+        let Some(f) = self.store.focus()? else { return Ok(None) };
+        let session = self.session(f.session)?;
+        let running = self.store.running_unit()?.map(|u| self.unit_view(u)).transpose()?;
+        let brk = match running {
+            Some(_) => None,
+            None => self.store.last_ended_unit()?.map(|u| self.break_view(u)).transpose()?,
         };
-        let brk = match (running, self.store.last_ended_unit()?) {
-            (None, Some(u)) => {
-                let ended = u.ended_at.unwrap_or(now);
-                let paused = paused_within(&self.store.pauses_between(ended, now.saturating_add(1))?, ended, now, now);
-                let length = ((now - ended) - paused).max(0);
-                let meant = (brk + u.break_extension) * 60;
-                let over = lasting.is_none() && length >= meant;
-                Some(BreakView { after: u, length, meant, over, over_for: if over { length - meant } else { 0 }, paused: lasting, paused_for })
+        let units = self.units_in(session.id)?.0;
+        Ok(Some(FocusView { agent: self.agent_of(&session)?, session, units, running, brk }))
+    }
+
+    /// The units counted as one of session `id`, a running one as if it ended now, how many of
+    /// them have ended, and the seconds of ended units that belong to it.
+    fn units_in(&self, id: Id) -> Result<(usize, usize, i64)> {
+        let (mut all, mut ended, mut secs) = (0, 0, 0);
+        let spans = self.store.spans_of(id)?;
+        let Some(first) = spans.first() else { return Ok((0, 0, 0)) };
+        let last = spans.iter().map(|s| s.ended_at.unwrap_or(self.now())).max().unwrap_or(first.started_at);
+        let t = self.timeline(first.started_at, last)?;
+        for u in &t.units {
+            let own = usize::from(t.counted(u) == Some(id));
+            all += own;
+            if !u.is_running() {
+                ended += own;
+                secs += t.share(u, id);
             }
-            _ => None,
-        };
-        let (units, focus, pauses) = self.units_and_owners(session.started_at, now)?;
-        let min = self.min_unit_secs()?;
-        let own = units.iter().filter(|u| counted_owner(u, &focus, &pauses, now, min).is_some_and(|o| o.id == session.id)).count();
-        let agent = self.agent_of(&session)?;
-        Ok(Some(FocusView { session, agent, units: own, running, brk }))
+        }
+        Ok((all, ended, secs))
+    }
+
+    /// Of `sessions`, ended with a result, those that count a background unit
+    /// (@domain/bu-count).
+    fn background_units(&self, sessions: Vec<Session>) -> Result<Vec<Session>> {
+        let mut out = Vec::new();
+        for s in sessions {
+            if self.units_in(s.id)?.0 == 0 {
+                out.push(s);
+            }
+        }
+        Ok(out)
     }
 
     pub fn background(&self) -> Result<Vec<SessionView>> {
+        let focus = self.store.focus()?.map(|f| f.session);
         self.store
-            .active_background()?
+            .active_sessions()?
             .into_iter()
+            .filter(|s| Some(s.id) != focus)
             .map(|session| Ok(SessionView { agent: self.agent_of(&session)?, session }))
             .collect()
     }
 
-    /// @status/status-today: every known domain (@domain/known-domain), by name, then no
-    /// domain when a unit counts there today or an active session is there. A focus unit
-    /// counts once it has ended, for the day it started on, in the domain of the focus session
-    /// it counts as one of (@domain/unit-count); a background session's result counts on the
-    /// day it was recorded (@domain/bu-count).
-    pub fn today_by_domain(&self) -> Result<Vec<DomainDay>> {
-        let h = self.day_start()?;
-        let now = self.now();
-        let day = self.today()?;
-        let end = day.end(self.clock(), h);
-        let key_day = day.key();
-        let strategies: BTreeMap<String, Strategy> = self.store.strategies()?.into_iter().collect();
-        let defaults: BTreeMap<String, u32> = self.store.targets()?.into_iter().collect();
-        let day_targets: BTreeMap<String, u32> = self.store.day_targets(&key_day)?.into_iter().collect();
-        let mut known: BTreeSet<String> = BTreeSet::new();
-        known.extend(strategies.keys().cloned());
-        known.extend(defaults.keys().cloned());
-        known.extend(day_targets.keys().cloned());
-        known.extend(self.store.projects()?.into_iter().filter_map(|(_, d)| d));
-        known.extend(self.store.session_domains()?);
+    /// Every known domain (@domain/known-domain), by name, then no domain when something counts
+    /// there today or an active session is there (@status/status-json, @status/status-domain).
+    fn domains(&self) -> Result<Vec<DomainDay>> {
+        let today = self.today()?;
+        let end = today.end(self.clock(), self.day_start()?);
+        let strategies = self.strategies()?;
+        let sessions: BTreeMap<Id, Session> = self.store.sessions()?.into_iter().map(|s| (s.id, s)).collect();
 
-        // Per domain: (focus session's start, id) -> its units that count today.
-        let mut groups: BTreeMap<Option<String>, BTreeMap<(Ts, Id), u32>> = BTreeMap::new();
-        let (units, focus, pauses) = self.units_and_owners(day.start, now.min(end))?;
-        let min = self.min_unit_secs()?;
-        for u in units.iter().filter(|u| !u.is_running() && u.started_at >= day.start && u.started_at < end) {
-            if let Some(o) = counted_owner(u, &focus, &pauses, now, min) {
-                *groups.entry(o.domain.clone()).or_default().entry((o.started_at, o.id)).or_default() += 1;
+        // Per domain: its units and background units of today, and the latest moment one counted at.
+        let mut by: BTreeMap<Option<String>, (u32, u32, Option<Ts>)> = BTreeMap::new();
+        let mut count = |s: &Session, at: Ts, background: bool| {
+            let e = by.entry(s.domain.clone()).or_default();
+            if at >= today.start && at < end {
+                *(if background { &mut e.1 } else { &mut e.0 }) += 1;
             }
-        }
-        let mut none_active = false;
-        if let Some(a) = self.store.active_focus()? {
-            none_active |= a.domain.is_none();
-            groups.entry(a.domain.clone()).or_default().entry((a.started_at, a.id)).or_default();
-        }
-        none_active |= self.store.active_background()?.iter().any(|b| b.domain.is_none());
-        let mut background: BTreeMap<Option<String>, u32> = BTreeMap::new();
-        for s in self.store.results_between(day.start, end)? {
-            *background.entry(s.domain).or_default() += 1;
-        }
-        let last: BTreeMap<Option<String>, Ts> = self.store.last_counts(min)?.into_iter().collect();
-        let row = |domain: Option<String>| -> DomainDay {
-            let sessions: Vec<u32> = groups.get(&domain).map(|g| g.values().copied().collect()).unwrap_or_default();
-            let strategy = domain.as_ref().map(|d| strategies.get(d).copied().unwrap_or_default());
-            let target = match (&domain, strategy) {
-                (Some(d), Some(Strategy::Daily)) => day_targets.get(d).or_else(|| defaults.get(d)).copied(),
-                _ => None,
-            };
-            let last_day = last.get(&domain).map(|t| Day::of(self.clock(), *t, h).date);
-            DomainDay {
-                done: sessions.iter().sum(),
-                sessions,
-                background: background.get(&domain).copied().unwrap_or(0),
-                strategy,
-                target,
-                last_day,
-                domain,
-            }
+            e.2 = e.2.max(Some(at));
         };
-        let mut rows: Vec<DomainDay> = known.into_iter().map(|d| row(Some(d))).collect();
-        if none_active || groups.get(&None).is_some_and(|g| g.values().any(|n| *n > 0)) || background.contains_key(&None) {
-            rows.push(row(None));
+        let t = self.timeline(Ts::MIN, Ts::MAX - 1)?;
+        let mut with_units: BTreeSet<Id> = BTreeSet::new();
+        for u in &t.units {
+            let Some(s) = t.counted(u).and_then(|id| sessions.get(&id)) else { continue };
+            with_units.insert(s.id);
+            if !u.is_running() {
+                count(s, u.started_at, false);
+            }
         }
-        Ok(rows)
+        for s in sessions.values().filter(|s| !s.is_active() && s.result.is_some() && !with_units.contains(&s.id)) {
+            if let Some(at) = s.result_at {
+                count(s, at, true);
+            }
+        }
+
+        let mut known: BTreeSet<String> = strategies.keys().cloned().collect();
+        known.extend(self.store.projects()?.into_iter().filter_map(|(_, d)| d));
+        known.extend(sessions.values().filter_map(|s| s.domain.clone()));
+        let none_now = by.get(&None).is_some_and(|(u, b, _)| u + b > 0) || sessions.values().any(|s| s.is_active() && s.domain.is_none());
+        let h = self.day_start()?;
+        Ok(known
+            .into_iter()
+            .map(Some)
+            .chain(none_now.then_some(None))
+            .map(|domain| {
+                let (units, background, last) = by.get(&domain).copied().unwrap_or_default();
+                DomainDay {
+                    strategy: domain.as_ref().map(|d| strategies.get(d).copied().unwrap_or_default()),
+                    units,
+                    background,
+                    last_day: last.map(|t| Day::of(self.clock(), t, h).date),
+                    domain,
+                }
+            })
+            .collect())
     }
 
     pub fn status(&self) -> Result<StatusView> {
         Ok(StatusView {
             focus: self.focus()?,
             background: self.background()?,
-            today: self.today_by_domain()?,
+            day: self.day_view(&self.today()?)?,
+            domains: self.domains()?,
             awaiting_result: self.store.awaiting_results()?,
             quiet_until: self.quiet_until()?,
         })
@@ -889,7 +1291,6 @@ impl<S: Store> Service<S> {
         });
         let v = json!({
             "id": s.id,
-            "parent": s.parent,
             "goal": s.goal,
             "domain": s.domain,
             "project": s.project,
@@ -904,7 +1305,8 @@ impl<S: Store> Service<S> {
         }
     }
 
-    /// @status/status-json, @status/status-focus, @status/status-session, @status/status-today
+    /// @status/status-json, @status/status-focus, @status/status-session, @status/status-day,
+    /// @status/status-domain
     pub fn status_json(&self) -> Result<Value> {
         let st = self.status()?;
         let focus = st.focus.as_ref().map(|f| {
@@ -935,17 +1337,15 @@ impl<S: Store> Service<S> {
             Value::Object(m)
         });
         let background: Vec<Value> = st.background.iter().map(|b| Value::Object(self.session_json(&b.session, &b.agent))).collect();
-        let today: Vec<Value> = st
-            .today
+        let domains: Vec<Value> = st
+            .domains
             .iter()
             .map(|d| {
                 json!({
                     "domain": d.domain,
                     "strategy": d.strategy.map(Strategy::name),
-                    "done": d.done,
-                    "sessions": d.sessions,
+                    "units": d.units,
                     "background": d.background,
-                    "target": d.target,
                     "last_day": d.last_day.map(|d| d.format("%Y-%m-%d").to_string()),
                 })
             })
@@ -954,7 +1354,8 @@ impl<S: Store> Service<S> {
         Ok(json!({
             "focus": focus,
             "background": background,
-            "today": today,
+            "day": {"target": st.day.target, "count": st.day.count, "done": st.day.done()},
+            "domains": domains,
             "awaiting_result": awaiting,
             "quiet_until": st.quiet_until.map(|t| rfc3339(self.clock(), t)),
         }))
@@ -970,19 +1371,9 @@ impl<S: Store> Service<S> {
             if !(until > start || s.started_at >= start) || s.started_at > now {
                 continue;
             }
-            let (mut units, mut secs) = (0, 0);
-            if s.kind == Kind::Focus {
-                let (us, focus, pauses) = self.units_and_owners(s.started_at, until)?;
-                let min = self.min_unit_secs()?;
-                for u in us.iter().filter(|u| !u.is_running()) {
-                    secs += u.within(&s, &pauses, now);
-                    units += usize::from(counted_owner(u, &focus, &pauses, now, min).is_some_and(|o| o.id == s.id));
-                }
-            }
+            let (_, units, secs) = self.units_in(s.id)?;
             out.push(json!({
                 "id": s.id,
-                "kind": s.kind.name(),
-                "parent": s.parent,
                 "start": rfc3339(self.clock(), s.started_at),
                 "end": s.ended_at.map(|t| rfc3339(self.clock(), t)),
                 "domain": s.domain,
@@ -1004,26 +1395,27 @@ impl<S: Store> Service<S> {
     /// @report/time-report
     pub fn time_json(&self, from: &str, to: &str) -> Result<Value> {
         let (start, end) = self.day_range(from, to)?;
-        let now = self.now();
         // Per project: the project, its seconds, its background units and its tasks; no project last.
         let mut by: BTreeMap<Key, (Option<String>, i64, u32, Tasks)> = BTreeMap::new();
-        let (units, focus, pauses) = self.units_and_owners(start, end)?;
-        for u in units.iter().filter(|u| !u.is_running() && u.started_at >= start && u.started_at < end) {
-            let own = owner(u, &focus, &pauses, now).map(|o| o.id);
-            for s in &focus {
-                let len = u.within(s, &pauses, now);
-                if len == 0 && own != Some(s.id) {
-                    continue;
+        let mut add = |s: &Session, secs: i64, background: u32| {
+            let p = by.entry(key(&s.project)).or_insert_with(|| (s.project.clone(), 0, 0, BTreeMap::new()));
+            p.1 += secs;
+            p.2 += background;
+            let t = p.3.entry(key(&s.task)).or_insert_with(|| (s.task.clone(), 0, 0));
+            t.1 += secs;
+            t.2 += background;
+        };
+        let sessions: BTreeMap<Id, Session> = self.store.sessions()?.into_iter().map(|s| (s.id, s)).collect();
+        let t = self.timeline(start, end)?;
+        for u in t.units.iter().filter(|u| !u.is_running() && u.started_at >= start && u.started_at < end) {
+            for (i, (id, secs)) in t.shares(u).into_iter().enumerate() {
+                if let Some(s) = sessions.get(&id).filter(|_| secs > 0 || i == 0) {
+                    add(s, secs, 0);
                 }
-                let p = by.entry(key(&s.project)).or_insert_with(|| (s.project.clone(), 0, 0, BTreeMap::new()));
-                p.1 += len;
-                p.3.entry(key(&s.task)).or_insert_with(|| (s.task.clone(), 0, 0)).1 += len;
             }
         }
-        for s in self.store.results_between(start, end)? {
-            let p = by.entry(key(&s.project)).or_insert_with(|| (s.project.clone(), 0, 0, BTreeMap::new()));
-            p.2 += 1;
-            p.3.entry(key(&s.task)).or_insert_with(|| (s.task.clone(), 0, 0)).2 += 1;
+        for s in self.background_units(self.store.results_between(start, end)?)? {
+            add(&s, 0, 1);
         }
         let out: Vec<Value> = by
             .into_values()
@@ -1036,75 +1428,5 @@ impl<S: Store> Service<S> {
             })
             .collect();
         Ok(Value::Array(out))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn s(id: Id, start: Ts, end: Option<Ts>) -> Session {
-        Session {
-            id,
-            kind: Kind::Focus,
-            parent: None,
-            domain: None,
-            project: None,
-            task: None,
-            folder: None,
-            branch: None,
-            agent_session: None,
-            goal: String::new(),
-            result: None,
-            result_at: None,
-            cancelled: false,
-            started_at: start,
-            ended_at: end,
-        }
-    }
-
-    fn u(start: Ts, end: Option<Ts>) -> Unit {
-        Unit { id: 1, started_at: start, ended_at: end, ..Default::default() }
-    }
-
-    #[test]
-    fn a_unit_is_owned_by_the_session_it_ran_longest_in_the_later_on_a_tie() {
-        let focus = [s(1, 0, Some(100)), s(2, 100, Some(300)), s(3, 300, None)];
-        assert_eq!(owner(&u(50, Some(120)), &focus, &[], 1000).map(|o| o.id), Some(1));
-        assert_eq!(owner(&u(80, Some(130)), &focus, &[], 1000).map(|o| o.id), Some(2));
-        assert_eq!(owner(&u(50, Some(150)), &focus, &[], 1000).map(|o| o.id), Some(2), "50 and 50: the later");
-        assert_eq!(owner(&u(290, None), &focus, &[], 400).map(|o| o.id), Some(3), "running: to the present");
-        assert_eq!(owner(&u(100, Some(100)), &focus, &[], 1000).map(|o| o.id), Some(2), "no length: the later it touches");
-        assert_eq!(u(50, Some(150)).within(&focus[0], &[], 1000), 50);
-        assert_eq!(u(290, None).within(&focus[2], &[], 400), 100);
-    }
-
-    fn p(start: Ts, end: Option<Ts>) -> Pause {
-        Pause { id: 1, started_at: start, ended_at: end }
-    }
-
-    #[test]
-    fn a_pause_is_no_moment_of_the_unit() {
-        // Paused from 60 to 90, and again from 130 to the present.
-        let pauses = [p(60, Some(90)), p(130, None)];
-        assert_eq!(u(0, None).length(&pauses, 150), 150 - 30 - 20);
-        assert_eq!(u(0, Some(120)).length(&pauses, 150), 90);
-        assert_eq!(paused_within(&pauses, 70, 140, 150), 20 + 10);
-        // 60 of the unit's moments in session 1 (0..80 less 60..80), 30 in session 2 (80..120 less 80..90).
-        let focus = [s(1, 0, Some(80)), s(2, 80, None)];
-        assert_eq!(u(0, Some(120)).within(&focus[0], &pauses, 150), 60);
-        assert_eq!(u(0, Some(120)).within(&focus[1], &pauses, 150), 30);
-        assert_eq!(owner(&u(0, Some(120)), &focus, &pauses, 150).map(|o| o.id), Some(1));
-        // Paused from 10 to 70 instead: 20 in session 1 against 40 in session 2.
-        assert_eq!(owner(&u(0, Some(120)), &focus, &[p(10, Some(70))], 150).map(|o| o.id), Some(2));
-    }
-
-    #[test]
-    fn agent_template_keys() {
-        assert_eq!(keys::template("agent.claude.open"), Some(("claude", true)));
-        assert_eq!(keys::template("agent.my.kind.resume"), Some(("my.kind", false)));
-        assert_eq!(keys::template("agent..open"), None);
-        assert_eq!(keys::template("agent.claude.other"), None);
-        assert_eq!(keys::template("agent"), None);
     }
 }

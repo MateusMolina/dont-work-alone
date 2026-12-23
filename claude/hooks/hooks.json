@@ -5,7 +5,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/session-start.sh\"",
+            "command": "dwa hook SessionStart 2>/dev/null || true",
             "timeout": 10
           }
         ]
@@ -16,7 +16,29 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/prompt.sh\"",
+            "command": "dwa hook UserPromptSubmit 2>/dev/null || true",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "dwa hook PostToolUse 2>/dev/null || true",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PermissionRequest": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "dwa hook PermissionRequest 2>/dev/null || true",
             "timeout": 10
           }
         ]
@@ -27,19 +49,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/report-state.sh\" waiting",
-            "timeout": 5
-          }
-        ]
-      }
-    ],
-    "PermissionRequest": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/report-state.sh\" waiting",
-            "timeout": 5
+            "command": "dwa hook Stop 2>/dev/null || true",
+            "timeout": 10
           }
         ]
       }
@@ -49,8 +60,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/report-state.sh\" closed",
-            "timeout": 5
+            "command": "dwa hook SessionEnd 2>/dev/null || true",
+            "timeout": 10
           }
         ]
       }
