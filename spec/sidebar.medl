@@ -61,6 +61,7 @@ The first @agent the @person opens brings the @sidebar with it, so there is no c
     When a running @focus-unit becomes @due while the @sidebar is shown and dwa is not @quiet, dwa MUST give one @alert for it, however many panes the @sidebar has.
 
 Until a @break is @over nothing asks for the @person's attention, so the @background-session|pl are not shown (@uc-body); once the @session that had the @focus has ended they are, so the @person can choose the next one.
+What the keys act on is the selected @tile, which is not the @session that has the @focus; so the selection is gone when the @person leaves, and begins where they are when they come back.
 
 ## Keys
 [#keys]
@@ -70,6 +71,9 @@ Until a @break is @over nothing asks for the @person's attention, so the @backgr
 
 [:req [#sidebar-select]]
     In the @sidebar, `↓` and `j` MUST select the next @tile and `↑` and `k` the one before.
+
+[:req [#sidebar-selected]]
+    Each time a pane of the @sidebar becomes the active one, while it asks nothing, it MUST select the shown @tile of the @session whose @agent-session has its @mark on a pane of the same window, that of the pane active last when there are several, or without one the first shown @tile, if any; and it MUST show which @tile is selected while, and only while, it is the active pane.
 
 [:req [#sidebar-tile-keys]]
     In the @sidebar, for the @session of the selected @tile, `Enter` MUST go to it (`dwa go`) and make the pane that has its @mark the active one, `f` give it the @focus (`dwa focus`), `g` ask for its @goal, offering the one it has, and record it (`dwa goal`), and `x` ask for a @result and end it (`dwa end`), with none when the answer is empty.
