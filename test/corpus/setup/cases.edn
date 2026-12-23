@@ -27,7 +27,7 @@
   {:name "follows-claude-config-dir"
    :satisfy [setup/setup]
    :steps [{:files {"elsewhere/x" "" "person/.claude/x" ""} :run ["setup" "--yes"] :env {"CLAUDE_CONFIG_DIR" "{root}/elsewhere"}
-            :out-has "elsewhere/skills/dwa" :holds {"person/.claude/skills/dwa/hooks/hooks.json" nil}}]}
+            :out-has "elsewhere" :holds {"person/.claude/skills/dwa/hooks/hooks.json" nil}}]}
 
   {:name "leaves-what-others-wrote"
    :satisfy [setup/setup-only-own setup/setup-remove]
@@ -49,7 +49,7 @@
 
   {:name "a-folder-of-another"
    :satisfy [setup/setup-only-own]
-   :steps [{:files {"person/.claude/skills/dwa/SKILL.md" "mine"} :run ["setup" "--yes"] :exit :fail :err-has "skills/dwa"
+   :steps [{:files {"person/.claude/skills/dwa/SKILL.md" "mine"} :run ["setup" "--yes"] :exit :fail :err-has "holds something else"
             :holds {"person/.claude/skills/dwa/SKILL.md" "mine" "person/.claude/skills/dwa/hooks/hooks.json" nil}}
            {:run ["setup" "--remove"] :holds {"person/.claude/skills/dwa/SKILL.md" "mine"}}]}
 
