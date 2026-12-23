@@ -165,6 +165,12 @@ Known before, not collected here: the selection bar only while the sidebar is ac
 - **Known:** the outer sidebar follows within about 4 s. An outer tmux without dwa counts nothing. When ssh is started by a script, tmux may name the shell instead of ssh, and the window stays with its folder. With sync set up on both, the clock there is not stopped, which is for (3).
 - **Tooling:** `mock.sh server` adds a window `ssh` that stands for such a machine; `mock.sh other` an agent in another tmux session.
 
+## 23. The specification becomes one page
+- **Said:** "I am even wondering whether we even need the specification folder."; "it is a test project. But indeed, with a mock and an agent in a tight loop, we covered way more ground."; of one page in medl with cases to predict: "that is fine with me. Let us try it. So we can actually build it all in this branch and merge in main."
+- **Settled:** spec/ gives way to `model/model.medl`: the words, the rules each with a case, and what cannot be seen. Written after the mock, from what survived. Mateus predicts the results before the build; `model/answers.md` holds what was meant, committed before that. A case predicted otherwise means a rule that is unclear, wrong or not needed.
+- **Then:** the real build on this branch, a review by an agent that did not write it, spec/ and its tooling removed once what routing and sync need from it is carried over, merge into main. Pushing main publishes a release and needs the sync repository and the other machines emptied: ask first.
+- **New on the page, not yet agreed:** time counts only while the sidebar is shown (r-hidden); the first prompt after the meant length ends a break too (r-break-end).
+
 ## Handover from the orchestrating session (2026-12-23)
 It has wrapped up; the redesign stays here, with Mateus. This file is the list from now on, no longer the copy in its scratchpad. What it passed on:
 - `main` is at ac3817c (part 4, agy waiting, git access in worktrees); `ui/feedback` started from 740f0c7 and lacks it. Merged on 2026-12-23, with Mateus's yes.
