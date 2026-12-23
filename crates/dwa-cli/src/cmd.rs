@@ -346,8 +346,9 @@ pub fn run(svc: &Svc, cmd: Cmd) -> Result<()> {
                 for k in keys::USER {
                     println!("{k} = {} (default {})", svc.setting(k)?, keys::default_of(k).unwrap_or("-"));
                 }
-                let k = keys::resume_key(keys::CLAUDE);
-                println!("{k} = {} (default {})", svc.setting(&k)?, keys::default_of(&k).unwrap_or("-"));
+                for k in [keys::CLAUDE, keys::AGY].map(keys::resume_key) {
+                    println!("{k} = {} (default {})", svc.setting(&k)?, keys::default_of(&k).unwrap_or("-"));
+                }
             }
             ConfigCmd::Set { key, value } => {
                 svc.set_setting(&key, Some(&value))?;

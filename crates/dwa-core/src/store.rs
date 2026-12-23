@@ -114,6 +114,11 @@ pub trait Store {
     fn setting(&self, key: &str) -> Result<Option<String>>;
     fn set_setting(&self, key: &str, value: Option<&str>) -> Result<()>;
 
+    /// The programs of agents that this machine recorded, the one seen last at the end.
+    fn programs(&self) -> Result<Vec<Program>>;
+    fn put_program(&self, p: &Program) -> Result<()>;
+    fn remove_program(&self, agent: &str) -> Result<()>;
+
     /// A digest of the state but its runs, which no revertible action changes.
     fn fingerprint(&self) -> Result<i64>;
     /// This machine's record of its latest revertible action, kept beside the state and not in

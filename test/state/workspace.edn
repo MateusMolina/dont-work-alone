@@ -7,7 +7,7 @@
          ["spec/workspace.medl" :agent-session] "sha256:11ebf47cb3803bff8b80e4d498bc8e548f4aed72568e8f7e4d99fe6f78d2367c"}}
 
  ["spec/workspace.medl" :agent-kind-default]
- {:digest "sha256:8004deea01ed6a3c99c95194c7f24d493b26e3696a2803d0f6f3875d0e6cb870"
+ {:digest "sha256:0fca272d05db9b3da04d3d7c266ffe487263eed77718c55dcdebf0dea793de68"
   :deps {["spec/dwa.medl" :person] "sha256:7a419209a4dcb2f46b2174d4cf26a0986f2a46bef23814733caa0c1a1d124b8a"
          ["spec/workspace.medl" :agent-kind] "sha256:01ed749ba78caa5acea95ca287e4e3bc48b95edc86bf16e15debc7867aa4a762"}}
 

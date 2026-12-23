@@ -1,7 +1,7 @@
 {["spec/agent.medl" :agent-ask-goal]
  {:digest "sha256:061a2d1daf10fd4817620040bae76293e437ca15bdc5108c644118d31b012736"
   :deps {["spec/agent.medl" :agent] "sha256:e689b3e4992632204aafac67501a7a1f41f9c49e8f00234417a936e5614a7c88"
-         ["spec/agent.medl" :told] "sha256:cd3ee17cd585d4f8b58a24338809531550bdbf1b410786324ca814ce6e499626"
+         ["spec/agent.medl" :told] "sha256:56ca8a11514a2b50566104f7a68469892ca2ad9ce1879d6250bba5ad77c0c4e1"
          ["spec/dwa.medl" :person] "sha256:7a419209a4dcb2f46b2174d4cf26a0986f2a46bef23814733caa0c1a1d124b8a"
          ["spec/session.medl" :focus] "sha256:d249e1ef6c73eaabe83b648cad32cda2ba03d3f372f7e3aac698c35d5690acf0"
          ["spec/session.medl" :goal] "sha256:14ca186234ecf0927fcfb8239972381faf355603138ba7e2041dacf85c0ab20e"
@@ -17,7 +17,7 @@
  ["spec/agent.medl" :agent-day-done]
  {:digest "sha256:d0ef1a0e4b4f86474e330020129c94e87f9f1a73a05d80b663240da68e81eda0"
   :deps {["spec/agent.medl" :agent] "sha256:e689b3e4992632204aafac67501a7a1f41f9c49e8f00234417a936e5614a7c88"
-         ["spec/agent.medl" :told] "sha256:cd3ee17cd585d4f8b58a24338809531550bdbf1b410786324ca814ce6e499626"
+         ["spec/agent.medl" :told] "sha256:56ca8a11514a2b50566104f7a68469892ca2ad9ce1879d6250bba5ad77c0c4e1"
          ["spec/domain.medl" :day-done] "sha256:0581f2fdd90d3c7a145591c6a79f3cbec15b0677066f4bea0a9889262ec8d9e4"
          ["spec/domain.medl" :day-done-said] "sha256:290fa3beacbdf029a4ccd4073751fdcd62d972db3cb56c1794294ca1cde95be4"
          ["spec/domain.medl" :target] "sha256:f0f2e17183def90fb9daae4834fe0e2c49af80272fba4ce2438d1e3355779abd"
@@ -63,4 +63,31 @@
  ["spec/agent.medl" :agent-told-only]
  {:digest "sha256:fa9adaf179c7853e47979c73eef7fd406abd4b974d6c040f6e24bf5f79740aef"
   :deps {["spec/route.medl" :agent-start] "sha256:038cd15157b927c62301e0094031fa9ed2539a6d9628d4c1d54830d0c4e9fc0e"
-         ["spec/route.medl" :start-routed] "sha256:899cc36bd36d7c68be37382ca24d4ebd196c49a7e45d784d6885e5584789fbce"}}}
+         ["spec/route.medl" :start-routed] "sha256:899cc36bd36d7c68be37382ca24d4ebd196c49a7e45d784d6885e5584789fbce"}}
+
+ ["spec/agent.medl" :agy-closed]
+ {:digest "sha256:2e6b17a9f242e228f8cc4686de154ac21978600c113b9f9a4e3f58a99c7377c1"
+  :deps {["spec/agent.medl" :hook-event] "sha256:566b9a53fab8a1e57e3ee05ab8b3adf9bea3b40a99f95ea1e6fd4c5f98b1a7a9"
+         ["spec/dwa.medl" :person] "sha256:7a419209a4dcb2f46b2174d4cf26a0986f2a46bef23814733caa0c1a1d124b8a"
+         ["spec/sidebar.medl" :sidebar] "sha256:64ca781c771657e2c168a555560c0d1d826cde1831ec270ce726478e08f530d5"
+         ["spec/sync.medl" :machine] "sha256:cd57d508e7e2b64166defee1c7f6ac113be21d22eba174ef44f58d90e2e61689"
+         ["spec/workspace.medl" :agent-session] "sha256:11ebf47cb3803bff8b80e4d498bc8e548f4aed72568e8f7e4d99fe6f78d2367c"
+         ["spec/workspace.medl" :mark] "sha256:9559911a03dc7ad2b14af8380d41bfce9667803c8d209fa3079a4924bb84dcd8"}}
+
+ ["spec/agent.medl" :agy-orchestrator]
+ {:digest "sha256:c23f802ef4595884f36f2d191dc2e3cd7f6833a7a6e30e8a82f0638842c17972"}
+
+ ["spec/agent.medl" :agy-output]
+ {:digest "sha256:191d224317be071e8c20e61fa7960ec0327357f8d1920dbd8e4b9e82a5cac6a0"
+  :deps {["spec/agent.medl" :agent] "sha256:e689b3e4992632204aafac67501a7a1f41f9c49e8f00234417a936e5614a7c88"
+         ["spec/agent.medl" :told] "sha256:56ca8a11514a2b50566104f7a68469892ca2ad9ce1879d6250bba5ad77c0c4e1"}}
+
+ ["spec/agent.medl" :agy-prompt]
+ {:digest "sha256:55410ebbfe25952375c20bb2e165f37aa60cc05b23124a764a1e7b7e7386b9ee"
+  :deps {["spec/workspace.medl" :agent-session] "sha256:11ebf47cb3803bff8b80e4d498bc8e548f4aed72568e8f7e4d99fe6f78d2367c"}}
+
+ ["spec/agent.medl" :agy-report]
+ {:digest "sha256:169782bd52dc50cd7c8869c144b2c204fe1792bc1eacc500484c9b3db5459038"
+  :deps {["spec/workspace.medl" :agent-kind] "sha256:01ed749ba78caa5acea95ca287e4e3bc48b95edc86bf16e15debc7867aa4a762"
+         ["spec/workspace.medl" :agent-session] "sha256:11ebf47cb3803bff8b80e4d498bc8e548f4aed72568e8f7e4d99fe6f78d2367c"
+         ["spec/workspace.medl" :reporting] "sha256:e6dd2ca6eced00237893bebc46ee097243835b1b4624792338b6826e30b7e260"}}}

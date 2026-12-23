@@ -4,33 +4,126 @@
 //! It runs on every tool call, and the agent waits for it: it reaches no network, and a report
 //! that changes nothing only reads.
 
-use crate::{mux, place, route};
+use crate::{mux, place, programs, route};
 use anyhow::Result;
-use dwa_core::model::AgentState;
+use dwa_core::model::{AgentState, Program};
 use dwa_core::service::{keys, Report};
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::io::{IsTerminal, Read, Write};
 
-/// The event, when this process is `dwa hook <event>`; not for `dwa hook --help`.
-pub fn event() -> Option<String> {
-    let mut args = std::env::args_os().skip(1);
+/// The agent kind and the event, when this process is `dwa hook [--agent <kind>] <event>`; not
+/// for `dwa hook --help`.
+pub fn event() -> Option<(String, String)> {
+    let mut args = std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned());
     if args.next()? != "hook" {
         return None;
     }
-    let event = args.next().unwrap_or_default().to_string_lossy().into_owned();
-    (!matches!(event.as_str(), "--help" | "-h")).then_some(event)
+    let mut agent = keys::CLAUDE.to_string();
+    let mut event = args.next().unwrap_or_default();
+    if event == "--agent" {
+        agent = args.next().unwrap_or_default();
+        event = args.next().unwrap_or_default();
+    }
+    (!matches!(event.as_str(), "--help" | "-h")).then_some((agent, event))
 }
 
-/// @agent/agent-hook-quiet: whatever fails, a panic included, it says nothing and succeeds.
-pub fn run(event: &str) {
+/// @agent/agent-hook-quiet, @agent/agy-output: whatever fails, a panic included, it says
+/// nothing on standard error and succeeds.
+pub fn run(agent: &str, event: &str) {
     std::panic::set_hook(Box::new(|_| {}));
     mux::wait_at_most(std::time::Duration::from_secs(1));
-    if let Ok(Ok(told)) = std::panic::catch_unwind(|| handle(event)) {
-        let mut out = std::io::stdout();
-        for line in told {
-            let _ = writeln!(out, "{line}");
+    let told = std::panic::catch_unwind(|| match agent {
+        keys::CLAUDE => handle(event),
+        keys::AGY => of_agy(event),
+        _ => Ok(Vec::new()),
+    });
+    let mut told = told.ok().and_then(Result::ok).unwrap_or_default();
+    if agent == keys::AGY {
+        told = vec![for_agy(&told).to_string()];
+    }
+    let mut out = std::io::stdout();
+    for line in told {
+        let _ = writeln!(out, "{line}");
+    }
+}
+
+/// What `agy` reads from a hook: steps to put before its next call of the model.
+fn for_agy(told: &[String]) -> Value {
+    if told.is_empty() {
+        return json!({});
+    }
+    let steps: Vec<Value> = told.iter().map(|t| json!({"systemMessage": {"systemMessage": t}})).collect();
+    json!({"injectSteps": steps})
+}
+
+/// Whether `agy` was started with these arguments to answer one prompt and end.
+fn headless(args: &[String]) -> bool {
+    let mut args = args.iter();
+    while let Some(a) = args.next() {
+        let name = a.trim_start_matches('-').split('=').next().unwrap_or_default();
+        match name {
+            _ if !a.starts_with('-') => {}
+            "p" | "print" | "prompt" => return true,
+            // The next one is a prompt of the person's, whatever it starts with.
+            "i" | "prompt-interactive" if !a.contains('=') => drop(args.next()),
+            _ => {}
         }
     }
+    false
+}
+
+/// A short digest, so that what the person writes is kept nowhere.
+fn digest(text: &str) -> String {
+    let h = text.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
+    format!("{h:016x}")
+}
+
+/// The hooks of `agy` (@agent/agy).
+fn of_agy(event: &str) -> Result<Vec<String>> {
+    if !matches!(event, "SessionStart" | "PreInvocation" | "Stop") || std::io::stdin().is_terminal() {
+        return Ok(Vec::new());
+    }
+    let input = input()?;
+    let text = |key: &str| input[key].as_str().map(str::trim).filter(|v| !v.is_empty());
+    let Some(id) = text("conversationId") else { return Ok(Vec::new()) };
+    // @agent/agy-orchestrator
+    let program = programs::above(keys::AGY);
+    if text("rootConversationId").is_some_and(|root| root != id) || program.as_ref().is_some_and(|p| headless(&p.args)) {
+        return Ok(Vec::new());
+    }
+    let svc = programs::open()?;
+    let was = svc.programs()?;
+    // @agent/agy-prompt
+    let before = was.iter().find(|p| p.agent == id);
+    let mut prompt = before.map(|p| p.prompt.clone()).unwrap_or_default();
+    let mut prompted = false;
+    if event == "PreInvocation" {
+        let now = digest(input["lastUserInput"].as_str().unwrap_or_default());
+        prompted = now != prompt || svc.agent(id)?.is_none_or(|a| a.state != AgentState::Working);
+        prompt = now;
+    }
+    // @agent/agy-closed
+    if let Some(p) = &program {
+        for other in was.iter().filter(|o| o.agent != id && (o.pid, o.started) == (p.pid, p.started)) {
+            programs::close(&svc, other, crate::sidebar::watched())?;
+        }
+        let in_pane = mux::env_nonempty("TMUX_PANE").is_some();
+        svc.put_program(&Program { agent: id.into(), pid: p.pid, started: p.started, prompt, seen_at: svc.now(), in_pane })?;
+    }
+    // @agent/agy-report
+    let (state, open) = match event {
+        "SessionStart" => (AgentState::Done, true),
+        "PreInvocation" => (AgentState::Working, true),
+        _ if input["fullyIdle"] == true => (AgentState::Done, false),
+        _ => return Ok(Vec::new()),
+    };
+    let open = if open && svc.session_of(id)?.is_none() { Some(place::opening(text("cwd").map(str::to_string))?) } else { None };
+    let told = svc.report(Report { agent: id, kind: keys::AGY, state, open, prompt: prompted })?;
+    mux::mark_current_pane(id, false);
+    if event == "SessionStart" {
+        crate::sidebar::auto();
+    }
+    Ok(told)
 }
 
 /// @agent/agent-orchestrator: whether the person opened this agent in a terminal, not a
@@ -80,7 +173,7 @@ fn handle(event: &str) -> Result<Vec<String>> {
         return Ok(Vec::new());
     }
 
-    let svc = crate::open()?;
+    let svc = programs::open()?;
     if cleared {
         if let Some(old) = mux::current_mark() {
             svc.cleared(&old, id)?;
@@ -98,4 +191,20 @@ fn handle(event: &str) -> Result<Vec<String>> {
         crate::sidebar::auto();
     }
     Ok(told)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_agy_that_answers_one_prompt() {
+        let of = |args: &[&str]| headless(&args.iter().map(|a| a.to_string()).collect::<Vec<_>>());
+        for args in [&["-p", "hi"][..], &["--model", "m", "--print", "hi"], &["--prompt=hi"], &["-p=hi"]] {
+            assert!(of(args), "{args:?}");
+        }
+        for args in [&[][..], &["-i", "hi"], &["-i", "-p is a flag"], &["-i", "--print"], &["--print-timeout", "5s"], &["-c"], &["p"]] {
+            assert!(!of(args), "{args:?}");
+        }
+    }
 }

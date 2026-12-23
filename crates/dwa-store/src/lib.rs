@@ -308,7 +308,10 @@ pub const SESSION_ID_REFS: &[(&str, &str)] = &[("focus", "session"), ("run", "se
 
 /// This machine's record of its latest revertible action, in the attached `local` database,
 /// which sync never carries (@session/revert). The table versions before 8 kept is dropped.
+/// The programs of agents are this machine's too (@agent/agy-closed).
 const LOCAL_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS local.action (id INTEGER PRIMARY KEY CHECK (id = 1), record TEXT NOT NULL); \
+    CREATE TABLE IF NOT EXISTS local.program (agent TEXT PRIMARY KEY, pid INTEGER NOT NULL, started INTEGER NOT NULL, \
+    prompt TEXT NOT NULL, seen_at INTEGER NOT NULL, in_pane INTEGER NOT NULL); \
     DROP TABLE IF EXISTS local.revert;";
 
 /// The state as the fingerprint reads it: all but whether the person was alerted of a unit,
@@ -346,6 +349,7 @@ const SPAN_COLS: &str = "id, session, started_at, ended_at, day_done";
 const UNIT_COLS: &str = "id, started_at, ended_at, extension, break_extension, alerted";
 const PAUSE_COLS: &str = "id, started_at, ended_at";
 const AGENT_COLS: &str = "id, kind, folder, state, since, machine, prompted_at";
+const PROGRAM_COLS: &str = "agent, pid, started, prompt, seen_at, in_pane";
 const RUN_COLS: &str = "id, at, session, kind, answer, tier, model, runner, pool, tokens, outcome, asked";
 const RUN_AGENT_COLS: &str = "id, run, start, agent, model, tokens, started_at, ended_at, continued";
 
@@ -402,6 +406,10 @@ fn agent_row(r: &Row) -> rusqlite::Result<AgentSession> {
         machine: r.get(5)?,
         prompted_at: r.get(6)?,
     })
+}
+
+fn program_row(r: &Row) -> rusqlite::Result<Program> {
+    Ok(Program { agent: r.get(0)?, pid: r.get(1)?, started: r.get(2)?, prompt: r.get(3)?, seen_at: r.get(4)?, in_pane: r.get(5)? })
 }
 
 fn run_row(r: &Row) -> rusqlite::Result<Run> {
@@ -848,6 +856,18 @@ impl Store for SqliteStore {
     }
 
     /// FNV-1a over the state: stable across builds.
+    fn programs(&self) -> Result<Vec<Program>> {
+        self.rows(PROGRAM_COLS, "local.program", "ORDER BY seen_at, agent", [], program_row)
+    }
+
+    fn put_program(&self, p: &Program) -> Result<()> {
+        self.put("local.program", PROGRAM_COLS, params![p.agent, p.pid, p.started, p.prompt, p.seen_at, p.in_pane])
+    }
+
+    fn remove_program(&self, agent: &str) -> Result<()> {
+        self.run("DELETE FROM local.program WHERE agent = ?1", [agent])
+    }
+
     fn fingerprint(&self) -> Result<i64> {
         let mut h: u64 = 0xcbf2_9ce4_8422_2325;
         let mut eat = |b: &[u8]| {

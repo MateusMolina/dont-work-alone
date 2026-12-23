@@ -172,6 +172,22 @@ pub struct AgentSession {
     pub prompted_at: Option<Ts>,
 }
 
+/// The process that runs an agent which does not say when it ends (@agent/agy-closed): a
+/// record of this machine, and no part of the state.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Program {
+    /// Its agent session.
+    pub agent: String,
+    pub pid: i64,
+    pub started: i64,
+    /// A digest of the person's latest prompt (@agent/agy-prompt).
+    pub prompt: String,
+    /// When it last ran a hook.
+    pub seen_at: Ts,
+    /// Whether it runs in a pane of the multiplexer.
+    pub in_pane: bool,
+}
+
 /// Whether the focus units of a domain count towards the target (@domain/strategy).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Strategy {

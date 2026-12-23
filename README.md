@@ -65,7 +65,7 @@ dwa delete 1           # remove an ended session and its units (dwa revert bring
   anywhere, `--domain ""` for none). `dwa projects` lists them. `dwa strategy guitar free` keeps a
   domain's units out of the target.
 - `dwa config set agent.<kind>.resume <template>` sets how `dwa go` resumes an agent of that kind
-  (`{id}`; `claude --resume {id}` by default). `dwa agent working|waiting|done|closed
+  (`{id}`; by default `claude --resume {id}` and `agy --conversation {id}`). `dwa agent working|waiting|done|closed
   --agent-session <id> [--open]` is what the hooks of another agent run to report to dwa.
 - `dwa quiet 90` keeps dwa from alerting for 90 minutes; `dwa quiet off` ends it.
 - `dwa sessions --from 2026-12-01 --to 2026-12-07` lists sessions with their goals, results,

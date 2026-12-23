@@ -8,6 +8,7 @@ use crate::timeline::{due_at, one_attention, trim, Timeline};
 use crate::{Error, Result};
 use chrono::NaiveDate;
 use serde_json::{json, Value};
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Setting keys (`dwa config set <key> <value>`).
@@ -26,8 +27,9 @@ pub mod keys {
     pub const TARGET: &str = "target";
     /// The settings that hold a whole number.
     pub const USER: &[&str] = &[DUE_LENGTH, BREAK_LENGTH, MIN_UNIT_LENGTH, DAY_START];
-    /// The agent kind dwa knows until the person sets others (@workspace/agent-kind-default).
+    /// The agent kinds dwa knows until the person sets others (@workspace/agent-kind-default).
     pub const CLAUDE: &str = "claude";
+    pub const AGY: &str = "agy";
 
     /// @dwa/setting-defaults, @domain/target-default, @workspace/agent-kind-default
     pub fn default_of(key: &str) -> Option<&'static str> {
@@ -38,6 +40,7 @@ pub mod keys {
             DAY_START => Some("4"),
             TARGET => Some("8"),
             "agent.claude.resume" => Some("claude --resume {id}"),
+            "agent.agy.resume" => Some("agy --conversation {id}"),
             _ => None,
         }
     }
@@ -203,6 +206,8 @@ pub struct StatusView {
 pub struct Service<S: Store> {
     store: S,
     clock: Box<dyn Clock>,
+    /// The moment at which something happened that is recorded only now.
+    past: Cell<Option<Ts>>,
 }
 
 /// Sorts `None` last: (is none, value).
@@ -224,11 +229,11 @@ fn minutes(secs: i64) -> i64 {
 
 impl<S: Store> Service<S> {
     pub fn new(store: S, clock: Box<dyn Clock>) -> Self {
-        Service { store, clock }
+        Service { store, clock, past: Cell::new(None) }
     }
 
     pub fn now(&self) -> Ts {
-        self.clock.now()
+        self.past.get().unwrap_or_else(|| self.clock.now())
     }
 
     pub fn clock(&self) -> &dyn Clock {
@@ -905,6 +910,37 @@ impl<S: Store> Service<S> {
                 _ => Ok(Vec::new()),
             }
         })
+    }
+
+    // --- the programs of agents that do not say when they end (@agent/agy-closed) ---
+
+    pub fn programs(&self) -> Result<Vec<Program>> {
+        self.store.programs()
+    }
+
+    pub fn put_program(&self, p: &Program) -> Result<()> {
+        self.store.put_program(p)
+    }
+
+    /// The program `p` ended, or went on to another conversation, at `at`: its agent session is
+    /// closed since then, or since the latest moment recorded of its session when that is later.
+    pub fn program_ended(&self, p: &Program, at: Ts) -> Result<()> {
+        let mut at = at;
+        if let Some(s) = self.session_of(&p.agent)? {
+            let spans = self.store.spans_of(s.id)?;
+            let mut known = vec![s.started_at];
+            known.extend(spans.iter().map(|f| f.ended_at.unwrap_or(f.started_at)));
+            if spans.iter().any(|f| f.ended_at.is_none()) {
+                known.extend(self.store.running_unit()?.map(|u| u.started_at));
+                known.extend(self.store.lasting_pause()?.map(|p| p.started_at));
+            }
+            at = known.into_iter().fold(at, Ts::max);
+        }
+        self.past.set(Some(at.min(self.clock.now())));
+        let done = self.report(Report { agent: &p.agent, kind: keys::AGY, state: AgentState::Closed, open: None, prompt: false });
+        self.past.set(None);
+        done?;
+        self.store.remove_program(&p.agent)
     }
 
     /// @workspace/agent-close

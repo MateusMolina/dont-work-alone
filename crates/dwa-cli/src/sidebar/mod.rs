@@ -11,7 +11,7 @@ mod view;
 use crate::mux::env_nonempty;
 use crate::sync::lock::{self, Lock};
 use crate::sync::Live;
-use crate::{cmd, notify, paths, Svc};
+use crate::{cmd, notify, paths, programs, Svc};
 use anyhow::{bail, Result};
 use app::{App, Then};
 use clap::Subcommand;
@@ -74,6 +74,12 @@ pub fn auto() {
     }
 }
 
+/// Whether a sidebar is shown on this machine: a pane of it does what one does for all.
+pub fn watched() -> bool {
+    let Ok(files) = tmux::dir().and_then(|d| Ok(std::fs::read_dir(d)?)) else { return false };
+    files.flatten().any(|f| f.file_name().to_string_lossy().starts_with("lead-") && lock::try_exclusive(&f.path()).is_none())
+}
+
 /// Runs until the sidebar is hidden or nothing else is left in the window. Whatever fails, the
 /// pane stays: closed, it would only be put back.
 fn run() {
@@ -133,7 +139,7 @@ struct Pane {
 impl Pane {
     fn open() -> Result<Pane> {
         let app = App::new(crate::sync::machine());
-        Ok(Pane { svc: crate::open()?, app, snapshot: Snapshot::default(), lead: None, asked: None, nudge: None })
+        Ok(Pane { svc: programs::open()?, app, snapshot: Snapshot::default(), lead: None, asked: None, nudge: None })
     }
 
     fn seen(&self) -> bool {
@@ -198,6 +204,7 @@ impl Pane {
 
     fn lead(&mut self) -> Result<()> {
         let Some(lead) = &mut self.lead else { return Ok(()) };
+        programs::close_ended(&self.svc, true)?;
         // @sidebar/sidebar-due-alert
         if self.snapshot.shown {
             if let Some((s, u)) = self.svc.take_due_alert()? {

@@ -2,7 +2,7 @@
 //! pool, the starts a hook lets through, and what a transcript says an agent used.
 
 use crate::shell::{self, Word};
-use crate::{cmd, paths, Svc};
+use crate::{cmd, paths, programs, Svc};
 use anyhow::{anyhow, bail, Context, Result};
 use clap::Subcommand;
 use dwa_core::route::{self, AgentStart, Asked, Routed, Runner, AGENT, AGY, UNKNOWN};
@@ -454,7 +454,7 @@ pub fn before_tool(input: &Value) -> Result<Option<String>> {
         let dir = main.with_extension("").join("subagents");
         started_by(&dir.join(format!("agent-{a}.jsonl")))
     });
-    let Err(latest) = crate::open()?.admit(session, by.map(|a| (a, from.as_deref())), &starts)? else { return Ok(None) };
+    let Err(latest) = programs::open()?.admit(session, by.map(|a| (a, from.as_deref())), &starts)? else { return Ok(None) };
 
     let mut why = String::from("This agent has no route. ");
     if let Some(r) = latest {
@@ -493,7 +493,7 @@ pub fn agent_stopped(input: &Value) -> Result<()> {
     let not = main.and_then(|p| used(p, &HashSet::new()).ok()).map(|u| u.messages).unwrap_or_default();
     let used = transcript.and_then(|t| used(t, &not).ok());
     let (model, tokens) = used.map_or((None, None), |u| (u.model, Some(u.tokens)));
-    crate::open()?.measure(agent, meta["toolUseId"].as_str(), model, tokens).map_err(|e| anyhow!(e))
+    programs::open()?.measure(agent, meta["toolUseId"].as_str(), model, tokens).map_err(|e| anyhow!(e))
 }
 
 /// What a transcript says was used.

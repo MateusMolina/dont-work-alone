@@ -6,6 +6,7 @@ mod mux;
 mod notify;
 mod paths;
 mod place;
+mod programs;
 mod route;
 mod shell;
 mod sidebar;
@@ -145,8 +146,11 @@ pub enum Cmd {
         #[arg(long, default_value = keys::CLAUDE)]
         agent: String,
     },
-    /// Take a Claude Code hook's JSON on standard input (run by the plugin's hooks)
+    /// Take the JSON of an agent's hook on standard input (run by what `dwa setup` writes)
     Hook {
+        /// The kind of agent: `claude` or `agy`
+        #[arg(long, default_value = keys::CLAUDE)]
+        agent: String,
         /// The name of the hook event, such as `UserPromptSubmit`
         event: String,
     },
@@ -309,8 +313,8 @@ pub fn open() -> Result<Svc> {
 fn main() {
     // An agent waits for its hooks and shows what they say: they fail in silence, whatever
     // they are given (@agent/agent-hook-quiet).
-    if let Some(event) = hook::event() {
-        return hook::run(&event);
+    if let Some((agent, event)) = hook::event() {
+        return hook::run(&agent, &event);
     }
     let cli = Cli::parse();
     if let Err(e) = main_result(cli) {
@@ -329,6 +333,10 @@ fn main_result(cli: Cli) -> Result<()> {
     }
     // Every command fails on an invalid DWA_NOW, before it touches anything (@dwa/test-now).
     clock()?;
+    // An agent that ended since the last command is recorded first (@agent/agy-closed).
+    if paths::location().is_ok_and(|l| l.dir().join("local.db").exists()) {
+        let _ = programs::open();
+    }
     match cli.command {
         // `data_dir` lives outside the data, so it can be changed even when the data folder is missing.
         Some(Cmd::Config(c)) if cmd::is_machine_config(&c) => cmd::machine_config(c),

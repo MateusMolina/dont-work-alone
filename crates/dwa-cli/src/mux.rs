@@ -105,6 +105,14 @@ pub fn mark_pane(pane: &str, id: &str, remove: bool) -> Result<()> {
     Ok(())
 }
 
+/// Removes the mark of an agent session from the pane that has it, if one does
+/// (@agent/agy-closed).
+pub fn unmark(id: &str) {
+    if let Some(w) = find_window(id) {
+        let _ = mark_pane(&w.pane_target(), id, true);
+    }
+}
+
 /// If `TMUX_PANE` is set, marks (or unmarks for `closed`) that pane (@workspace/agent-mark).
 pub fn mark_current_pane(id: &str, remove: bool) {
     if let Some(pane) = env_nonempty("TMUX_PANE") {
