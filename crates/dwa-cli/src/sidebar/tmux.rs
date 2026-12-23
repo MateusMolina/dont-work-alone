@@ -135,6 +135,28 @@ pub fn have_run(what: &str) -> Result<()> {
     tmux(&["run-shell", "-b", &command(what).replace('#', "##")]).map(|_| ())
 }
 
+/// Asks the program of the agent session `mark`, of the kind `kind`, to end: the one in the
+/// foreground of the pane with that mark. Whether there was one.
+pub fn end_agent(mark: &str, kind: &str) -> Result<bool> {
+    let panes = tmux(&["list-panes", "-a", "-F", &format!("#{{{MARK}}}\t#{{pane_tty}}")])?;
+    let Some(tty) = panes.lines().filter_map(|l| l.split_once('\t')).find(|(m, _)| *m == mark).map(|(_, tty)| tty) else {
+        return Ok(false);
+    };
+    let ps = std::process::Command::new("ps").args(["-t", tty.trim_start_matches("/dev/"), "-o", "pid=,stat=,command="]).output()?;
+    let Some(pid) = agent_among(&String::from_utf8_lossy(&ps.stdout), kind) else { return Ok(false) };
+    Ok(std::process::Command::new("kill").args(["-TERM", &pid]).status()?.success())
+}
+
+/// The first process in the foreground that runs `kind`, itself or as a script.
+fn agent_among(ps: &str, kind: &str) -> Option<String> {
+    ps.lines().find_map(|l| {
+        let mut words = l.split_whitespace();
+        let (pid, stat) = (words.next()?, words.next()?);
+        let runs = words.take(2).any(|w| w.rsplit('/').next().is_some_and(|name| name.contains(kind)));
+        (stat.contains('+') && runs).then(|| pid.to_string())
+    })
+}
+
 /// The clients that show something, by name.
 pub fn clients() -> Result<Vec<String>> {
     let out = tmux(&["list-clients", "-F", "#{client_control_mode}\t#{client_name}"])?;
@@ -622,6 +644,14 @@ mod tests {
         assert_eq!(binding(&listed), mine);
         assert!(!is_ours(mine) && is_ours(&format!("bind-key -T prefix a if-shell -F \"{HERE}\"")));
         assert_eq!(binding("bind-key -T prefix b send-prefix"), "");
+    }
+
+    #[test]
+    fn the_program_of_an_agent() {
+        let ps = "  10 Ss   -zsh\n  11 S+   /x/dwa run-agent 5b22\n  12 S+   python3 /x/mock-claude --resume a\n";
+        assert_eq!(agent_among(ps, "claude").as_deref(), Some("12"));
+        assert_eq!(agent_among("  9 S+   claude --resume a", "claude").as_deref(), Some("9"));
+        assert_eq!(agent_among("  9 S+   vim notes about claude\n  8 S    claude", "claude"), None);
     }
 
     #[test]

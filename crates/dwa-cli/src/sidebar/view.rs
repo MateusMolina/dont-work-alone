@@ -20,9 +20,10 @@ const SELECTED: Color = Color::Indexed(236);
 const WARN: Style = Style::new().fg(Color::Black).bg(Color::Yellow).add_modifier(Modifier::BOLD);
 const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
-const KEYS: [(&str, &str); 8] = [
+const KEYS: [(&str, &str); 9] = [
     ("↑ ↓", "move the bar"),
     ("Enter", "go to that session"),
+    ("x", "close that session"),
     ("Space", "break, and go on"),
     ("t", "today's target"),
     ("Esc", "back to your pane"),
@@ -484,8 +485,8 @@ mod tests {
         assert!(l[12].ends_with("x▏") && l[13] == " Enter gives · Esc drops", "{l:?}");
         let v = View { said: Some(("no focus unit is running, so there is none to stop", true)), help: true, ..view(&st) };
         let l = lines(&v, 20);
-        assert_eq!(l[4], " Space break, and go on");
-        assert_eq!(l[6], " Esc   back to your pane");
+        assert_eq!(l[5], " Space break, and go on");
+        assert_eq!(l[7], " Esc   back to your pane");
         assert_eq!(l[17..], [" no focus unit is running, so", " there is none to stop", " ? keys"]);
     }
 

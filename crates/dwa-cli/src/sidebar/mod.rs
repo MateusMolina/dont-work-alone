@@ -18,6 +18,7 @@ use anyhow::{bail, Result};
 use app::{App, Then};
 use clap::Subcommand;
 use dwa_core::model::{AgentState, Id};
+use dwa_core::service::Report;
 use ratatui::crossterm::event::{self, Event, KeyEventKind};
 use ratatui::DefaultTerminal;
 use std::time::{Duration, Instant, SystemTime};
@@ -301,6 +302,35 @@ impl Pane {
         Ok(())
     }
 
+    /// Ends session `id` and the program of its agent, which leaves the shell it was started from.
+    fn close(&mut self, id: Id) -> Result<String> {
+        let session = self.svc.session(id)?;
+        let name = view::name(&session);
+        let agent = match &session.agent_session {
+            Some(a) => self.svc.agent(a)?,
+            None => None,
+        };
+        let Some(agent) = agent else {
+            let other = self.app.status().iter().flat_map(|st| view::tiles(st)).map(|(s, _)| s.id).find(|o| *o != id);
+            if let (Some(other), true) = (other, self.svc.focus()?.is_some_and(|f| f.session.id == id)) {
+                self.svc.focus_on(other)?;
+            }
+            self.svc.end(Some(id), None, Some(String::new()), false, false)?;
+            return Ok(name);
+        };
+        if let Some(m) = agent.machine.as_deref().filter(|m| *m != crate::sync::machine()) {
+            bail!("its agent runs on {m}: close it there");
+        }
+        let ended = tmux::end_agent(&agent.id, &agent.kind)?;
+        if !ended && agent.state != AgentState::Closed {
+            bail!("no pane here runs the agent of {name}: close it where it runs");
+        }
+        let closed = Report { agent: &agent.id, kind: &agent.kind, state: AgentState::Closed, open: None, prompt: false };
+        self.svc.report(closed)?;
+        crate::mux::unmark(&agent.id);
+        Ok(name)
+    }
+
     /// Takes the lock when no other pane of this server has it.
     fn take_lead(&mut self) {
         if self.lead.is_none() {
@@ -380,6 +410,15 @@ impl Pane {
             Then::Nothing => {}
             Then::Leave => tmux::leave(&me()),
             Then::Tell => tmux::nudge(),
+            Then::Close(id) => {
+                let closed = self.close(id);
+                self.svc.look_away();
+                match closed {
+                    Ok(name) => self.app.say(format!("closed {name}"), false),
+                    Err(e) => self.app.say(format!("{e:#}"), true),
+                }
+                tmux::nudge();
+            }
             Then::Go(id) => {
                 match cmd::go(&self.svc, Some(id)) {
                     // The next time this window is looked at, its own pane is the active one.

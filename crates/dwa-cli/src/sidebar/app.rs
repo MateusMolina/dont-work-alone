@@ -17,6 +17,8 @@ pub enum Then {
     /// A break began or ended.
     Tell,
     Go(Id),
+    /// Close its agent, and it with it.
+    Close(Id),
     Leave,
     Hide,
 }
@@ -30,6 +32,8 @@ pub struct App {
     beside: Option<String>,
     /// Where the arrows moved the bar, while the person is in this pane.
     moved: Option<Id>,
+    /// The session `x` was pressed on while its agent was busy: once more closes it.
+    sure: Option<Id>,
     /// The answer so far, while it asks for the target.
     ask: Option<String>,
     /// What there is to say until the next key, and whether something failed.
@@ -55,7 +59,7 @@ pub fn go_on(svc: &Svc, st: &StatusView, here: Option<Id>) -> dwa_core::Result<(
 
 impl App {
     pub fn new(machine: String) -> App {
-        App { machine, status: None, now: 0, active: false, beside: None, moved: None, ask: None, said: None, help: false, turn: 0, notice: None }
+        App { machine, status: None, now: 0, active: false, beside: None, moved: None, sure: None, ask: None, said: None, help: false, turn: 0, notice: None }
     }
 
     pub fn status(&self) -> Option<&StatusView> {
@@ -156,12 +160,27 @@ impl App {
         }
         self.said = None;
         let help = std::mem::take(&mut self.help);
+        let sure = self.sure.take();
         match code {
             // @sidebar/sidebar-reach
             KeyCode::Esc => return Then::Leave,
             KeyCode::Char('q') => return Then::Hide,
             KeyCode::Down => self.step(1),
             KeyCode::Up => self.step(-1),
+            KeyCode::Char('x') => {
+                let Some(id) = self.bar() else { return Then::Nothing };
+                let state = self.status.iter().flat_map(view::tiles).find(|(s, _)| s.id == id).and_then(|(_, a)| Some(a?.state));
+                let busy = match state {
+                    Some(AgentState::Working) => "it is still working",
+                    Some(AgentState::Waiting) => "it waits for you",
+                    _ => return Then::Close(id),
+                };
+                if sure == Some(id) {
+                    return Then::Close(id);
+                }
+                self.sure = Some(id);
+                self.say(format!("{busy}: x again closes it"), false);
+            }
             KeyCode::Enter => return self.bar().map_or(Then::Nothing, Then::Go),
             KeyCode::Char('?') => self.help = !help,
             KeyCode::Char('t') => self.ask = Some(String::new()),
@@ -253,6 +272,24 @@ mod tests {
         assert_eq!(key(&mut app, KeyCode::Enter), Then::Nothing);
         key(&mut app, KeyCode::Down);
         assert_eq!(app.bar(), Some(ids[0]));
+    }
+
+    #[test]
+    fn x_closes_at_once_only_what_is_done() {
+        let (svc, mut app) = new(&["a", "b"]);
+        svc.report(Report { agent: "b", kind: "claude", state: AgentState::Working, open: None, prompt: false }).unwrap();
+        app.read(&svc).unwrap();
+        let ids: Vec<Id> = view::tiles(app.status().unwrap()).iter().map(|(s, _)| s.id).collect();
+        let key = |app: &mut App, code| app.key(&svc, code, KeyModifiers::NONE);
+        app.at(true, Some("a"));
+        assert_eq!(key(&mut app, KeyCode::Char('x')), Then::Close(ids[1]));
+        app.at(true, Some("b"));
+        assert_eq!(key(&mut app, KeyCode::Char('x')), Then::Nothing);
+        // Any other key in between takes it back.
+        key(&mut app, KeyCode::Up);
+        key(&mut app, KeyCode::Down);
+        assert_eq!(key(&mut app, KeyCode::Char('x')), Then::Nothing);
+        assert_eq!(key(&mut app, KeyCode::Char('x')), Then::Close(ids[2]));
     }
 
     #[test]
