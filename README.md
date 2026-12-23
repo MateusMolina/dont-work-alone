@@ -182,5 +182,7 @@ crates/dwa-cli         the `dwa` command, the hooks, the sidebar, tmux, the mode
 claude/                the hooks of the Claude Code plugin that `dwa setup` writes
 ```
 
-Parts of the sidebar come from [workmux](https://github.com/raine/workmux) (MIT, see
-[`THIRD_PARTY_LICENSES`](THIRD_PARTY_LICENSES)).
+## Licence
+
+MIT, see [`LICENSE`](LICENSE). Parts of the sidebar come from
+[workmux](https://github.com/raine/workmux), also MIT, see [`THIRD_PARTY_LICENSES`](THIRD_PARTY_LICENSES).
