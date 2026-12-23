@@ -21,7 +21,6 @@ pub enum Then {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Ask {
-    Result(Id),
     Target,
 }
 
@@ -135,7 +134,8 @@ impl App {
                 self.did(svc.focus_on(id).map(|s| format!("session {} has the focus", s.id)));
             }
             (KeyCode::Char('x'), Some(id)) => {
-                self.ask = Some((Ask::Result(id), format!("end session {id} with this result (empty: none)"), String::new()));
+                let ended = svc.end(Some(id), None, Some(String::new()), false, false);
+                self.did(ended.map(|(s, day)| with_day(format!("ended {}, U brings it back", view::name(&s)), day)));
             }
             (KeyCode::Char('u'), _) if runs => {
                 self.did(svc.stop_unit(false).map(|(_, length, day)| with_day(format!("focus unit ended after {} min", length / 60), day)));
@@ -171,9 +171,6 @@ impl App {
 
 fn give(svc: &Svc, ask: Ask, answer: &str) -> dwa_core::Result<String> {
     match ask {
-        Ask::Result(id) => svc
-            .end(Some(id), None, Some(answer.to_string()), false, false)
-            .map(|(s, day)| with_day(format!("ended session {}", s.id), day)),
         Ask::Target => svc.set_target(answer, true).map(|n| format!("today's target: {n}")),
     }
 }
@@ -251,24 +248,21 @@ mod tests {
         assert_eq!((t.focus(), t.app.selected), (Some(1), Some(1)));
 
         // Keys go into the answer, also those that do something.
-        t.keys("x q?");
+        t.keys("t q?");
         t.app.key(&t.svc, KeyCode::Char('c'), KeyModifiers::CONTROL);
         t.key(KeyCode::Down);
         t.key(KeyCode::Backspace);
         assert_eq!(t.app.ask.as_ref().unwrap().2, " q");
         t.key(KeyCode::Esc);
-        assert!(t.svc.session(1).unwrap().is_active() && t.app.ask.is_none());
+        assert!(t.app.ask.is_none());
 
         t.keys("jx");
-        t.key(KeyCode::Enter);
         assert_eq!(t.svc.session(2).map(|s| (s.is_active(), s.result)).unwrap(), (false, None));
         assert_eq!(t.app.selected, Some(3), "the tile that took its place");
         t.keys("U");
         assert!(t.svc.session(2).unwrap().is_active());
-        t.keys("kkkxdone it");
-        t.key(KeyCode::Enter);
-        let s = t.svc.session(1).unwrap();
-        assert!(!s.is_active() && s.result.as_deref() == Some("done it"));
+        t.keys("kkkx");
+        assert!(!t.svc.session(1).unwrap().is_active());
         assert_eq!((t.focus(), t.app.selected), (None, Some(2)), "the next one to choose");
     }
 

@@ -260,7 +260,7 @@ fn hours(secs: i64) -> String {
 }
 
 /// The last segment of the project, or without one of the folder.
-fn name(s: &Session) -> String {
+pub fn name(s: &Session) -> String {
     let of = s.project.as_deref().or(s.folder.as_deref()).unwrap_or("");
     let last = of.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next().unwrap_or("");
     if last.is_empty() { format!("session {}", s.id) } else { last.to_string() }
