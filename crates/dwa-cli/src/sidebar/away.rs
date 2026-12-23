@@ -23,6 +23,8 @@ pub struct Signs {
     pub locked: bool,
     /// Whether an app keeps the display on, as for a video. Asked only after `LONG`.
     pub held: bool,
+    /// The system does not tell when the last input was.
+    pub untold: bool,
 }
 
 /// What is known from one look to the next.
@@ -48,13 +50,16 @@ impl Watch {
         let s = signs();
         // Over ssh the input of the person is only what they type here.
         let there = self.judge(now, Signs { idle: s.idle.min(now - typed), ..s });
+        self.used = self.used.max(typed);
         (there, self.used)
     }
 
     pub fn judge(&mut self, now: Ts, s: Signs) -> Presence {
         let there = self.weigh(now, s);
         self.away = if let Presence::Away(since) = there { Some(since) } else { None };
-        self.used = self.used.max(now - s.idle);
+        if !s.untold {
+            self.used = self.used.max(now - s.idle);
+        }
         there
     }
 
@@ -79,9 +84,9 @@ fn signs() -> Signs {
     // To try it: seconds without input, and `locked` or `held`.
     if let Some(said) = tmux::dir().ok().and_then(|d| std::fs::read_to_string(d.join("idle")).ok()) {
         let idle = said.split_whitespace().find_map(|w| w.parse().ok()).unwrap_or(0);
-        return Signs { idle, locked: said.contains("locked"), held: said.contains("held") };
+        return Signs { idle, locked: said.contains("locked"), held: said.contains("held"), untold: false };
     }
-    system().unwrap_or(Signs { idle: UNKNOWN, ..Signs::default() })
+    system().unwrap_or(Signs { idle: UNKNOWN, untold: true, ..Signs::default() })
 }
 
 #[cfg(target_os = "macos")]
@@ -90,7 +95,7 @@ fn system() -> Option<Signs> {
     let input = output("ioreg", &["-r", "-d1", "-c", "IOHIDSystem"])?;
     let idle = idle(&input)?;
     let held = || output("pmset", &["-g", "assertions"]).is_some_and(|o| holds(&o));
-    Some(Signs { idle, locked: root.contains("\"IOConsoleLocked\" = Yes"), held: idle >= LONG && held() })
+    Some(Signs { idle, locked: root.contains("\"IOConsoleLocked\" = Yes"), held: idle >= LONG && held(), untold: false })
 }
 
 /// Not known elsewhere yet: there the person is never away, but while the machine sleeps.
@@ -132,6 +137,13 @@ mod tests {
         assert_eq!(w.judge(10_050, s(299)), Presence::Here);
         assert_eq!(w.judge(10_055, s(301)), Presence::Away(10_054), "the five minutes count");
         assert_eq!(w.judge(10_060, s(0)), Presence::Here);
+    }
+
+    #[test]
+    fn where_the_system_does_not_tell_only_tmux_says_it_was_used() {
+        let mut w = Watch::default();
+        w.judge(10_000, Signs { idle: UNKNOWN, untold: true, ..Signs::default() });
+        assert_eq!(w.used, 0);
     }
 
     #[test]

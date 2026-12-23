@@ -505,6 +505,32 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
+    /// Machines that hold the same send nothing any more.
+    fn settled(a: &Machine, b: &Machine) {
+        for m in [a, b, a, b] {
+            match m.s.sync().unwrap() {
+                Outcome::Synced { pushed, merged } => assert!(!pushed && merged.is_none_or(|r| r.applied == 0), "{}", m.s.machine),
+                o => panic!("{o:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn a_record_that_changes_goes_out_once() {
+        let (root, _, a, b) = two("settle");
+        a.sql(&time("laptop", 20, 30));
+        a.s.sync().unwrap();
+        b.s.sync().unwrap();
+        b.sql("UPDATE stretch SET ended_at = ended_at + 60 WHERE id = 'laptop0';");
+        b.sql(&time("desktop", 40, 50));
+        a.sql(&time("laptop", 60, 70));
+        a.s.sync().unwrap();
+        b.s.sync().unwrap();
+        a.s.sync().unwrap();
+        settled(&a, &b);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
     /// r-sync: the laptop is offline for an hour of work, and there is half an hour on the desktop.
     #[test]
     fn r_sync_offline_time_adds_up() {
@@ -522,6 +548,7 @@ mod tests {
         for m in [&a, &b] {
             assert_eq!(m.holds(), ["stretch desktop130", "stretch laptop0", "stretch laptop60"]);
         }
+        settled(&a, &b);
         let _ = std::fs::remove_dir_all(root);
     }
 

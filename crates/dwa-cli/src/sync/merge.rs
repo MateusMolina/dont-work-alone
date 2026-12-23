@@ -175,8 +175,11 @@ fn rows(c: &Connection, db: &str, t: &Table) -> Result<Rows> {
 fn upsert(c: &Connection, t: &Table, row: &Row) -> Result<()> {
     let cols: Vec<String> = t.cols.iter().map(|c| quote(c)).collect();
     let marks: Vec<String> = (1..=row.len()).map(|i| format!("?{i}")).collect();
+    let key: Vec<&str> = t.pk.iter().map(|i| cols[*i].as_str()).collect();
+    let sets: Vec<String> = cols.iter().filter(|c| !key.contains(&c.as_str())).map(|c| format!("{c} = excluded.{c}")).collect();
+    let does = if sets.is_empty() { "NOTHING".to_string() } else { format!("UPDATE SET {}", sets.join(", ")) };
     c.execute(
-        &format!("INSERT OR REPLACE INTO main.{} ({}) VALUES ({})", quote(&t.name), cols.join(", "), marks.join(", ")),
+        &format!("INSERT INTO main.{} ({}) VALUES ({}) ON CONFLICT ({}) DO {}", quote(&t.name), cols.join(", "), marks.join(", "), key.join(", "), does),
         params_from_iter(row.iter()),
     )?;
     Ok(())

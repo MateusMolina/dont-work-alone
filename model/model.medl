@@ -114,6 +114,7 @@ Each rule has a case with its result, which a test checks.
 
 - **Stored:** the times each window had the focus, the sessions of the agents, breaks and away times, and the runs with model, tokens and outcome. Nothing of what you write.
 - **Kept beside:** a state from before this model is copied next to the new one (`dwa.db.format-…`), and the new one starts empty.
+- **Not counted:** on a tmux server started anew, what comes before the first agent opens or you run `dwa`: dwa changes no file of tmux that would start it earlier.
 - **Can be lost:** what is typed at the moment a break starts.
 - **Not known:** what agents on a server do that is reached over ssh.
 - **Off by a little:** a `cd` or a moved window shows after about 4 seconds; another machine, after about a minute.

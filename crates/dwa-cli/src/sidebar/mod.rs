@@ -187,12 +187,13 @@ struct Pane {
     renewed: String,
     /// Where the folders of the windows belong, as git told.
     places: HashMap<String, Home>,
+    placed: Instant,
 }
 
 impl Pane {
     fn open() -> Result<Pane> {
         let app = App::new(crate::sync::machine());
-        Ok(Pane { svc: programs::open()?, app, snapshot: Snapshot::default(), asked: None, nudge: None, renewed: tmux::renewed(), places: HashMap::new() })
+        Ok(Pane { svc: programs::open()?, app, snapshot: Snapshot::default(), asked: None, nudge: None, renewed: tmux::renewed(), places: HashMap::new(), placed: Instant::now() })
     }
 
     fn seen(&self) -> bool {
@@ -266,6 +267,9 @@ impl Pane {
             Ok(s) => {
                 let me = me();
                 self.app.at(s.pane(&me).is_some_and(|p| p.active), s.mark_beside(&me));
+                if self.placed.elapsed() >= track::AGAIN {
+                    (self.placed, self.places) = (Instant::now(), HashMap::new());
+                }
                 let places = &mut self.places;
                 self.app.windows = s.windows(&me, |folder| places.entry(folder.to_string()).or_insert_with(|| place::home(folder)).clone());
                 self.app.elsewhere = s.elsewhere(&me);

@@ -4,7 +4,7 @@
 //! they should be, and does whatever else is done once for all panes.
 
 use super::away::Watch;
-use super::tmux::{self, Snapshot};
+use super::tmux::{self, Client, Snapshot};
 use super::{notice, nudged, view};
 use crate::place;
 use crate::sync::lock::{self, Lock};
@@ -13,11 +13,15 @@ use crate::{notify, paths, programs, update, Svc};
 use anyhow::Result;
 use dwa_core::model::{AgentState, Home};
 use dwa_core::service::Looks;
+use dwa_core::time::Ts;
 use std::collections::HashMap;
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 const TICK: Duration = Duration::from_secs(1);
 const NOTICE: Duration = Duration::from_millis(50);
+/// What a folder belongs to is asked again after this long.
+pub const AGAIN: Duration = Duration::from_secs(60);
 
 struct Tracker {
     svc: Svc,
@@ -30,6 +34,47 @@ struct Tracker {
     looked: Option<Instant>,
     /// Where the folders of the windows belong, as git told.
     places: HashMap<String, Home>,
+    /// When they were last asked for anew: a folder may become a repository, or move to another.
+    placed: Instant,
+    keys: Keys,
+}
+
+/// When something was last typed. tmux takes that a terminal gains or loses the focus for
+/// something done there too, which is no key (r-break-end).
+#[derive(Default)]
+struct Keys(HashMap<String, (Ts, bool, Ts)>);
+
+impl Keys {
+    fn typed(&mut self, clients: &[Client]) -> Ts {
+        self.0.retain(|name, _| clients.iter().any(|c| c.name == *name));
+        for c in clients {
+            let (active, focused, typed) = self.0.entry(c.name.clone()).or_insert((c.active, c.focused, c.active));
+            if c.active != *active && c.focused == *focused {
+                *typed = c.active;
+            }
+            (*active, *focused) = (c.active, c.focused);
+        }
+        self.0.values().map(|k| k.2).max().unwrap_or(0)
+    }
+}
+
+/// Whether the tmux server `me` has the clock of this machine: that of the servers in which
+/// something was done last, at `active`; None when no terminal shows it. `file` says which has
+/// it, and since when; `alive`, whether that one still counts.
+fn has_clock(file: &Path, me: &str, active: Option<Ts>, alive: impl Fn(&str) -> bool) -> bool {
+    let said = std::fs::read_to_string(file).unwrap_or_default();
+    let holder = said.trim_end().split_once(' ').and_then(|(at, who)| Some((at.parse::<Ts>().ok()?, who)));
+    if let Some((at, who)) = holder.filter(|h| h.1 != me) {
+        if active.is_none_or(|a| a <= at) && alive(who) {
+            return false;
+        }
+    }
+    match active {
+        Some(a) if holder != Some((a, me)) => drop(std::fs::write(file, format!("{a} {me}"))),
+        None if holder.is_some() => drop(std::fs::remove_file(file)),
+        _ => {}
+    }
+    true
 }
 
 /// Starts it, when none runs for this tmux server.
@@ -82,14 +127,16 @@ pub fn run() {
 
 impl Tracker {
     fn open() -> Result<Tracker> {
-        Ok(Tracker { svc: programs::open()?, machine: crate::sync::machine(), away: Watch::default(), sync: None, splash: (None, Vec::new()), looked: None, places: HashMap::new() })
+        Ok(Tracker { svc: programs::open()?, machine: crate::sync::machine(), away: Watch::default(), sync: None, splash: (None, Vec::new()), looked: None, places: HashMap::new(), placed: Instant::now(), keys: Keys::default() })
     }
 
     fn turn(&mut self, s: Snapshot) -> Result<()> {
         programs::close_ended(&self.svc, true)?;
         let looks = self.looks(&s)?;
         let rested = self.svc.status()?.rest.is_some();
-        let changed = self.svc.turn(&self.machine, looks.as_ref())?;
+        let alive = |server: &str| tmux::dir().is_ok_and(|d| lock::try_exclusive(&d.join(server)).is_none());
+        let active = s.clients.iter().map(|c| c.active).max();
+        let changed = has_clock(&tmux::dir()?.join("clock"), &tmux::lead_file(), active, alive) && self.svc.turn(&self.machine, looks.as_ref())?;
         let rest = self.svc.status()?.rest;
         if !rested && rest.as_ref().is_some_and(|r| !r.overdue()) {
             notify::alert("Time for a break", "A circle is full");
@@ -116,7 +163,8 @@ impl Tracker {
     /// The window looked at last, in whichever terminal something was done last (r-focus): what
     /// its agent works on, or without one the place it is in.
     fn looks(&mut self, s: &Snapshot) -> Result<Option<Looks>> {
-        let Some(client) = s.clients.iter().max_by_key(|c| c.typed) else { return Ok(None) };
+        let typed = self.keys.typed(&s.clients);
+        let Some(client) = s.clients.iter().max_by_key(|c| c.active) else { return Ok(None) };
         let mut panes: Vec<_> = s.panes.iter().filter(|p| p.window == client.window && !p.sidebar).collect();
         panes.sort_by_key(|p| (!p.active, !p.last));
         let Some(main) = panes.first() else { return Ok(None) };
@@ -126,12 +174,15 @@ impl Tracker {
                 agent = self.svc.agent(&p.mark)?.filter(|a| a.state != AgentState::Closed);
             }
         }
+        if self.placed.elapsed() >= AGAIN {
+            (self.placed, self.places) = (Instant::now(), HashMap::new());
+        }
         let home = match &agent {
             Some(a) => a.home(),
             None => self.places.entry(main.folder.clone()).or_insert_with(|| place::home(&main.folder)).clone(),
         };
-        let (presence, used) = self.away.look(self.svc.now(), client.typed);
-        Ok(Some(Looks { home, agent: agent.map(|a| a.id), typed: client.typed, used, presence }))
+        let (presence, used) = self.away.look(self.svc.now(), typed);
+        Ok(Some(Looks { home, agent: agent.map(|a| a.id), typed, used, presence }))
     }
 
     /// Opens the screen of a break, once on each terminal.
@@ -169,7 +220,7 @@ mod tests {
     use super::super::away::Signs;
     use super::*;
     use dwa_core::service::Service;
-    use dwa_core::time::{FixedClock, Ts};
+    use dwa_core::time::FixedClock;
     use dwa_store::SqliteStore;
     use std::sync::Arc;
 
@@ -327,6 +378,42 @@ mod tests {
         assert_eq!(running(&d).as_deref(), Some("laptop"));
         assert_eq!(d.minutes(None), 30, "each moment once");
         assert_eq!(d.minutes(Some("shop-api")), 11);
+    }
+
+    #[test]
+    fn r_one_clock_a_machine_in_use_all_along_takes_it_back() {
+        let mut d = Day::new();
+        d.until(10, "notes", 't');
+        let (typed, input) = (d.typed, d.input);
+        d.machine = "desktop";
+        d.until(11, "shop-api", 't');
+        d.machine = "laptop";
+        (d.typed, d.input) = (typed, input);
+        d.until(40, "notes", 't');
+        assert_eq!((d.minutes(Some("notes")), d.minutes(Some("shop-api"))), (39, 1));
+    }
+
+    #[test]
+    fn of_two_tmux_servers_the_one_used_last_has_the_clock() {
+        let f = std::env::temp_dir().join(format!("dwa-clock-{}", std::process::id()));
+        let _ = std::fs::remove_file(&f);
+        let has = |me: &str, active: Option<Ts>| has_clock(&f, me, active, |_| true);
+        assert!(has("a", Some(100)));
+        assert!(!has("b", None) && !has("b", Some(90)) && !has("b", Some(100)));
+        assert!(has("a", Some(105)) && has("b", Some(110)) && !has("a", Some(105)));
+        assert!(has("b", None), "no terminal shows it any more");
+        assert!(has("a", Some(105)));
+        assert!(has_clock(&f, "b", Some(90), |_| false), "the other ended");
+        let _ = std::fs::remove_file(&f);
+    }
+
+    #[test]
+    fn r_break_end_another_window_of_the_desktop_is_no_key() {
+        let mut k = Keys::default();
+        let mut at = |active, focused| k.typed(&[Client { window: "@1".into(), name: "/dev/ttys1".into(), active, focused }]);
+        assert_eq!((at(10, true), at(20, true)), (10, 20));
+        assert_eq!((at(30, false), at(30, false), at(40, true)), (20, 20, 20), "away to the browser, and back");
+        assert_eq!(at(41, true), 41);
     }
 
     #[test]

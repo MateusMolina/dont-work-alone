@@ -206,6 +206,8 @@ pub fn shown() -> Result<bool> {
 pub fn show(auto: bool) -> Result<()> {
     let _lock = locked()?;
     if auto && state()? == "hidden" {
+        // It counts all the same.
+        super::track::tend();
         return Ok(());
     }
     tmux(&["set-option", "-s", STATE, "shown"])?;
@@ -221,8 +223,8 @@ pub fn show(auto: bool) -> Result<()> {
     Ok(())
 }
 
-/// Hides the sidebar, leaving nothing of it on the server but that it was hidden
-///. A window that is zoomed keeps its pane until it is no longer:
+/// Hides the sidebar, leaving nothing of it on the server but that it was hidden.
+/// A window that is zoomed keeps its pane until it is no longer:
 /// the pane sees to that itself, since no hook is left to.
 pub fn hide() -> Result<()> {
     let _lock = locked()?;
@@ -434,8 +436,11 @@ pub struct Snapshot {
 pub struct Client {
     /// The window it shows.
     pub window: String,
-    /// When something was last done in it.
-    pub typed: Ts,
+    pub name: String,
+    /// When something was last done in it, and whether it has the focus of the desktop, where
+    /// the terminal tells.
+    pub active: Ts,
+    pub focused: bool,
 }
 
 impl Snapshot {
@@ -492,7 +497,7 @@ pub fn snapshot() -> Result<Snapshot> {
         "#{{pane_id}}\t#{{window_id}}\t#{{session_name}}:#{{window_index}}\t#{{window_active}}\t#{{?pane_active,active,#{{?pane_last,last,}}}}\t#{{session_attached}}\t#{{{PANE}}}\t#{{window_zoomed_flag}}\t#{{{MARK}}}\t#{{{ICON}}}\t#{{?automatic-rename,#{{pane_current_command}},#{{window_name}}}}\t#{{pane_current_path}}\t#{{?#{{==:#{{pane_title}},#{{host}}}},,#{{pane_title}}}}"
     );
     let key = format!("prefix #{{?{BOUND},#{{prefix}},}}");
-    let out = tmux(&["show-options", "-sqv", STATE, ";", "display-message", "-p", &key, ";", "list-panes", "-a", "-F", &format, ";", "list-clients", "-F", "client #{client_control_mode} #{window_id} #{client_activity}"])?;
+    let out = tmux(&["show-options", "-sqv", STATE, ";", "display-message", "-p", &key, ";", "list-panes", "-a", "-F", &format, ";", "list-clients", "-F", "client #{client_control_mode} #{window_id} #{client_activity} #{?#{m:*focused*,#{client_flags}},1,0} #{client_name}"])?;
     Ok(parse_snapshot(&out))
 }
 
@@ -505,8 +510,9 @@ fn parse_snapshot(out: &str) -> Snapshot {
             if let Some(key) = line.strip_prefix("prefix ") {
                 s.prefix = key.trim().to_string();
             }
-            if let Some((window, typed)) = line.strip_prefix("client 0 ").and_then(|l| l.split_once(' ')) {
-                s.clients.push(Client { window: window.to_string(), typed: typed.parse().unwrap_or(0) });
+            let client: Vec<&str> = line.strip_prefix("client 0 ").unwrap_or_default().splitn(4, ' ').collect();
+            if let [window, active, focused, name] = client[..] {
+                s.clients.push(Client { window: window.into(), active: active.parse().unwrap_or(0), focused: focused == "1", name: name.into() });
             }
             continue;
         };
@@ -742,7 +748,7 @@ mod tests {
         let row = |id: &str, window: &str, number: &str, current: u8, clients: u8, sidebar: &str| {
             format!("{id}\t{window}\t{number}\t{current}\tactive\t{clients}\t{sidebar}\t0\tm-{id}\t\tn-{id}\t/x\ta\ttitle")
         };
-        let s = parse_snapshot(&["shown".into(), "prefix C-b".into(), row("%1", "@1", "a:4", 1, 0, ""), row("%1", "@1", "b:7", 0, 1, ""), row("%2", "@2", "b:2", 1, 1, "1"), row("%3", "@3", "c:0", 1, 0, ""), "client 0 @1 17".into(), "client 1 @2 18".into()].join("\n"));
+        let s = parse_snapshot(&["shown".into(), "prefix C-b".into(), row("%1", "@1", "a:4", 1, 0, ""), row("%1", "@1", "b:7", 0, 1, ""), row("%2", "@2", "b:2", 1, 1, "1"), row("%3", "@3", "c:0", 1, 0, ""), "client 0 @1 17 1 /dev/ttys1".into(), "client 1 @2 18 0 /dev/ttys2".into()].join("\n"));
         assert_eq!(s.prefix, "C-b");
         assert!(s.shown && s.attached() && s.alone("%2") && !s.alone("%1"));
         let p = s.pane("%1").unwrap();
@@ -754,7 +760,7 @@ mod tests {
             s.windows(id, place).into_iter().map(|w| (w.number, w.name)).collect()
         };
         assert_eq!((of("%2"), of("%1")), (vec![(7, "n-%1".into())], vec![(4, "n-%1".into())]), "as its own tmux session numbers them");
-        assert_eq!(s.clients.iter().map(|c| (c.window.as_str(), c.typed)).collect::<Vec<_>>(), [("@1", 17)]);
+        assert_eq!(s.clients.iter().map(|c| (c.window.as_str(), c.active, c.focused, c.name.as_str())).collect::<Vec<_>>(), [("@1", 17, true, "/dev/ttys1")]);
         assert_eq!(s.elsewhere("%2"), HashMap::from([("m-%3".into(), "c:0".into())]));
         assert!(!parse_snapshot("hidden").shown);
     }

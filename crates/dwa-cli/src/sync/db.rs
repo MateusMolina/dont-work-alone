@@ -76,11 +76,16 @@ fn hash_but(path: &Path, but: &[(&str, &str)]) -> Result<Option<u64>> {
     }
     for t in tables {
         let quoted = format!("\"{}\"", t.replace('"', "\"\""));
-        // WITHOUT ROWID tables have no rowid; a full scan of one comes in key order anyway.
-        let mut st = match c.prepare(&format!("SELECT * FROM {quoted} ORDER BY rowid")) {
-            Ok(st) => st,
-            Err(_) => c.prepare(&format!("SELECT * FROM {quoted}"))?,
-        };
+        // By their keys: machines that hold the same added it in different orders.
+        let mut keys: Vec<(i64, String)> = c
+            .prepare(&format!("PRAGMA table_info({quoted})"))?
+            .query_map([], |r| Ok((r.get(5)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        keys.retain(|k| k.0 > 0);
+        keys.sort();
+        let by: Vec<String> = keys.iter().map(|k| format!("\"{}\"", k.1.replace('"', "\"\""))).collect();
+        let by = if by.is_empty() { "rowid".to_string() } else { by.join(", ") };
+        let mut st = c.prepare(&format!("SELECT * FROM {quoted} ORDER BY {by}"))?;
         let columns: Vec<usize> = (0..st.column_count())
             .filter(|i| !st.column_name(*i).is_ok_and(|c| but.contains(&(t.as_str(), c))))
             .collect();

@@ -360,9 +360,11 @@ impl<S: Store> Service<S> {
                 return Ok(out);
             }
         }
+        // Used again after another machine took the clock: a stretch that starts now takes it back.
+        let overtaken = |s: &Stretch| other.is_some_and(|o| o.started_at >= s.started_at);
         match goes_on {
             // r-focus
-            Some(s) if same(s) => {
+            Some(s) if same(s) && !overtaken(s) => {
                 if now - s.seen_at >= SEEN {
                     out.push(Change::Put(Stretch { seen_at: now, ..s.clone() }));
                 }
@@ -402,7 +404,8 @@ impl<S: Store> Service<S> {
                 self.store.put_stretch(&Stretch { ended_at: Some(timeline::end(s, now)), ..s.clone() })?;
             }
             // After whatever began in this very second, so that it lasts.
-            let started_at = stretches.last().map_or(now, |s| now.max(s.started_at + 1));
+            let last = self.store.last_rest()?.map(|r| r.started_at).max(stretches.last().map(|s| s.started_at));
+            let started_at = last.map_or(now, |t| now.max(t + 1));
             self.store.put_rest(&Rest { id: random_id(), started_at, ended_at: None, extension: 0 })
         })
     }
