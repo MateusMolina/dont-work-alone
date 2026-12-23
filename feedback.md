@@ -137,6 +137,21 @@ Known before, not collected here: the selection bar only while the sidebar is ac
 - **Only in the prototype:** the time without an agent is kept in a hidden session per repository, so all its plain windows share one time, and `dwa status` lists these sessions. The real build would record time by repository, with the session if there is one.
 - **Chosen by the agent, to be confirmed:** a plain window goes by its name in tmux; a window with an agent and other panes is the agent's.
 
+## 20. Several tmux sessions, ssh, tmux in tmux
+- **Said:** "what about different tmux shells and nested tmux"; "over several tmux sessions: i take your recommendation."; "how would the tool handle I connecting over ssh in one of the windows to a different machine and starting tmux there as well."
+- **Settled, several tmux sessions:** each sidebar lists the windows of its own; agents in others show with where they are, their plain windows do not. Time follows the window looked at in any of them.
+- **Prototype:** fc6aa45: a line "in other:0" below the title, since a name does not fit the column of the numbers. Enter goes there, checked in a copy of the mock.
+- **Found, tmux in tmux on one machine:** without an inner sidebar all of it counts for the folder it was started from; with one, coming back to the outer window gives the time to the wrong repository, as the inner tmux does not notice.
+- **Found, ssh:** the window here is plain, so its time goes to the folder ssh was started from; dwa there, when synced, counts too, and a merge lets the one who started later win; tmux there stays attached when the person looks elsewhere, so it goes on counting.
+- **Proposed, not yet answered:** the machine the person sits at keeps the only clock. dwa in the inner tmux tells the repository of its current window through the title of the terminal, which passes through ssh; the outer dwa gives the time to that repository. Checked with two tmux on this machine that such a title arrives and changes at once; not over ssh.
+- **Open:** how dwa there knows that a dwa here counts, so that it does not.
+
+## 21. Away from the keyboard
+- **Said:** "any robust way to recognize AFK? Keep in mind: the terminal is not the only app the user works. It may have an editor, a browser e.g."
+- **Found:** macOS gives the seconds since the last key or mouse event in any app, with no permission, read in about 0.02 s (`HIDIdleTime`); also whether the screen is locked, and whether an app keeps the display on, as for a video or perhaps a call (seen for a video in Firefox). Windows has the like (`GetLastInputInfo`); Linux depends on the desktop. Neither tried.
+- **Proposed, not yet answered:** after 5 min without input in any app, or a locked screen or sleep, the clock stops, back-dated to the last input, and goes on by itself at the next input; no break and no screen. Not while an app keeps the display on, unless locked. Only this machine's input counts.
+- **Follows:** time in a browser or editor goes on counting for the window looked at last in tmux.
+
 ## Handover from the orchestrating session (2026-12-23)
 It has wrapped up; the redesign stays here, with Mateus. This file is the list from now on, no longer the copy in its scratchpad. What it passed on:
 - `main` is at ac3817c (part 4, agy waiting, git access in worktrees); `ui/feedback` started from 740f0c7 and lacks it. Merged on 2026-12-23, with Mateus's yes.
