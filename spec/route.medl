@@ -46,6 +46,9 @@ A swarm is one @run: the orchestrator judges what came back, not each @agent tha
 [:req [#route]]
     `dwa route <answer> --kind <kind>`, `<answer>` a @route-answer, MUST print, for `meaning` and `small`, that the orchestrator does the task itself, and otherwise record a @run of the @session whose orchestrator runs it (@session-meant) and print its @run-id, the @runner to start (@route-tier, @route-runner), how to start it with the @run-id in its description, and the @brief-advice.
 
+[:req [#route-git]]
+    The command `dwa route` prints to start or continue `agy`, for a POSIX shell, MUST give it with `--add-dir` the git directory that all worktrees of a repository share (`git rev-parse --git-common-dir`), worked out when that command runs and for the folder it runs in, or in a folder of no repository that folder.
+
 [:req [#route-warm]]
     `dwa route warm --kind <kind> --run <id>` MUST, when the @pool of the @run of that @run-id has at least 15% left, record a @run with the same @runner and @agent|pl and print that the orchestrator continues them, and otherwise ask to route the task again with another @route-answer.
 
@@ -63,7 +66,7 @@ A swarm is one @run: the orchestrator judges what came back, not each @agent tha
     When `--reading <n>`, the thousands of tokens the task has to read, is above 150 and the @tier is not `haiku`, `dwa route` MUST also print that a `haiku` @agent first returns the excerpts that matter.
 
 [:def [#brief-advice]] Brief Advice
-    A few lines on how to give a task away: what the prompt says (what to do and why, by reference or excerpt; the files to touch and where; the check that tells done from not; a report of under 200 words), that a computation of more than a few minutes is handed back as a command to run, and, for `agy`, that it refuses a folder it was never trusted in.
+    A few lines on how to give a task away: what the prompt says (what to do and why, by reference or excerpt; the files to touch and where; the check that tells done from not; a report of under 200 words), that a computation of more than a few minutes is handed back as a command to run, and, for `agy`, that it has failed when its `response` is empty or it lists `denied_actions`, whatever its `status` says.
 
 [:req [#route-quota]]
     `dwa route` MUST read what is left of `claude` from the file given with `dwa config set claude-status <file>`, by default `~/.claude/statusline-last.json`, when it is less than 30 minutes old, and of the @pool|pl of `agy` from `agy usage --json`, and print what is left of each.
@@ -76,6 +79,7 @@ A swarm is one @run: the orchestrator judges what came back, not each @agent tha
 
 Models change every few months, so which ones make a @tier is the @person's to edit; how a task finds its @tier is not.
 The @kind-of-task|pl are few and the same in every @project, so that each gathers enough @run|pl to learn from.
+`agy` reaches only the folder it runs in, and the git directory of a worktree is outside it (@route-git).
 A @tier moves on what happened: down to spare quota, up where the work was not good enough, and back when that has passed.
 
 ## Starting agents
