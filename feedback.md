@@ -123,6 +123,12 @@ Known before, not collected here: the selection bar only while the sidebar is ac
 - **Prototype:** 16e608a; checked in a copy of the mock. Not yet judged by Mateus.
 - **Follows:** a repository whose sessions are all closed does not show, though its time is in the day's total. A session open but never looked at for a minute adds nothing visible.
 
+## 18. The order and the numbers of the windows
+- **Said:** "I think the order should kinda of follow the order of the windows-- also with the respective window number to be able to switch to it, or what is your opinion?"
+- **Opinion given:** yes to both.
+- **Prototype:** b7b8fef: each session has the number of its tmux window in front; the sessions of a repository by that number, and a repository stands where its first window is, so the numbers may jump between groups (0, 3, then 1). Without a window here (another machine, another tmux session): no number, last. It replaces the order by start (9, 16). Checked in a copy of the mock; not yet judged by Mateus.
+- **Known:** after a window is moved or swapped, the sidebar follows within about 4 s, not at once.
+
 ## Handover from the orchestrating session (2026-12-23)
 It has wrapped up; the redesign stays here, with Mateus. This file is the list from now on, no longer the copy in its scratchpad. What it passed on:
 - `main` is at ac3817c (part 4, agy waiting, git access in worktrees); `ui/feedback` started from 740f0c7 and lacks it. Merged on 2026-12-23, with Mateus's yes.
