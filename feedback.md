@@ -129,6 +129,14 @@ Known before, not collected here: the selection bar only while the sidebar is ac
 - **Prototype:** b7b8fef: each session has the number of its tmux window in front; the sessions of a repository by that number, and a repository stands where its first window is, so the numbers may jump between groups (0, 3, then 1). Without a window here (another machine, another tmux session): no number, last. It replaces the order by start (9, 16). Checked in a copy of the mock; not yet judged by Mateus.
 - **Known:** after a window is moved or swapped, the sidebar follows within about 4 s, not at once.
 
+## 19. Every window shows and counts
+- **Said:** "what is your opinion on showing and tracking every window?", and "fine with me" to the proposal below.
+- **Found:** a window without an agent left its time with the session before, so with another repository (9).
+- **Settled:** time goes to the repository of the window that is looked at, agent or not. Every window of the tmux session shows; one without an agent as a grey line without an icon, with its time only while it is looked at. Outside a repository its folder groups it. The folder is the current one of its pane, so `cd` moves it. `x` closes only agents. The first prompt of the day still starts the clock.
+- **Prototype:** e72570e; the head counts repositories, no longer sessions. Checked in a copy of the mock: `cd` to another repository and outside any, arrows, Enter and `x` on such a window, and the clock going on when the last agent closes. Not yet judged by Mateus.
+- **Only in the prototype:** the time without an agent is kept in a hidden session per repository, so all its plain windows share one time, and `dwa status` lists these sessions. The real build would record time by repository, with the session if there is one.
+- **Chosen by the agent, to be confirmed:** a plain window goes by its name in tmux; a window with an agent and other panes is the agent's.
+
 ## Handover from the orchestrating session (2026-12-23)
 It has wrapped up; the redesign stays here, with Mateus. This file is the list from now on, no longer the copy in its scratchpad. What it passed on:
 - `main` is at ac3817c (part 4, agy waiting, git access in worktrees); `ui/feedback` started from 740f0c7 and lacks it. Merged on 2026-12-23, with Mateus's yes.
