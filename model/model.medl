@@ -44,11 +44,11 @@ Each rule has a case whose result is left open, to be predicted. What was meant 
 [#rules-clock]
 
 [:rule [#r-focus]]
-    The time on the @clock goes to the @repository of the @window that has the @focus, whichever @agent works meanwhile and whatever other app the person uses.
+    The time on the @clock goes to the @repository of the @window that has the @focus, whichever @agent works meanwhile. In another app, such as a browser, it still goes to the @window looked at last.
     [:case] An agent works in `shop-api` for 20 minutes. You are in a shell in `notes` for 5 of them, then read in the browser for 15. Who gets how much?
 
 [:rule [#r-start]]
-    The first prompt of the @day starts the @clock. Looking does not.
+    The first thing the person does in tmux on a @day starts the @clock: opening it, going to a @window or typing.
     [:case] You sit down at 9:00, read what the agents did last night, and write the first prompt at 9:20. What does the clock say at 9:30?
 
 [:rule [#r-circle]]
@@ -72,7 +72,7 @@ Each rule has a case whose result is left open, to be predicted. What was meant 
     [:case] You are in an ssh window for 15 minutes, in `shop-web` on the server, where a tmux with dwa runs. Which sidebar shows the clock, and who gets the time?
 
 [:rule [#r-hidden]]
-    dwa counts only in tmux and while the @sidebar is shown.
+    Hiding the @sidebar changes only what is seen: the @clock and the @break|pl go on. Without tmux nothing counts.
     [:case] You hide the sidebar at minute 10, work on for half an hour, and show it again. What does the clock say?
 
 ## The sidebar

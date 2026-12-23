@@ -169,7 +169,10 @@ Known before, not collected here: the selection bar only while the sidebar is ac
 - **Said:** "I am even wondering whether we even need the specification folder."; "it is a test project. But indeed, with a mock and an agent in a tight loop, we covered way more ground."; of one page in medl with cases to predict: "that is fine with me. Let us try it. So we can actually build it all in this branch and merge in main."
 - **Settled:** spec/ gives way to `model/model.medl`: the words, the rules each with a case, and what cannot be seen. Written after the mock, from what survived. Mateus predicts the results before the build; `model/answers.md` holds what was meant, committed before that. A case predicted otherwise means a rule that is unclear, wrong or not needed.
 - **Then:** the real build on this branch, a review by an agent that did not write it, spec/ and its tooling removed once what routing and sync need from it is carried over, merge into main. Pushing main publishes a release and needs the sync repository and the other machines emptied: ask first.
-- **New on the page, not yet agreed:** time counts only while the sidebar is shown (r-hidden); the first prompt after the meant length ends a break too (r-break-end).
+- **Predictions, 2026-12-23:** case 1 (r-focus) as meant, once "the window I have the focus" was cleared up: `notes`. Case 2 (r-start): "it depends, did I open tmux?", so the rule had a gap.
+- **Settled by choosing among options:** time in another app goes to the window looked at last; opening tmux, or the first thing done in it on a day, starts the clock, no longer the first prompt; a break ends by Space, or by the first prompt after its meant length; hiding the sidebar goes on counting, against the recommendation.
+- **Follows:** the clock, the focus and the breaks can no longer depend on a pane of the sidebar, which does them in the prototype.
+- **Open:** the other cases; private use of the machine in the evening, with tmux still open, counts until Space or the 5 minutes without input, a video even longer.
 
 ## Handover from the orchestrating session (2026-12-23)
 It has wrapped up; the redesign stays here, with Mateus. This file is the list from now on, no longer the copy in its scratchpad. What it passed on:

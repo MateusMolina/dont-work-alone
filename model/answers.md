@@ -1,5 +1,7 @@
 # What was meant
 
+The rules r-start and r-hidden changed after this was written: by what Mateus chose, the clock says 30 and 40 (see `feedback.md`, 23).
+
 Written before any prediction. For each case the result by the rules of `model.medl`, and whether the prototype does so (2026-12-23).
 
 | Rule | Result | Prototype |
