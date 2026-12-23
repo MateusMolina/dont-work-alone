@@ -1,4 +1,5 @@
-{:repos {"notes" {:origin "https://github.com/alice/notes.git"}}
+{:repos {"notes" {:origin "https://github.com/alice/notes.git"}
+         "bbb" {}}
  :cases
  [{:name "time-and-background-units-per-project-and-task"
    :satisfy [report/time-report]
@@ -18,9 +19,10 @@
            {:at "2026-12-03T13:00:00Z" :run ["start" "--goal" "G"]}
            {:at "2026-12-03T13:05:00Z" :run ["end"]}
            ;; background sessions with results count on the day their result was recorded
-           {:at "2026-12-03T13:10:00Z" :in "notes" :run ["delegate" "--goal" "BG1" "--task" "dwa#1" "--no-agent"]}
+           {:at "2026-12-03T13:10:00Z" :in "notes" :run ["agent" "working" "--agent-session" "b1" "--open"]}
+           {:run ["edit" "7" "--task" "dwa#1"]}
            {:at "2026-12-03T13:20:00Z" :run ["end" "--session" "7" "--result" "Done"]}
-           {:at "2026-12-03T13:25:00Z" :run ["delegate" "--goal" "BG2" "--project" "bbb" "--no-agent"]}
+           {:at "2026-12-03T13:25:00Z" :in "bbb" :run ["agent" "working" "--agent-session" "b2" "--open"]}
            {:at "2026-12-03T13:30:00Z" :run ["end" "--session" "8" "--result" "Done"]}
            ;; still running: not counted
            {:at "2026-12-03T14:00:00Z" :in "notes" :run ["start" "--goal" "G" "--task" "dwa#1"]}

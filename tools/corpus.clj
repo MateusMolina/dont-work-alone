@@ -11,19 +11,23 @@
               :steps [{:at \"2026-12-03T09:00:00Z\" :in \"notes\" :run [\"start\" ...] ...}]}]}
 
   Each case runs in a fresh folder: its own state (DWA_HOME), and the folders of :repos plus
-  `_`, a folder in no repository, where steps run unless :in names another. In :run, :json,
-  :json-has, :out-has and :err-has, a string starting with \"{root}\" is expanded to that
+  `_`, a folder in no repository, where steps run unless :in names another. In :run, :env,
+  :stdin, :json, :json-has, :out-has and :err-has, a string starting with \"{root}\" is expanded to that
   case's canonical root path (with native path separators). A step's keys:
     :run    the arguments
     :at     DWA_NOW for it, kept by the following steps until one gives another
-    :env    more environment, such as {\"DWA_NOW\" \"garbage\"}
+    :env    more environment, such as {\"DWA_NOW\" \"garbage\"}; what an agent or a multiplexer
+            sets in its own (`outer` below) is never passed on
+    :stdin  what it reads on standard input: a string, or a map, given as JSON (default: nothing)
     :home   which state: a name, `main` unless given (each name is its own folder)
     :exit   :ok (default) or :fail (any non-zero status)
     :json   the exact JSON its standard output must hold
     :json-has  a JSON value the output must contain (maps by key, arrays item by item and as
             long, recursively)
-    :out-has / :err-has  text its standard output / error must contain
-    :err?   true: its standard error must say something
+    :out    the exact standard output, without surrounding whitespace, such as \"\"
+    :out-has / :err-has  text its standard output / error must contain, or a vector of them
+    :out-lacks           text its standard output must not contain, or a vector of them
+    :err?   true: its standard error must say something; false: nothing
     :mv     [from to]: instead of running dwa, renames a path below the case's root, such as
             a sync repository to make it unreachable"
   (:require [babashka.fs :as fs]
@@ -36,21 +40,28 @@
   (or (System/getenv "DWA_BIN")
       (str (fs/absolutize (if (fs/windows?) "target/debug/dwa.exe" "target/debug/dwa")))))
 
+(def ^:private outer
+  "Variables of the environment the runner itself may run in, which would change what dwa does."
+  ["TMUX" "TMUX_PANE" "CLAUDE_CODE_SESSION_ID" "CLAUDE_CODE_ENTRYPOINT"])
+
 (defn sh
-  "Runs `cmd` (a vector) in `dir` with `env` added, as {:exit :out :err}. Leaves finding
-  the program to the OS: babashka's own lookup trips over odd PATH entries."
-  [dir env cmd]
+  "Runs `cmd` (a vector) in `dir` with `env` added and `stdin` (a string or nil) on its
+  standard input, as {:exit :out :err}. Leaves finding the program to the OS: babashka's own
+  lookup trips over odd PATH entries."
+  [dir env cmd & [stdin]]
   (let [pb (ProcessBuilder. ^java.util.List (mapv str cmd))]
     (.directory pb (java.io.File. (str dir)))
     (let [e (.environment pb)]
-      (.remove e "TMUX")
-      (.remove e "TMUX_PANE")
+      (doseq [k outer] (.remove e k))
       (doseq [[k v] env]
         (if (nil? v) (.remove e k) (.put e k v))))
     (let [proc (.start pb)
           out (future (slurp (.getInputStream proc)))
           err (future (slurp (.getErrorStream proc)))]
-      (.close (.getOutputStream proc))
+      ;; a command that does not read its input may have closed it already
+      (try (with-open [in (.getOutputStream proc)]
+             (when stdin (.write in (.getBytes ^String stdin "UTF-8"))))
+           (catch java.io.IOException _))
       {:exit (.waitFor proc) :out @out :err @err})))
 
 (defn- git [dir & args]
@@ -91,6 +102,8 @@
     (and (= (count expected) (count actual)) (every? true? (map contains-json? actual expected)))
     :else (= actual expected)))
 
+(defn- texts [x] (if (sequential? x) x (when x [x])))
+
 (defn- check-step [step {:keys [exit out err]}]
   (let [want-fail (= :fail (:exit step))
         parsed (delay (try (json/parse-string out) (catch Exception _ ::not-json)))]
@@ -101,9 +114,13 @@
       (conj (str "JSON differs\n      expected " (json/generate-string (:json step)) "\n      actual   " (str/trim out)))
       (and (contains? step :json-has) (not (contains-json? @parsed (:json-has step))))
       (conj (str "JSON lacks " (json/generate-string (:json-has step)) "\n      actual " (str/trim out)))
-      (and (:out-has step) (not (str/includes? out (:out-has step)))) (conj (str "output lacks " (pr-str (:out-has step)) ": " (str/trim out)))
-      (and (:err-has step) (not (str/includes? err (:err-has step)))) (conj (str "error lacks " (pr-str (:err-has step)) ": " (str/trim err)))
-      (and (:err? step) (str/blank? err)) (conj "said nothing on standard error"))))
+      (and (contains? step :out) (not= (str/trim out) (:out step)))
+      (conj (str "output differs\n      expected " (pr-str (:out step)) "\n      actual   " (pr-str (str/trim out))))
+      true (into (for [t (texts (:out-has step)) :when (not (str/includes? out t))] (str "output lacks " (pr-str t) ": " (str/trim out))))
+      true (into (for [t (texts (:out-lacks step)) :when (str/includes? out t)] (str "output holds " (pr-str t) ": " (str/trim out))))
+      true (into (for [t (texts (:err-has step)) :when (not (str/includes? err t))] (str "error lacks " (pr-str t) ": " (str/trim err))))
+      (and (true? (:err? step)) (str/blank? err)) (conj "said nothing on standard error")
+      (and (false? (:err? step)) (not (str/blank? err))) (conj (str "said on standard error: " (str/trim err))))))
 
 (defn- run-case [file group {:keys [name steps]} repos]
   (let [root (fs/real-path (fs/create-temp-dir {:prefix "dwa-corpus-"}))]
@@ -121,7 +138,8 @@
                            (:env step))
                 res (if-let [[from to] (:mv step)]
                       (do (fs/move (fs/path root from) (fs/path root to)) {:exit 0 :out "" :err ""})
-                      (sh (fs/path root (or (:in step) "_")) env (into [(bin)] (:run step))))
+                      (sh (fs/path root (or (:in step) "_")) env (into [(bin)] (:run step))
+                          (let [in (:stdin step)] (if (map? in) (json/generate-string in) in))))
                 errs (check-step step res)]
             (recur more (inc i) at
                    (into fails (map #(str group "/" name " step " i " (dwa " (str/join " " (:run step)) "): " %) errs))))))
@@ -134,12 +152,15 @@
 
 (defn -main [& _]
   (let [files (sort (map str (fs/glob "test/corpus" "**/cases.edn")))
-        results (for [f files
-                      :let [data (edn/read-string (slurp f))
-                            group (str (fs/file-name (fs/parent f)))]
-                      c (:cases data)]
-                  [(str group "/" (:name c)) (run-case f group c (:repos data))])
+        cases (for [f files
+                    :let [data (edn/read-string (slurp f))
+                          group (str (fs/file-name (fs/parent f)))]
+                    c (:cases data)]
+                [f group c (:repos data)])
+        ;; each case has its own folders, so they run side by side
+        results (doall (pmap (fn [[f group c repos]] [(str group "/" (:name c)) (run-case f group c repos)]) cases))
         fails (mapcat second results)]
     (doseq [m fails] (println "FAIL" m))
     (println (str (count results) " cases, " (count (filter (comp seq second) results)) " failing"))
+    (shutdown-agents)
     (System/exit (if (seq fails) 1 0))))

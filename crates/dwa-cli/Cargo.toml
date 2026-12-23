@@ -16,11 +16,9 @@ os-notify = ["dep:notify-rust"]
 dwa-core.workspace = true
 dwa-store.workspace = true
 clap.workspace = true
-ratatui.workspace = true
 anyhow.workspace = true
 directories.workspace = true
 chrono.workspace = true
 serde_json.workspace = true
 rusqlite = { workspace = true, features = ["backup"] }
 notify-rust = { workspace = true, optional = true }
-uuid.workspace = true

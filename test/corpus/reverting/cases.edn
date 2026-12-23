@@ -1,4 +1,5 @@
-{:repos {"remote.git" {:bare true}}
+{:repos {"notes" {:origin "https://github.com/alice/notes.git"}
+         "remote.git" {:bare true}}
  :cases
  [{:name "revert-an-end"
    :satisfy [session/revert status/status-json]
@@ -19,26 +20,10 @@
 
   {:name "revert-a-cancel"
    :satisfy [session/revert]
-   :steps [{:at "2026-12-03T09:00:00Z" :run ["delegate" "--goal" "BG" "--no-agent"]}
+   :steps [{:at "2026-12-03T09:00:00Z" :run ["agent" "working" "--agent-session" "bg" "--open"]}
            {:at "2026-12-03T09:10:00Z" :run ["end" "--session" "1" "--cancel"]}
            {:at "2026-12-03T09:11:00Z" :run ["revert"] :out-has "session 1"}
            {:run ["status" "--json"] :json-has {"background" [{"id" 1}]}}]}
-
-  {:name "revert-a-move-removes-the-session-it-started"
-   :satisfy [session/revert]
-   :steps [{:at "2026-12-03T09:00:00Z" :run ["start" "--goal" "A"]}
-           {:at "2026-12-03T09:10:00Z" :run ["move" "--goal" "B" "--result" "RA"]}
-           {:at "2026-12-03T09:12:00Z" :run ["revert"] :out-has "session 2"}
-           {:run ["sessions" "--from" "2026-12-03" "--to" "2026-12-03" "--json"]
-            :json-has [{"id" 1 "goal" "A" "end" nil "result" nil}]}
-           {:run ["status" "--json"] :json-has {"focus" {"id" 1 "unit" {"minutes" 12}}}}]}
-
-  {:name "revert-a-start-that-takes-up-a-background-session"
-   :satisfy [session/revert]
-   :steps [{:at "2026-12-03T09:00:00Z" :run ["delegate" "--goal" "BG" "--no-agent"]}
-           {:at "2026-12-03T09:10:00Z" :run ["start" "--goal" "F" "--parent" "1" "--result" "R"]}
-           {:at "2026-12-03T09:11:00Z" :run ["revert"] :out-has "dwa start --parent"}
-           {:run ["status" "--json"] :json-has {"focus" nil "background" [{"id" 1}]}}]}
 
   {:name "revert-an-edit-and-a-delete"
    :satisfy [session/revert]
@@ -79,13 +64,13 @@
 
   {:name "an-agent-reporting-its-state-does-not-stop-a-revert"
    :satisfy [session/revert-fail session/revert workspace/agent-state-set]
-   :steps [{:at "2026-12-03T09:00:00Z" :run ["delegate" "--goal" "BG" "--agent-session" "a1"]}
+   :steps [{:at "2026-12-03T09:00:00Z" :run ["agent" "working" "--agent-session" "a1" "--open"]}
            {:at "2026-12-03T09:10:00Z" :run ["start" "--goal" "F"]}
            {:at "2026-12-03T09:40:00Z" :run ["stop"]}
            {:at "2026-12-03T09:41:00Z" :run ["agent" "waiting" "--agent-session" "a1"]}
            {:at "2026-12-03T09:42:00Z" :run ["revert"]}
            {:run ["status" "--json"]
-            :json-has {"focus" {"unit" {"minutes" 32}} "background" [{"id" 1 "agent" {"state" "waiting" "minutes" 1}}]}}]}
+           :json-has {"focus" {"unit" {"minutes" 32}} "background" [{"id" 1 "agent" {"state" "waiting" "minutes" 1}}]}}]}
 
   {:name "no-revert-after-ten-minutes"
    :satisfy [session/revert-fail]
@@ -108,4 +93,30 @@
            {:at "2026-12-03T09:32:00Z" :run ["stop"]}
            {:run ["sync"]}
            {:at "2026-12-03T09:33:00Z" :run ["quiet" "10"] :home "laptop"}
-           {:run ["revert"] :exit :fail :err? true}]}]}
+           {:run ["revert"] :exit :fail :err? true}]}
+
+  {:name "revert-a-goal-replaced"
+   :satisfy [session/revert session/goal-set]
+   :steps [{:at "2026-12-03T09:00:00Z" :run ["start"]}
+           ;; the first goal replaces none: nothing to revert
+           {:run ["goal" "First"]}
+           {:run ["revert"] :exit :fail :err? true}
+           {:run ["goal" "Second"]}
+           {:run ["revert"] :out-has ["dwa goal" "session 1"]}
+           {:run ["status" "--json"] :json-has {"focus" {"goal" "First"}}}]}
+
+  {:name "revert-an-end-the-conversation-went-on-after"
+   :satisfy [session/revert agent/agent-report]
+   :steps [{:at "2026-12-03T09:00:00Z" :run ["hook" "UserPromptSubmit"] :stdin {"session_id" "a" "cwd" "{root}/notes"}}
+           {:run ["goal" "G"]}
+           {:at "2026-12-03T09:20:00Z" :run ["hook" "UserPromptSubmit"] :stdin {"session_id" "b" "cwd" "{root}/notes"}}
+           {:at "2026-12-03T09:30:00Z" :run ["end"]}
+           ;; the prompt starts a session for the same conversation, and takes the focus
+           {:at "2026-12-03T09:31:00Z" :run ["hook" "UserPromptSubmit"] :stdin {"session_id" "a" "cwd" "{root}/notes"}}
+           {:run ["status" "--json"] :json-has {"focus" {"id" 3} "background" [{"id" 2}]}}
+           {:at "2026-12-03T09:32:00Z" :run ["hook" "Stop"] :stdin {"session_id" "b" "cwd" "{root}/notes"}}
+           {:at "2026-12-03T09:33:00Z" :run ["revert"] :out-has ["dwa end" "session 1"]}
+           {:run ["status" "--json"]
+           :json-has {"focus" {"id" 1 "goal" "G" "unit" {"minutes" 33} "agent" {"session" "a" "state" "working"}}
+           "background" [{"id" 2 "agent" {"state" "done" "minutes" 1}}] "awaiting_result" []}}
+           {:run ["sessions" "--from" "2026-12-03" "--to" "2026-12-03" "--json"] :json-has [{"id" 1 "end" nil} {"id" 2}]}]}]}

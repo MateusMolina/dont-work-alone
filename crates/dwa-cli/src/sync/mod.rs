@@ -1,6 +1,6 @@
 //! Sync through a git repo you bring (`dwa sync init <url>`, with your credentials already set
 //! up for it): spec/sync.medl. `engine` syncs, `merge` merges. Here: where the mirror lives,
-//! which machine this is, the pane's background worker, the syncs around a command that writes,
+//! which machine this is, the syncs around a command that writes,
 //! and the `dwa sync` commands.
 //!
 //! No machine holds the data: each works on its own copy and merges the others' edits in, so
@@ -20,10 +20,6 @@ pub use engine::Keep;
 use engine::{Outcome, Syncer};
 use merge::Report;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant, SystemTime};
-
 /// This machine's name (@sync/machine-name), kept in the config file (`dwa.conf`).
 pub const MACHINE_KEY: &str = "machine";
 
@@ -123,125 +119,9 @@ fn notes(r: &Report) -> Vec<String> {
         ));
     }
     if r.ended > 0 {
-        out.push("a focus session, unit or pause was open on two machines: the earlier one ended when the later one started".into());
+        out.push("a session had the focus, or a unit or a pause was open, on each of two machines: the earlier one ended when the later one started".into());
     }
     out
-}
-
-/// A failure that retrying won't fix.
-fn fatal(e: &anyhow::Error) -> bool {
-    e.downcast_ref::<merge::Newer>().is_some() || e.to_string().contains("is gone from the remote")
-}
-
-// ------------------------------------------------------------------ the pane
-
-#[derive(Clone, Debug, PartialEq)]
-pub enum State {
-    Ok,
-    /// Couldn't sync (offline, or git said no): retried; changes go out once it works.
-    Trouble(String),
-    /// Syncing stopped in a way retrying won't fix (such as a newer dwa's state in the repo).
-    Failed(String),
-}
-
-/// Sync while the pane is open (@sync/sync-pane): a worker thread that syncs when the pane
-/// opens, then when the state changed, once a minute, and on wake-up. Nothing waits on it: the
-/// pane writes whenever it likes (@sync/sync-pane-keys), and a merge goes into the database it
-/// has open through SQLite.
-pub struct Live {
-    state: Arc<Mutex<State>>,
-    notes: Arc<Mutex<Vec<String>>>,
-    stop: Arc<AtomicBool>,
-    wake: Arc<AtomicBool>,
-    worker: Option<std::thread::JoinHandle<()>>,
-}
-
-impl Live {
-    pub fn state(&self) -> State {
-        self.state.lock().unwrap_or_else(|e| e.into_inner()).clone()
-    }
-
-    /// What the last merges did that the person should know, once.
-    pub fn take_notes(&self) -> Vec<String> {
-        std::mem::take(&mut *self.notes.lock().unwrap_or_else(|e| e.into_inner()))
-    }
-
-    /// The pane saw the clock jump (the machine slept): sync now.
-    pub fn woke(&self) {
-        self.wake.store(true, Ordering::SeqCst);
-    }
-
-    fn spawn(s: Syncer) -> Live {
-        let state = Arc::new(Mutex::new(State::Ok));
-        let notes = Arc::new(Mutex::new(Vec::new()));
-        let stop = Arc::new(AtomicBool::new(false));
-        let wake = Arc::new(AtomicBool::new(true));
-        let (st, nt, sp, wk) = (state.clone(), notes.clone(), stop.clone(), wake.clone());
-        let worker = std::thread::spawn(move || work(&s, &st, &nt, &sp, &wk));
-        Live { state, notes, stop, wake, worker: Some(worker) }
-    }
-}
-
-/// Local changes are looked for this often (no network: a content hash of the database)...
-const LOCAL_EVERY: Duration = Duration::from_secs(15);
-/// ...and the remote this often, or right after a wake-up.
-const REMOTE_EVERY: Duration = Duration::from_secs(60);
-/// A wall-clock jump this big between two looks means the machine slept.
-pub const WAKE_JUMP: Duration = Duration::from_secs(30);
-
-fn set(state: &Mutex<State>, v: State) {
-    *state.lock().unwrap_or_else(|e| e.into_inner()) = v;
-}
-
-fn work(s: &Syncer, state: &Mutex<State>, notes: &Mutex<Vec<String>>, stop: &AtomicBool, wake: &AtomicBool) {
-    let (mut last_local, mut last_remote, mut last_wall) = (Instant::now(), Instant::now(), SystemTime::now());
-    while !stop.load(Ordering::SeqCst) {
-        let wall = SystemTime::now();
-        // A monotonic clock may not count sleep: the wall clock does.
-        let jumped = wall.duration_since(last_wall).is_ok_and(|d| d > WAKE_JUMP);
-        last_wall = wall;
-        let remote_due = wake.swap(false, Ordering::SeqCst) || jumped || last_remote.elapsed() >= REMOTE_EVERY;
-        let local_due = !remote_due && last_local.elapsed() >= LOCAL_EVERY && {
-            last_local = Instant::now();
-            s.local_changed().unwrap_or(true)
-        };
-        if remote_due || local_due {
-            last_remote = Instant::now();
-            match s.sync() {
-                Ok(Outcome::Synced { merged, .. }) => {
-                    set(state, State::Ok);
-                    if let Some(r) = merged {
-                        notes.lock().unwrap_or_else(|e| e.into_inner()).extend(self::notes(&r));
-                    }
-                }
-                Ok(Outcome::Offline(e)) => set(state, State::Trouble(format!("offline ({e}): changes stay here until it works"))),
-                Err(e) if fatal(&e) => return set(state, State::Failed(format!("{e:#}"))),
-                Err(e) => set(state, State::Trouble(format!("{e:#}"))),
-            }
-        }
-        std::thread::sleep(Duration::from_millis(250));
-    }
-}
-
-/// Before the pane opens: start syncing in the background. Returns at once.
-pub fn start_tui(loc: &Location) -> Option<Live> {
-    enabled(loc).then(|| Live::spawn(syncer(loc)))
-}
-
-/// After the pane: the last sync goes to a detached `dwa sync --background`, so closing doesn't
-/// wait on the network (@sync/sync-pane).
-pub fn finish(live: Option<Live>) {
-    let Some(mut live) = live else { return };
-    live.stop.store(true, Ordering::SeqCst);
-    if let Some(w) = live.worker.take() {
-        let _ = w.join();
-    }
-    match live.state() {
-        State::Failed(text) => eprintln!("{}", yellow(&format!("sync: {text}"))),
-        State::Ok | State::Trouble(_) => {
-            let _ = spawn_detached(&["sync", "--background"]);
-        }
-    }
 }
 
 // ------------------------------------------------------------------ around a command
@@ -452,109 +332,6 @@ fn off(loc: &Location) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rusqlite::Connection;
-    use std::process::Command;
-
-    /// A remote, and machines with a database and a mirror each.
-    struct World(PathBuf);
-
-    impl World {
-        fn new(name: &str) -> World {
-            let root = std::env::temp_dir().join(format!("dwa-live-{name}-{}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&root);
-            std::fs::create_dir_all(&root).unwrap();
-            let ok = Command::new("git").args(["init", "-q", "--bare", "-b", "main"]).arg(root.join("remote.git")).output().unwrap().status.success();
-            assert!(ok);
-            World(root)
-        }
-
-        fn syncer(&self, machine: &str) -> Syncer {
-            let dir = self.0.join(machine);
-            if !dir.join(".sync").exists() {
-                std::fs::create_dir_all(&dir).unwrap();
-                assert!(Command::new("git").args(["clone", "-q"]).arg(self.0.join("remote.git")).arg(dir.join(".sync")).output().unwrap().status.success());
-            }
-            Syncer::new(dir.join(".sync"), vec![("dwa.db", dir.join("dwa.db"))], machine.into())
-        }
-
-        fn db(&self, machine: &str) -> Connection {
-            let _ = self.syncer(machine);
-            let path = self.0.join(machine).join("dwa.db");
-            drop(dwa_store::SqliteStore::open(&path).unwrap());
-            Connection::open(path).unwrap()
-        }
-    }
-
-    fn goals(c: &Connection) -> Vec<String> {
-        let mut st = c.prepare("SELECT goal FROM session ORDER BY id").unwrap();
-        st.query_map([], |r| r.get(0)).unwrap().map(|r| r.unwrap()).collect()
-    }
-
-    fn until(what: impl Fn() -> bool) {
-        let start = Instant::now();
-        while !what() {
-            assert!(start.elapsed() < Duration::from_secs(30), "waited 30s");
-            std::thread::sleep(Duration::from_millis(20));
-        }
-    }
-
-    fn stop(mut live: Live) -> State {
-        live.stop.store(true, Ordering::SeqCst);
-        live.worker.take().unwrap().join().unwrap();
-        live.state()
-    }
-
-    const S: &str = "INSERT INTO session (kind, goal, started_at) VALUES";
-
-    #[test]
-    fn panes_open_on_two_machines_bring_each_others_work_in_with_no_question() {
-        let w = World::new("open");
-        let laptop = w.db("laptop");
-        laptop.execute_batch(&format!("{S} ('focus', 'one', 100);")).unwrap();
-        assert!(matches!(w.syncer("laptop").sync().unwrap(), Outcome::Synced { pushed: true, .. }));
-        w.syncer("desktop").take_remote("x").unwrap();
-
-        // Panes open on both, the database open in each.
-        let desktop = w.db("desktop");
-        let (a, b) = (Live::spawn(w.syncer("laptop")), Live::spawn(w.syncer("desktop")));
-        laptop.execute_batch(&format!("UPDATE session SET ended_at = 150; {S} ('focus', 'laptop', 200);")).unwrap();
-        a.woke();
-        until(|| !w.syncer("laptop").local_changed().unwrap());
-        b.woke();
-        until(|| goals(&desktop) == ["one", "laptop"]);
-        // And back, while the laptop's pane is still open.
-        desktop.execute_batch("UPDATE session SET result = 'from the desktop' WHERE id = 2;").unwrap();
-        b.woke();
-        until(|| !w.syncer("desktop").local_changed().unwrap());
-        a.woke();
-        until(|| laptop.query_row("SELECT result FROM session WHERE id = 2", [], |r| r.get::<_, Option<String>>(0)).unwrap().is_some());
-        assert_eq!((stop(a), stop(b)), (State::Ok, State::Ok));
-    }
-
-    #[test]
-    fn a_pane_offline_keeps_going_and_a_newer_dwa_stops_its_syncing() {
-        let w = World::new("trouble");
-        w.db("laptop").execute_batch(&format!("{S} ('focus', 'one', 100);")).unwrap();
-        w.syncer("laptop").sync().unwrap();
-        let remote = w.0.join("remote.git");
-        let gone = w.0.join("gone.git");
-        std::fs::rename(&remote, &gone).unwrap();
-        let live = Live::spawn(w.syncer("laptop"));
-        until(|| matches!(live.state(), State::Trouble(_)));
-        std::fs::rename(&gone, &remote).unwrap();
-        live.woke();
-        until(|| live.state() == State::Ok);
-        stop(live);
-
-        // Another machine, on a newer dwa, pushes.
-        let path = w.0.join("desktop").join("dwa.db");
-        w.syncer("desktop").take_remote("x").unwrap();
-        Connection::open(&path).unwrap().pragma_update(None, "user_version", dwa_store::VERSION + 1).unwrap();
-        w.syncer("desktop").sync().unwrap();
-        let live = Live::spawn(w.syncer("laptop"));
-        until(|| matches!(live.state(), State::Failed(_)));
-        assert!(matches!(stop(live), State::Failed(t) if t.contains("update dwa")));
-    }
 
     #[test]
     fn notes_say_what_a_merge_did() {

@@ -1,12 +1,12 @@
 {["spec/project.medl" :project-domain-one]
  {:digest "sha256:638a87524bb0fa30e0622268920ed991ee01bc21a38025e48fd09c44b9a2e4d5"
-  :deps {["spec/domain.medl" :domain] "sha256:a5250440670e76338fa055418caa80110ed9b9e1f982bfd65bad7ea66c3dfac4"
+  :deps {["spec/domain.medl" :domain] "sha256:5ab7f6d3d47d01ecf10994d0f0d33e47d2202af37e5fe88218998549050638e8"
          ["spec/project.medl" :project] "sha256:9b408e145df49de3597e41821f8300d8e6dee206fd842a480ce9a359ecd7a23d"
          ["spec/project.medl" :project-domain-set] "sha256:61669498fc87eca4ed002c32e0465a499b3e0d0db912931fcd1015e4bd85b700"}}
 
  ["spec/project.medl" :project-domain-set]
  {:digest "sha256:61669498fc87eca4ed002c32e0465a499b3e0d0db912931fcd1015e4bd85b700"
-  :deps {["spec/domain.medl" :domain] "sha256:a5250440670e76338fa055418caa80110ed9b9e1f982bfd65bad7ea66c3dfac4"
+  :deps {["spec/domain.medl" :domain] "sha256:5ab7f6d3d47d01ecf10994d0f0d33e47d2202af37e5fe88218998549050638e8"
          ["spec/project.medl" :folder-project] "sha256:f288c378670a8062df875cd6e0139a84a180c523ae05a2b309e888919d9b0dbc"
          ["spec/project.medl" :project] "sha256:9b408e145df49de3597e41821f8300d8e6dee206fd842a480ce9a359ecd7a23d"}}
 
@@ -21,29 +21,29 @@
 
  ["spec/project.medl" :projects-list]
  {:digest "sha256:60c167b1eece4fd1c9c7cb9b9fe6713621e67ea6f5bc1724773ef2d9d0659fb9"
-  :deps {["spec/domain.medl" :domain] "sha256:a5250440670e76338fa055418caa80110ed9b9e1f982bfd65bad7ea66c3dfac4"
+  :deps {["spec/domain.medl" :domain] "sha256:5ab7f6d3d47d01ecf10994d0f0d33e47d2202af37e5fe88218998549050638e8"
          ["spec/project.medl" :project] "sha256:9b408e145df49de3597e41821f8300d8e6dee206fd842a480ce9a359ecd7a23d"
-         ["spec/session.medl" :session] "sha256:cdfe79562f1eb4e8dec136c9186d0e8ecca91fbc13e2e084aadfacd7a5256601"}}
+         ["spec/session.medl" :session] "sha256:73b51a359e9ff576b552ac87efd0c98bc2910b890ebd8a3fcee67ff03d3dc2c9"}}
 
  ["spec/project.medl" :start-branch]
  {:digest "sha256:7f270396170be17bc386f10c1f03a3bc7e2817a595c0fc99a23ee04bb66bdb6d"
   :deps {["spec/project.medl" :branch] "sha256:b0a698b1e72dcf0f2706d56beefe3e3eb5aacbf5d755fa56413e8c2cfbe27f7b"
          ["spec/project.medl" :folder] "sha256:d61d79d5bab8188ba9f3a7cc280a45870e9df6b4de4a0901eb66603ae4a2a3f1"
-         ["spec/session.medl" :session] "sha256:cdfe79562f1eb4e8dec136c9186d0e8ecca91fbc13e2e084aadfacd7a5256601"}}
+         ["spec/session.medl" :session] "sha256:73b51a359e9ff576b552ac87efd0c98bc2910b890ebd8a3fcee67ff03d3dc2c9"}}
 
  ["spec/project.medl" :start-folder]
  {:digest "sha256:4208172ce3198d156d70c15fe4e88baec41b965ed79ff45831bd56d9b6c730f9"
   :deps {["spec/project.medl" :folder] "sha256:d61d79d5bab8188ba9f3a7cc280a45870e9df6b4de4a0901eb66603ae4a2a3f1"
-         ["spec/session.medl" :session] "sha256:cdfe79562f1eb4e8dec136c9186d0e8ecca91fbc13e2e084aadfacd7a5256601"}}
+         ["spec/session.medl" :session] "sha256:73b51a359e9ff576b552ac87efd0c98bc2910b890ebd8a3fcee67ff03d3dc2c9"}}
 
  ["spec/project.medl" :start-project]
  {:digest "sha256:5b1f8a8aa38c9e0be0b7f7621779cd70a3013bc20ac952491c0740c7181345b1"
   :deps {["spec/project.medl" :folder] "sha256:d61d79d5bab8188ba9f3a7cc280a45870e9df6b4de4a0901eb66603ae4a2a3f1"
          ["spec/project.medl" :folder-project] "sha256:f288c378670a8062df875cd6e0139a84a180c523ae05a2b309e888919d9b0dbc"
          ["spec/project.medl" :project] "sha256:9b408e145df49de3597e41821f8300d8e6dee206fd842a480ce9a359ecd7a23d"
-         ["spec/session.medl" :session] "sha256:cdfe79562f1eb4e8dec136c9186d0e8ecca91fbc13e2e084aadfacd7a5256601"}}
+         ["spec/session.medl" :session] "sha256:73b51a359e9ff576b552ac87efd0c98bc2910b890ebd8a3fcee67ff03d3dc2c9"}}
 
  ["spec/project.medl" :start-task]
  {:digest "sha256:f0e89230972f5697de437223a08757e02ade890b03e008bb50d06c36addd27e1"
   :deps {["spec/project.medl" :task-ref] "sha256:0d14e60334c528e539fcbed6d04ca52b900909c84068ea2179b1eef9d6615a53"
-         ["spec/session.medl" :session] "sha256:cdfe79562f1eb4e8dec136c9186d0e8ecca91fbc13e2e084aadfacd7a5256601"}}}
+         ["spec/session.medl" :session] "sha256:73b51a359e9ff576b552ac87efd0c98bc2910b890ebd8a3fcee67ff03d3dc2c9"}}}

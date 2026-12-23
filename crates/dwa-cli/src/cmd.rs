@@ -1,13 +1,11 @@
-//! The commands other than the terminal interface. They print one line for people, or JSON.
+//! The commands. They print one line for people, or JSON.
 
 use crate::{mux, paths, place, status, Cmd, Svc};
 use anyhow::{bail, Result};
 use clap::Subcommand;
 use dwa_core::model::{AgentState, Id, Reverted, Session};
-use dwa_core::service::{keys, Start};
-use dwa_core::store::{Extended, Pausing};
+use dwa_core::service::{keys, DayView, Report, SessionEdit, Start};
 use dwa_core::time::{fmt_clock, rfc3339};
-use uuid::Uuid;
 
 #[derive(Subcommand)]
 pub enum ConfigCmd {
@@ -80,69 +78,37 @@ fn ctx_suffix(s: &Session) -> String {
     }
 }
 
-/// Starts a background session, opening an agent window unless `agent_session` or `no_agent` is
-/// given (@session/delegate, @workspace/delegate-open, @workspace/delegate-open-fail).
-pub fn delegate(
-    svc: &Svc,
-    goal: Option<String>,
-    brief: Option<String>,
-    project: Option<String>,
-    task: Option<String>,
-    folder: Option<String>,
-    agent_session: Option<String>,
-    agent_kind: Option<String>,
-    model: Option<String>,
-    no_agent: bool,
-) -> Result<Session> {
-    let resolved = place::resolve(svc, None, folder, project)?;
-    let mut start = Start {
-        goal,
-        parent: None,
-        result: None,
-        cancel: false,
-        project: resolved.project,
-        task,
-        folder: resolved.folder,
-        branch: resolved.branch,
-        agent_session,
-        agent_kind,
-    };
-    svc.check_delegate(&start)?;
-    let has_agent_session = start.agent_session.as_deref().is_some_and(|s| !s.trim().is_empty());
-    if !no_agent && !has_agent_session {
-        let kind = match start.agent_kind.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-            Some(k) => k.to_string(),
-            None => svc.default_agent_kind()?,
-        };
-        let template = svc.agent_template(&kind, true)?;
-        let id = Uuid::new_v4().to_string();
-        let brief = brief.as_deref().filter(|b| !b.trim().is_empty());
-        let cmd = mux::fill(&template, &id, brief, model.as_deref().map(str::trim));
-        let folder = start.folder.as_deref().unwrap_or(".");
-        mux::open_window(folder, &cmd, &id)?;
-        start.agent_session = Some(id);
-        start.agent_kind = Some(kind);
-    }
-    Ok(svc.delegate(start)?)
+/// The agent session of the agent that runs this command, as Claude Code names it
+/// (@session/session-meant).
+fn own_agent() -> Option<String> {
+    std::env::var("CLAUDE_CODE_SESSION_ID").ok().filter(|v| !v.trim().is_empty())
 }
 
-/// Shows the multiplexer window of `id` (or the active focus session), resuming its agent in a
+/// @domain/day-done-said
+fn day_done(day: Option<DayView>) {
+    if let Some(d) = day {
+        println!("the day is done: {} focus units count towards its target of {}", d.count, d.target);
+    }
+}
+
+/// Shows the multiplexer window of `id` (or of the session that has the focus), resuming its agent in a
 /// new window when no marked window exists and it runs on this machine (@workspace/go,
 /// @workspace/go-resume, @workspace/go-elsewhere, @workspace/go-fail).
 pub fn go(svc: &Svc, id: Option<Id>) -> Result<Session> {
     let (session, agent) = svc.go_target(id)?;
+    let resume = svc.setting(&keys::resume_key(&agent.kind));
+    svc.look_away(); // the agent in the window it opens reports to dwa meanwhile
     let win = match mux::find_window(&agent.id) {
         Some(w) => w,
         None => {
-            if let Some(m) = agent.machine.as_deref().filter(|m| Some(*m) != svc.machine()) {
+            if let Some(m) = agent.machine.as_deref().filter(|m| *m != crate::sync::machine()) {
                 bail!(
                     "the agent of session {} runs on {m}: go there to look at it, or end it from here (`dwa end --session {} --cancel`, or with a result)",
                     session.id,
                     session.id
                 );
             }
-            let template = svc.agent_template(&agent.kind, false)?;
-            let cmd = mux::fill(&template, &agent.id, None, None);
+            let cmd = mux::fill(&resume?, &agent.id);
             let folder = match agent.folder {
                 Some(f) => f,
                 None => place::cwd_string()?,
@@ -188,52 +154,26 @@ fn machine_name(c: ConfigCmd) -> Result<()> {
 
 pub fn run(svc: &Svc, cmd: Cmd) -> Result<()> {
     match cmd {
-        Cmd::Tui | Cmd::Sync { .. } | Cmd::RunAgent { .. } => unreachable!("handled in main"),
-        Cmd::Start { goal, parent, result, cancel, project, task, folder, agent_session, agent } => {
-            let resolved = place::resolve(svc, parent, folder, project)?;
-            let s = svc.start(Start {
-                goal,
-                parent,
-                result,
-                cancel,
-                project: resolved.project,
-                task,
-                folder: resolved.folder,
-                branch: resolved.branch,
-                agent_session,
-                agent_kind: agent,
-            })?;
-            println!("session {}: {}{}; first focus unit running", s.id, s.goal, ctx_suffix(&s));
+        Cmd::Sync { .. } | Cmd::RunAgent { .. } | Cmd::Hook { .. } => unreachable!("handled in main"),
+        Cmd::Start { goal, project, task, folder } => {
+            let at = place::resolve(folder, project)?;
+            let s = svc.start(Start { goal, project: at.project, task, folder: at.folder, branch: at.branch })?;
+            println!("session {}: {}{}", s.id, s.title(), ctx_suffix(&s));
         }
-        Cmd::Move { goal, parent, result, cancel, project, task, folder, agent_session, agent } => {
-            let resolved = place::resolve(svc, parent, folder, project)?;
-            let s = svc.move_on(Start {
-                goal,
-                parent,
-                result,
-                cancel,
-                project: resolved.project,
-                task,
-                folder: resolved.folder,
-                branch: resolved.branch,
-                agent_session,
-                agent_kind: agent,
-            })?;
-            println!("session {}: {}{}", s.id, s.goal, ctx_suffix(&s));
+        Cmd::Goal { text, session } => {
+            let s = svc.set_goal(session, own_agent().as_deref(), &text.join(" "))?;
+            println!("the goal of session {}: {}", s.id, s.title());
         }
-        Cmd::Delegate { goal, brief, project, task, folder, agent_session, agent, model, no_agent } => {
-            let s = delegate(svc, goal, brief, project, task, folder, agent_session, agent, model, no_agent)?;
-            println!("session {}: {}{}", s.id, s.goal, ctx_suffix(&s));
+        Cmd::Focus { id } => {
+            let s = svc.focus_on(id)?;
+            println!("session {} has the focus: {}{}", s.id, s.title(), ctx_suffix(&s));
         }
         Cmd::Stop => {
-            let (_, length) = svc.stop_unit()?;
-            println!("focus unit ended after {}; take a break, then `dwa unit` or `dwa end`", minutes(length));
+            let (_, length, day) = svc.stop_unit(own_agent().is_some())?;
+            println!("focus unit ended after {}; take a break", minutes(length));
+            day_done(day);
         }
-        Cmd::Pause => match svc.pause()? {
-            Pausing::Unit(_) => println!("focus unit paused; `dwa resume` goes on with it"),
-            Pausing::Break(_) => println!("break paused; `dwa resume` goes on with it"),
-            Pausing::Lasting(_) | Pausing::Idle => unreachable!("the service fails these"),
-        },
+        Cmd::Pause => println!("{} paused; `dwa resume` goes on with it", if svc.pause()? { "focus unit" } else { "break" }),
         Cmd::Resume => {
             let p = svc.resume()?;
             println!("resumed after a pause of {}", minutes(p.length(svc.now())));
@@ -242,53 +182,52 @@ pub fn run(svc: &Svc, cmd: Cmd) -> Result<()> {
             svc.start_unit()?;
             println!("focus unit started");
         }
-        Cmd::Extend { minutes } => match svc.extend(&minutes)? {
-            Extended::Unit(e) => println!("focus unit extended: {} min in all", svc.setting(keys::DUE_LENGTH)?.parse::<i64>().unwrap_or(45) + e),
-            Extended::Break(e) => println!("break extended: {} min in all", svc.setting(keys::BREAK_LENGTH)?.parse::<i64>().unwrap_or(10) + e),
-            Extended::TooShort | Extended::Idle => unreachable!("the service fails these"),
-        },
+        Cmd::Extend { minutes } => {
+            let (unit, length) = svc.extend(&minutes)?;
+            println!("{} extended: {length} min in all", if unit { "focus unit" } else { "break" });
+        }
         Cmd::End { session, result, cancel } => {
-            let s = if cancel { svc.cancel(session)? } else { svc.end(session, result)? };
-            if cancel {
-                println!("cancelled session {}: {}", s.id, s.goal);
-            } else if s.result.is_some() {
-                println!("ended session {}: {}", s.id, s.goal);
-            } else {
-                println!("ended session {}: {} (add the result with `dwa result <text> --session {}`)", s.id, s.goal, s.id);
-            }
+            let agent = own_agent();
+            let (s, day) = svc.end(session, agent.as_deref(), result, cancel, agent.is_some())?;
+            let hint = match (cancel, &s.goal, &s.result) {
+                (false, Some(_), None) => format!(" (add the result with `dwa result <text> --session {}`)", s.id),
+                _ => String::new(),
+            };
+            println!("{} session {}: {}{hint}", if cancel { "cancelled" } else { "ended" }, s.id, s.title());
+            day_done(day);
         }
         Cmd::Result { text, session } => {
             let s = svc.add_result(session, &text.join(" "))?;
-            println!("result recorded for session {}: {}", s.id, s.goal);
+            println!("result recorded for session {}: {}", s.id, s.title());
         }
         Cmd::Edit { id, goal, task, result, start, end, reopen } => {
-            let s = svc.edit(id, goal, task, result, start, end, reopen)?;
+            let s = svc.edit(id, SessionEdit { goal, task, result, start, end, reopen })?;
             if reopen {
-                println!("reopened session {}: {}", s.id, s.goal);
+                println!("reopened session {}: {} (`dwa focus {}` gives it the focus)", s.id, s.title(), s.id);
             } else {
-                println!("changed session {}: {}", s.id, s.goal);
+                println!("changed session {}: {}", s.id, s.title());
             }
         }
         Cmd::Delete { id } => {
             let s = svc.delete(id)?;
-            println!("removed session {}: {} (`dwa revert` brings it back)", s.id, s.goal);
+            println!("removed session {}: {} (`dwa revert` brings it back)", s.id, s.title());
         }
         Cmd::Revert => println!("{}", reverted(&svc.revert()?)),
-        Cmd::Agent { state, agent_session } => {
-            let (st, _known) = svc.agent_report(&state, &agent_session)?;
-            mux::mark_current_pane(agent_session.trim(), st == AgentState::Closed);
+        Cmd::Agent { state, agent_session, open, agent } => {
+            let state = AgentState::parse(state.trim())
+                .ok_or_else(|| anyhow::anyhow!("an agent state is working, waiting, done or closed, not '{state}'"))?;
+            let id = agent_session.trim();
+            let open = if open && svc.session_of(id)?.is_none() { Some(place::opening(None)?) } else { None };
+            svc.report(Report { agent: id, kind: agent.trim(), state, open, prompt: false })?;
+            mux::mark_current_pane(id, state == AgentState::Closed);
         }
         Cmd::Go { id } => {
             let s = go(svc, id)?;
-            println!("session {}: {}", s.id, s.goal);
+            println!("session {}: {}", s.id, s.title());
         }
-        Cmd::Target { domain, n, today } => {
-            let n = svc.set_target(&domain, &n, today)?;
-            if today {
-                println!("{domain}: {n} focus units today");
-            } else {
-                println!("{domain}: {n} focus units a day");
-            }
+        Cmd::Target { n, today } => {
+            let n = svc.set_target(&n, today)?;
+            println!("target: {n} focus units {}", if today { "today" } else { "a day" });
         }
         Cmd::Strategy { domain, strategy } => {
             let s = svc.set_strategy(&domain, &strategy)?;
@@ -342,9 +281,8 @@ pub fn run(svc: &Svc, cmd: Cmd) -> Result<()> {
                 for s in v.as_array().into_iter().flatten() {
                     let get = |k: &str| s[k].as_str().unwrap_or("-").to_string();
                     println!(
-                        "#{} {}  {}  {}  {}  {} min  {}",
+                        "#{} {}  {}  {}  {} min  {}",
                         s["id"],
-                        get("kind"),
                         get("start"),
                         get("domain"),
                         get("project"),
@@ -378,22 +316,8 @@ pub fn run(svc: &Svc, cmd: Cmd) -> Result<()> {
                 for k in keys::USER {
                     println!("{k} = {} (default {})", svc.setting(k)?, keys::default_of(k).unwrap_or("-"));
                 }
-                let agent = svc.default_agent_kind()?;
-                println!("{} = {} (default {})", keys::AGENT, agent, keys::CLAUDE);
-                let mut kinds = vec![keys::CLAUDE.to_string()];
-                if agent != keys::CLAUDE {
-                    kinds.push(agent);
-                }
-                for kind in kinds {
-                    for open in [true, false] {
-                        let k = keys::template_key(&kind, open);
-                        let val = svc.setting(&k).unwrap_or_else(|_| "(unset)".into());
-                        match keys::default_of(&k) {
-                            Some(d) => println!("{k} = {val} (default {d})"),
-                            None => println!("{k} = {val}"),
-                        }
-                    }
-                }
+                let k = keys::resume_key(keys::CLAUDE);
+                println!("{k} = {} (default {})", svc.setting(&k)?, keys::default_of(&k).unwrap_or("-"));
             }
             ConfigCmd::Set { key, value } => {
                 svc.set_setting(&key, Some(&value))?;
@@ -413,7 +337,7 @@ pub fn run(svc: &Svc, cmd: Cmd) -> Result<()> {
             println!("sync   {}", crate::sync::describe(&loc));
             if let Some(f) = svc.focus()? {
                 if let Some(r) = f.running {
-                    println!("now    #{} {} · {}", f.session.id, f.session.goal, fmt_clock(r.length));
+                    println!("now    #{} {} · {}", f.session.id, f.session.title(), fmt_clock(r.length));
                 }
             }
         }

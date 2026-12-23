@@ -1,60 +1,68 @@
-{["spec/status.medl" :status-focus]
- {:digest "sha256:02cf5f24d14f259b3f9ac8de877b94c86cdd63ae69d78c78a8bd7032254d92e8"
-  :deps {["spec/session.medl" :break] "sha256:0602610f239809f57816d2c646c0a54cb113aa7e5d9ad7765cd8cee83d6aed92"
+{["spec/status.medl" :status-day]
+ {:digest "sha256:7362b850cb749d43d8a8f8ff0426e895dbe983e583e354c357e5ca04ea7e4cc3"
+  :deps {["spec/domain.medl" :day-done] "sha256:0581f2fdd90d3c7a145591c6a79f3cbec15b0677066f4bea0a9889262ec8d9e4"
+         ["spec/domain.medl" :target] "sha256:f0f2e17183def90fb9daae4834fe0e2c49af80272fba4ce2438d1e3355779abd"
+         ["spec/domain.medl" :target-count] "sha256:ce4c7891314b366a371caf730442c06921e6be69e5ea797bb2b214df72f36182"
+         ["spec/dwa.medl" :day] "sha256:311ab2db0ad5f9564e8efd331c12789c7316d1b5bab58242d72a4105c82bc1ac"
+         ["spec/session.medl" :focus-unit] "sha256:b8bcf91845b0fd32e922c97479453a5aadbfc3efbbb6246094ef30ac4fbc01c0"
+         ["spec/status.medl" :status-json] "sha256:214a41fe92c2335e8d80f5009123df489b895aee99425cdb801a5d59c9fd19fc"}}
+
+ ["spec/status.medl" :status-domain]
+ {:digest "sha256:fedb42b8f3bbf6c53f8d70afc86118e7612d754002116014891a11d3207b3c78"
+  :deps {["spec/domain.medl" :bu-count] "sha256:e3de53833cd6f0eed1587dc5d37d9f73b1c9e50bcee2e907aaa6ae54d4cd4b90"
+         ["spec/domain.medl" :domain] "sha256:5ab7f6d3d47d01ecf10994d0f0d33e47d2202af37e5fe88218998549050638e8"
+         ["spec/domain.medl" :strategy] "sha256:361c002ced675fadfa8e00b7cf6361ce973b04173b8cf1bb9037ca67019fd427"
+         ["spec/domain.medl" :unit-count] "sha256:0b80d29c15bf33b758fa24943e0a7dc0663d1f86368ab9d52fa3a90a22b5db10"
+         ["spec/dwa.medl" :day] "sha256:311ab2db0ad5f9564e8efd331c12789c7316d1b5bab58242d72a4105c82bc1ac"
+         ["spec/session.medl" :background-unit] "sha256:048dab75dbc2277211520063117cca78378520ca8b8cfad1f64524e1ef934213"
+         ["spec/session.medl" :focus-unit] "sha256:b8bcf91845b0fd32e922c97479453a5aadbfc3efbbb6246094ef30ac4fbc01c0"
+         ["spec/status.medl" :status-json] "sha256:214a41fe92c2335e8d80f5009123df489b895aee99425cdb801a5d59c9fd19fc"}}
+
+ ["spec/status.medl" :status-focus]
+ {:digest "sha256:e94dcb712ce482f81981d5e882c726b5b3ebd9fc2a35ce79b3437445caac4c5a"
+  :deps {["spec/session.medl" :break] "sha256:b12af1d6a8700f11116e48f88337736a49f6c2d868d2218cfe806b6f70954525"
          ["spec/session.medl" :break-length] "sha256:42d1c0355001538fd81ddf5bb31360bf14903646be088b4bae60a1c2787c0293"
          ["spec/session.medl" :due] "sha256:c81ace10cfd69e9464922ee74c7b582ee85bb568fa8cc01bef6071754d1218f2"
          ["spec/session.medl" :due-length] "sha256:913fb24fe77d9bf1f57b70360861d6b2a83bceb9d1d83c85f16e052f07599711"
          ["spec/session.medl" :extension] "sha256:27981c1c1917f3d75e696e8c833e62e02ec1274a9fce72a3481355696f3aa770"
-         ["spec/session.medl" :focus-session] "sha256:791fb9e4a3d1f747388f8be179741a379bc1f6a1a80bd46bc2a3a31500ab7002"
-         ["spec/session.medl" :focus-unit] "sha256:d3e008efdc37e7b92b915d68b790fbc67a38a9165fbd5b8b06e3c9ffcff4d28e"
+         ["spec/session.medl" :focus] "sha256:d249e1ef6c73eaabe83b648cad32cda2ba03d3f372f7e3aac698c35d5690acf0"
+         ["spec/session.medl" :focus-unit] "sha256:b8bcf91845b0fd32e922c97479453a5aadbfc3efbbb6246094ef30ac4fbc01c0"
          ["spec/session.medl" :over] "sha256:951bf79eb6a77329fe90d2630306286fd6d719cf960c11e38f99a7d96bcd7efe"
          ["spec/session.medl" :pause] "sha256:ac07530bd979ba2b840dc8a96e5f404661a44a5638abc495c85a03b58d420388"
-         ["spec/session.medl" :unit-session] "sha256:a387d45654ea030ec1d68e28d856a1394c820102f87350f401f80d4bba50cf78"
-         ["spec/status.medl" :status-json] "sha256:ac34541d95fc1b915344d6ea9351da0c85f984c077b7f3304105fc470610521d"
-         ["spec/status.medl" :status-session] "sha256:29acff41b8f721d465d87a346904a53fc75b759bb68e5a5b84cfe356f05f6fc3"}}
+         ["spec/session.medl" :session] "sha256:73b51a359e9ff576b552ac87efd0c98bc2910b890ebd8a3fcee67ff03d3dc2c9"
+         ["spec/session.medl" :unit-session] "sha256:05368a867d734d2b5fe1612beca9852d399ea167bf6749e1ebeb2dae356320a1"
+         ["spec/status.medl" :status-json] "sha256:214a41fe92c2335e8d80f5009123df489b895aee99425cdb801a5d59c9fd19fc"
+         ["spec/status.medl" :status-session] "sha256:872a94f90a1a2cde8cef8691fba2aff1ad4ce55fffd6a0086a031712b3640d8a"}}
 
  ["spec/status.medl" :status-json]
- {:digest "sha256:ac34541d95fc1b915344d6ea9351da0c85f984c077b7f3304105fc470610521d"
+ {:digest "sha256:214a41fe92c2335e8d80f5009123df489b895aee99425cdb801a5d59c9fd19fc"
   :deps {["spec/alert.medl" :quiet] "sha256:359f0e188da29d8947a326b2e9f126690c4184daa3ec92172f0bfd3c0374e88e"
-         ["spec/domain.medl" :bu-count] "sha256:1ad8eed6cf8041085f0b57d47693fd7b984f02bc3bd9563bf074c703136fa14c"
-         ["spec/domain.medl" :domain] "sha256:a5250440670e76338fa055418caa80110ed9b9e1f982bfd65bad7ea66c3dfac4"
-         ["spec/domain.medl" :known-domain] "sha256:bdf1883a6fce07faa0e99043410df6c98c99f530e934fe41f2dcbcd2c9da0a16"
-         ["spec/domain.medl" :unit-count] "sha256:bce8cd6b9b13be090425cf83b5b1db704d20a1af55f917b4a7dbfe8180b724c7"
+         ["spec/domain.medl" :bu-count] "sha256:e3de53833cd6f0eed1587dc5d37d9f73b1c9e50bcee2e907aaa6ae54d4cd4b90"
+         ["spec/domain.medl" :domain] "sha256:5ab7f6d3d47d01ecf10994d0f0d33e47d2202af37e5fe88218998549050638e8"
+         ["spec/domain.medl" :known-domain] "sha256:d71016fc82c770900dd6cfe325643d5460eb761d671d192f9b76b66015b0633f"
+         ["spec/domain.medl" :unit-count] "sha256:0b80d29c15bf33b758fa24943e0a7dc0663d1f86368ab9d52fa3a90a22b5db10"
          ["spec/dwa.medl" :day] "sha256:311ab2db0ad5f9564e8efd331c12789c7316d1b5bab58242d72a4105c82bc1ac"
          ["spec/dwa.medl" :timestamp] "sha256:357390771b7e6b9cb3b1f0f8ab0bb56537297c1f0ca9f41ce8b5ddca28a83824"
-         ["spec/session.medl" :awaiting-result] "sha256:fa2fd8910cb6413b916dc3696688c901b20e1803ddf6c4f62d4ebdb3d4b0e061"
-         ["spec/session.medl" :background-session] "sha256:1ab6730956e25831a45781a999cf7f1f634bcbc7d83edc4355c84a8ab468b4fd"
-         ["spec/session.medl" :background-unit] "sha256:89e530e7344d042dbf315ee0d967aaca1b0917fc899b31564d60db10487594b2"
-         ["spec/session.medl" :focus-session] "sha256:791fb9e4a3d1f747388f8be179741a379bc1f6a1a80bd46bc2a3a31500ab7002"
-         ["spec/session.medl" :focus-unit] "sha256:d3e008efdc37e7b92b915d68b790fbc67a38a9165fbd5b8b06e3c9ffcff4d28e"
-         ["spec/session.medl" :session] "sha256:cdfe79562f1eb4e8dec136c9186d0e8ecca91fbc13e2e084aadfacd7a5256601"
+         ["spec/session.medl" :awaiting-result] "sha256:f32e4427b66c3fcc24628c85ae78ed6f21edca3389def19888319cc8888f9908"
+         ["spec/session.medl" :background-session] "sha256:6e4d568cd2ce0cb0c09c1980eba4ce4ec2015ea33b71c00561d5ed12efac01ad"
+         ["spec/session.medl" :background-unit] "sha256:048dab75dbc2277211520063117cca78378520ca8b8cfad1f64524e1ef934213"
+         ["spec/session.medl" :focus] "sha256:d249e1ef6c73eaabe83b648cad32cda2ba03d3f372f7e3aac698c35d5690acf0"
+         ["spec/session.medl" :focus-unit] "sha256:b8bcf91845b0fd32e922c97479453a5aadbfc3efbbb6246094ef30ac4fbc01c0"
+         ["spec/session.medl" :session] "sha256:73b51a359e9ff576b552ac87efd0c98bc2910b890ebd8a3fcee67ff03d3dc2c9"
          ["spec/session.medl" :session-id] "sha256:b494878bb1289498fec17a048ef5dd856a5473aa1178603be346d4b47ab7c165"
-         ["spec/status.medl" :status-focus] "sha256:02cf5f24d14f259b3f9ac8de877b94c86cdd63ae69d78c78a8bd7032254d92e8"
-         ["spec/status.medl" :status-session] "sha256:29acff41b8f721d465d87a346904a53fc75b759bb68e5a5b84cfe356f05f6fc3"
-         ["spec/status.medl" :status-today] "sha256:f53b4a27fa93a4b02367922150dc1b54d0e32968f32cf9edb74e0e9201d822e5"}}
+         ["spec/status.medl" :status-day] "sha256:7362b850cb749d43d8a8f8ff0426e895dbe983e583e354c357e5ca04ea7e4cc3"
+         ["spec/status.medl" :status-domain] "sha256:fedb42b8f3bbf6c53f8d70afc86118e7612d754002116014891a11d3207b3c78"
+         ["spec/status.medl" :status-focus] "sha256:e94dcb712ce482f81981d5e882c726b5b3ebd9fc2a35ce79b3437445caac4c5a"
+         ["spec/status.medl" :status-session] "sha256:872a94f90a1a2cde8cef8691fba2aff1ad4ce55fffd6a0086a031712b3640d8a"}}
 
  ["spec/status.medl" :status-session]
- {:digest "sha256:580e78a37d69b216c3f09fac30b3094765b3820a30226729ee1b1a5e587429b2"
-  :deps {["spec/session.medl" :background-session] "sha256:f6f92fc904dc6752f912518d932fa1f5d60bc231ff8b82a0f599ebf65cf7221d"
-         ["spec/session.medl" :parent] "sha256:d77143c9c38d35c3d467b9eb2a61ae57891eee9bf5745c8d67a1faaf2c2ed946"
-         ["spec/session.medl" :session] "sha256:cdfe79562f1eb4e8dec136c9186d0e8ecca91fbc13e2e084aadfacd7a5256601"
+ {:digest "sha256:872a94f90a1a2cde8cef8691fba2aff1ad4ce55fffd6a0086a031712b3640d8a"
+  :deps {["spec/session.medl" :background-session] "sha256:6e4d568cd2ce0cb0c09c1980eba4ce4ec2015ea33b71c00561d5ed12efac01ad"
+         ["spec/session.medl" :session] "sha256:73b51a359e9ff576b552ac87efd0c98bc2910b890ebd8a3fcee67ff03d3dc2c9"
          ["spec/session.medl" :session-id] "sha256:b494878bb1289498fec17a048ef5dd856a5473aa1178603be346d4b47ab7c165"
-         ["spec/status.medl" :status-json] "sha256:ac34541d95fc1b915344d6ea9351da0c85f984c077b7f3304105fc470610521d"
+         ["spec/status.medl" :status-json] "sha256:214a41fe92c2335e8d80f5009123df489b895aee99425cdb801a5d59c9fd19fc"
          ["spec/sync.medl" :machine-name] "sha256:b831d5bb1bb4f55947b5b4343c7988e7232fe671f2be07b88109be7da0ba501a"
-         ["spec/workspace.medl" :agent-kind] "sha256:02bea4e121a75eeaf30dc08ef0cdab9b4bab770cb40178cd5428dc87197fcf3b"
-         ["spec/workspace.medl" :agent-record-kind] "sha256:dc681ec442f6446c424bf40b4dc8497e1aa3b48a01862971d2bb511e771f7c98"
+         ["spec/workspace.medl" :agent-kind] "sha256:01ed749ba78caa5acea95ca287e4e3bc48b95edc86bf16e15debc7867aa4a762"
+         ["spec/workspace.medl" :agent-open] "sha256:c16e6fab856752dd1b94b864ba163dcb648588e2210297a03d534ac28d67ffb0"
          ["spec/workspace.medl" :agent-session] "sha256:11ebf47cb3803bff8b80e4d498bc8e548f4aed72568e8f7e4d99fe6f78d2367c"
-         ["spec/workspace.medl" :agent-state] "sha256:5eccfd537524d874cf86c008f43e2adc65c1f8679dc55e15ad1f9cc29a0c74f1"}}
-
- ["spec/status.medl" :status-today]
- {:digest "sha256:f53b4a27fa93a4b02367922150dc1b54d0e32968f32cf9edb74e0e9201d822e5"
-  :deps {["spec/domain.medl" :bu-count] "sha256:1ad8eed6cf8041085f0b57d47693fd7b984f02bc3bd9563bf074c703136fa14c"
-         ["spec/domain.medl" :domain] "sha256:a5250440670e76338fa055418caa80110ed9b9e1f982bfd65bad7ea66c3dfac4"
-         ["spec/domain.medl" :strategy] "sha256:3f75d2d1252a3ff0682b8f945b9699dc56551b36da9a5456a00d131bc58b289e"
-         ["spec/domain.medl" :target] "sha256:f1e9297b268d89b88bb8f26e11fbc07e3486a84015217cc1b86fff1d20348489"
-         ["spec/domain.medl" :unit-count] "sha256:bce8cd6b9b13be090425cf83b5b1db704d20a1af55f917b4a7dbfe8180b724c7"
-         ["spec/dwa.medl" :day] "sha256:311ab2db0ad5f9564e8efd331c12789c7316d1b5bab58242d72a4105c82bc1ac"
-         ["spec/session.medl" :background-unit] "sha256:89e530e7344d042dbf315ee0d967aaca1b0917fc899b31564d60db10487594b2"
-         ["spec/session.medl" :focus-session] "sha256:791fb9e4a3d1f747388f8be179741a379bc1f6a1a80bd46bc2a3a31500ab7002"
-         ["spec/session.medl" :focus-unit] "sha256:d3e008efdc37e7b92b915d68b790fbc67a38a9165fbd5b8b06e3c9ffcff4d28e"
-         ["spec/status.medl" :status-json] "sha256:ac34541d95fc1b915344d6ea9351da0c85f984c077b7f3304105fc470610521d"}}}
+         ["spec/workspace.medl" :agent-state] "sha256:e83319b49becc676b95dc33f644daf63b039f98a9357c9f58354bcca9733be14"}}}

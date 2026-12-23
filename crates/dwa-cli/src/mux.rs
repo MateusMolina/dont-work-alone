@@ -1,6 +1,6 @@
 //! The terminal multiplexer (`tmux` / `psmux`) and agent command templates
 //! (spec/workspace.medl: @workspace/agent-kind-fill, @workspace/agent-mark,
-//! @workspace/delegate-open, @workspace/window-session, @workspace/go, @workspace/go-resume).
+//! @workspace/window-session, @workspace/go, @workspace/go-resume).
 
 use anyhow::{bail, Context, Result};
 use std::process::Command;
@@ -29,75 +29,24 @@ impl Window {
     }
 }
 
-/// Splits a command template at ASCII spaces outside double quotes, removes the quotes, and
-/// replaces `{id}` with `id` and `{brief}` with `brief` as one argument, dropping a bare
-/// `{brief}` token when there is no brief (@workspace/agent-kind-fill), and `{model}` with
-/// `model`, dropping every token that contains it when there is none
-/// (@workspace/agent-kind-fill-model).
-pub fn fill(template: &str, id: &str, brief: Option<&str>, model: Option<&str>) -> Vec<String> {
-    let brief = brief.filter(|b| !b.is_empty());
-    let model = model.filter(|m| !m.is_empty());
-    let mut tokens: Vec<String> = Vec::new();
-    let mut cur = String::new();
+/// Splits a resume command at the spaces outside double quotes, removes the quotes, and
+/// replaces `{id}` with `id` (@workspace/agent-kind-fill).
+pub fn fill(template: &str, id: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut cur: Option<String> = None;
     let mut in_quotes = false;
-    let mut has_token = false;
     for c in template.chars() {
         match c {
             '"' => {
                 in_quotes = !in_quotes;
-                has_token = true;
+                cur.get_or_insert_default();
             }
-            ' ' if !in_quotes => {
-                if has_token {
-                    tokens.push(std::mem::take(&mut cur));
-                    has_token = false;
-                }
-            }
-            _ => {
-                cur.push(c);
-                has_token = true;
-            }
+            ' ' if !in_quotes => out.extend(cur.take()),
+            _ => cur.get_or_insert_default().push(c),
         }
     }
-    if has_token {
-        tokens.push(cur);
-    }
-
-    let mut out = Vec::with_capacity(tokens.len());
-    for tok in tokens {
-        if tok == "{brief}" && brief.is_none() {
-            continue;
-        }
-        if model.is_none() && tok.contains("{model}") {
-            continue;
-        }
-        let mut s = String::with_capacity(tok.len());
-        let mut rest = tok.as_str();
-        while !rest.is_empty() {
-            if let Some(after) = rest.strip_prefix("{id}") {
-                s.push_str(id);
-                rest = after;
-            } else if let Some(after) = rest.strip_prefix("{model}") {
-                if let Some(m) = model {
-                    s.push_str(m);
-                }
-                rest = after;
-            } else if let Some(after) = rest.strip_prefix("{brief}") {
-                if let Some(b) = brief {
-                    s.push_str(b);
-                }
-                rest = after;
-            } else {
-                let mut chars = rest.chars();
-                if let Some(ch) = chars.next() {
-                    s.push(ch);
-                }
-                rest = chars.as_str();
-            }
-        }
-        out.push(s);
-    }
-    out
+    out.extend(cur);
+    out.into_iter().map(|a| a.replace("{id}", id)).collect()
 }
 
 fn tmux(args: &[&str]) -> Result<String> {
@@ -134,6 +83,13 @@ pub fn mark_current_pane(id: &str, remove: bool) {
     if let Some(pane) = env_nonempty("TMUX_PANE") {
         let _ = mark_pane(&pane, id, remove);
     }
+}
+
+/// The agent session whose mark is on the pane dwa runs in (@agent/agent-clear); none outside
+/// the multiplexer.
+pub fn current_mark() -> Option<String> {
+    let pane = env_nonempty("TMUX_PANE")?;
+    tmux(&["display-message", "-p", "-t", &pane, &format!("#{{{MARK}}}")]).ok().filter(|id| !id.is_empty())
 }
 
 /// Finds a window with a pane marked with `agent_session_id` across every multiplexer session.
@@ -180,7 +136,7 @@ fn target_session() -> (String, bool) {
 
 /// Opens a new detached window in `folder` running `cmd` (from `fill`), in the target
 /// multiplexer session (creating `dwa` if needed), and sets the mark for `agent_session_id`
-/// on its pane (@workspace/delegate-open, @workspace/window-session, @workspace/go-resume).
+/// on its pane (@workspace/window-session, @workspace/go-resume).
 pub fn open_window(folder: &str, cmd: &[String], agent_session_id: &str) -> Result<Window> {
     if cmd.is_empty() {
         bail!("the agent command template is empty");
@@ -295,49 +251,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn fill_splits_outside_quotes_and_substitutes_id_and_brief() {
+    fn fill_splits_outside_quotes_and_puts_the_id_in() {
+        assert_eq!(fill("claude --resume {id}", "abc-1"), ["claude", "--resume", "abc-1"]);
         assert_eq!(
-            fill("claude --session-id {id} {brief}", "abc-1", Some("fix the bug"), None),
-            vec!["claude", "--session-id", "abc-1", "fix the bug"]
-        );
-        assert_eq!(
-            fill("claude --session-id {id} {brief}", "abc-1", None, None),
-            vec!["claude", "--session-id", "abc-1"]
-        );
-        assert_eq!(
-            fill("claude --session-id {id} {brief}", "abc-1", Some(""), None),
-            vec!["claude", "--session-id", "abc-1"]
-        );
-        assert_eq!(
-            fill("claude --resume {id}", "abc-1", None, None),
-            vec!["claude", "--resume", "abc-1"]
+            fill(r#"my-agent  --name "hello world"  --id={id} "" "#, "u1"),
+            ["my-agent", "--name", "hello world", "--id=u1", ""]
         );
     }
 
     #[test]
-    fn fill_handles_quotes_spaces_and_does_not_reexpand_brief() {
-        assert_eq!(
-            fill(r#"my-agent  --name "hello world"  --id={id}  {brief}"#, "u1", Some("check {id} now"), None),
-            vec!["my-agent", "--name", "hello world", "--id=u1", "check {id} now"]
-        );
-        assert_eq!(
-            fill(r#"agent "" "{brief}""#, "u1", None, None),
-            vec!["agent", ""]
-        );
-        assert_eq!(
-            fill(r#"agent --msg="hi {brief}""#, "u1", Some("there"), None),
-            vec!["agent", "--msg=hi there"]
-        );
-        assert_eq!(
-            fill(r#"agent --msg="hi {brief}""#, "u1", None, None),
-            vec!["agent", "--msg=hi "]
-        );
-    }
-
-    #[test]
-    fn window_command_keeps_the_brief_one_argument_whatever_the_shell() {
-        let brief = r#"Write it (see spec/): the repository's #4; "quoted" $HOME & `x` | y"#;
-        let cmd = fill("claude --session-id {id} --model={model} {brief}", "abc-1", Some(brief), Some("sonnet"));
+    fn window_command_keeps_each_argument_whatever_the_shell() {
+        let odd = r#"Write it (see spec/): the repository's #4; "quoted" $HOME & `x` | y"#;
+        let cmd = vec!["claude".to_string(), "--resume".to_string(), odd.to_string()];
         let line = window_command(&cmd);
         let mut words = line.split(' ');
         let (_exe, sub, hex) = (words.next().unwrap(), words.next().unwrap(), words.next().unwrap());
@@ -356,23 +281,5 @@ mod tests {
         assert!(decode_command("zz").is_err());
         assert!(decode_command("616").is_err());
         assert!(decode_command(&"[]".bytes().map(|b| format!("{b:02x}")).collect::<String>()).is_err());
-    }
-
-    #[test]
-    fn fill_leaves_out_arguments_with_model_when_there_is_none() {
-        let open = "claude --session-id {id} --model={model} {brief}";
-        assert_eq!(
-            fill(open, "abc-1", Some("fix"), Some("sonnet")),
-            vec!["claude", "--session-id", "abc-1", "--model=sonnet", "fix"]
-        );
-        assert_eq!(
-            fill(open, "abc-1", Some("fix"), None),
-            vec!["claude", "--session-id", "abc-1", "fix"]
-        );
-        assert_eq!(fill(open, "abc-1", None, Some("")), vec!["claude", "--session-id", "abc-1"]);
-        assert_eq!(
-            fill("agent --model {model}", "u1", None, Some("opus")),
-            vec!["agent", "--model", "opus"]
-        );
     }
 }

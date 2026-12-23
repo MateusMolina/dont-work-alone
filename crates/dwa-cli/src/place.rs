@@ -1,10 +1,9 @@
 //! Where a session works: its folder, its folder project and its git branch
 //! (@project/start-folder, @project/start-project, @project/start-branch,
-//! @project/project-name, @session/parent-defaults).
+//! @project/project-name).
 
-use crate::Svc;
 use anyhow::{bail, Context, Result};
-use dwa_core::model::Id;
+use dwa_core::service::Opening;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -92,39 +91,23 @@ pub fn given_or_current_project(given: Option<String>) -> Option<String> {
     given.filter(|p| !p.trim().is_empty()).or_else(current_project)
 }
 
-/// Resolves the folder, project and branch for a command that starts a session.
-///
-/// - With `--folder`: that folder (must exist), `--project` or its folder project, its branch.
-/// - Without `--folder` and with `--parent`: the parent's folder (or cwd if it has none),
-///   `--project` or the parent's project (@session/parent-defaults), and that folder's branch.
-/// - Otherwise: cwd, `--project` or cwd's folder project, cwd's branch.
-pub fn resolve(svc: &Svc, parent_id: Option<Id>, folder: Option<String>, project: Option<String>) -> Result<Place> {
-    let parent = parent_id.map(|id| svc.session(id)).transpose()?;
-    let given_project = project.filter(|p| !p.trim().is_empty());
-    match folder {
-        Some(f) => {
-            let path = existing_folder(&f)?;
-            let project = given_project.or_else(|| project_of(&path));
-            let branch = branch_of(&path);
-            Ok(Place { folder: Some(clean(path)), project, branch })
-        }
-        None => {
-            if let Some(p) = parent {
-                let folder = match p.folder {
-                    Some(f) => Some(f),
-                    None => Some(cwd_string()?),
-                };
-                let project = given_project.or(p.project);
-                let branch = folder.as_deref().and_then(|f| branch_of(Path::new(f)));
-                Ok(Place { folder, project, branch })
-            } else {
-                let path = cwd()?;
-                let project = given_project.or_else(|| project_of(&path));
-                let branch = branch_of(&path);
-                Ok(Place { folder: Some(clean(path)), project, branch })
-            }
-        }
-    }
+/// Resolves the folder, project and branch for a session that starts: `folder` (which must
+/// exist) or the working directory, `project` or that folder's, and that folder's branch.
+pub fn resolve(folder: Option<String>, project: Option<String>) -> Result<Place> {
+    let path = match folder {
+        Some(f) => existing_folder(&f)?,
+        None => cwd()?,
+    };
+    let project = project.filter(|p| !p.trim().is_empty()).or_else(|| project_of(&path));
+    let branch = branch_of(&path);
+    Ok(Place { folder: Some(clean(path)), project, branch })
+}
+
+/// For the session an agent's report starts, in `folder` or the working directory
+/// (@workspace/agent-open).
+pub fn opening(folder: Option<String>) -> Result<Opening> {
+    let at = resolve(folder, None)?;
+    Ok(Opening { folder: at.folder, project: at.project, branch: at.branch, machine: Some(crate::sync::machine()) })
 }
 
 #[cfg(test)]

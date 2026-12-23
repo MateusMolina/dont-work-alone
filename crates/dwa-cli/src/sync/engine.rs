@@ -437,13 +437,13 @@ mod tests {
         }
     }
 
-    const S: &str = "INSERT INTO session (kind, goal, started_at) VALUES";
+    const S: &str = "INSERT INTO session (goal, started_at) VALUES";
 
     #[test]
     fn writes_on_two_machines_merge_without_a_conflict() {
         let (root, remote) = setup("merge");
         let a = machine(&root, &remote, "laptop");
-        a.sql(&format!("{S} ('focus', 'one', 100);"));
+        a.sql(&format!("{S} ('one', 100);"));
         pushed(a.s.sync().unwrap());
         let b = machine(&root, &remote, "desktop");
         b.s.take_remote("x").unwrap();
@@ -469,13 +469,13 @@ mod tests {
     fn sessions_started_on_both_keep_the_repos_ids() {
         let (root, remote) = setup("ids");
         let a = machine(&root, &remote, "laptop");
-        a.sql(&format!("{S} ('focus', 'one', 100);"));
+        a.sql(&format!("{S} ('one', 100);"));
         pushed(a.s.sync().unwrap());
         let b = machine(&root, &remote, "desktop");
         b.s.take_remote("x").unwrap();
-        a.sql(&format!("UPDATE session SET ended_at = 150; {S} ('background', 'laptop two', 200);"));
+        a.sql(&format!("UPDATE session SET ended_at = 150; {S} ('laptop two', 200);"));
         pushed(a.s.sync().unwrap());
-        b.sql(&format!("{S} ('background', 'desktop two', 300);"));
+        b.sql(&format!("{S} ('desktop two', 300);"));
         let report = pushed(b.s.sync().unwrap()).unwrap();
         assert_eq!(report.moved, [(2, 3)]);
         assert_eq!(b.goals(), ["1 one", "2 laptop two", "3 desktop two"]);
@@ -488,11 +488,11 @@ mod tests {
     fn offline_changes_go_out_with_the_next_sync() {
         let (root, remote) = setup("offline");
         let a = machine(&root, &remote, "laptop");
-        a.sql(&format!("{S} ('focus', 'one', 100);"));
+        a.sql(&format!("{S} ('one', 100);"));
         pushed(a.s.sync().unwrap());
         let gone = root.join("gone.git");
         std::fs::rename(&remote, &gone).unwrap();
-        a.sql(&format!("{S} ('focus', 'two', 200);"));
+        a.sql(&format!("{S} ('two', 200);"));
         assert!(matches!(a.s.sync().unwrap(), Outcome::Offline(_)));
         assert!(a.s.local_changed().unwrap());
         std::fs::rename(&gone, &remote).unwrap();
@@ -505,7 +505,7 @@ mod tests {
     fn the_old_lease_and_conflict_are_dropped() {
         let (root, remote) = setup("lease");
         let a = machine(&root, &remote, "laptop");
-        a.sql(&format!("{S} ('focus', 'one', 100);"));
+        a.sql(&format!("{S} ('one', 100);"));
         pushed(a.s.sync().unwrap());
         // As an earlier version left it: a lease in the repo, a conflict recorded here.
         std::fs::write(a.s.mirror.join(OLD_LEASE), "machine = laptop\nsince = 1\n").unwrap();

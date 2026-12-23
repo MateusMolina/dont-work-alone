@@ -1,19 +1,20 @@
-//! `dwa`: the command line and terminal interface of Don't Work Alone (spec/*.medl).
+//! `dwa`: the command line of Don't Work Alone (spec/*.medl).
 
 mod cmd;
+mod hook;
 mod mux;
+#[allow(dead_code)] // for a frontend that keeps running; the command line gives no alert
 mod notify;
 mod paths;
 mod place;
 mod status;
 mod style;
 mod sync;
-mod tui;
 
 use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand};
 use dwa_core::model::Id;
-use dwa_core::service::Service;
+use dwa_core::service::{keys, Service};
 use dwa_core::time::{Clock, FixedClock, SystemClock};
 use dwa_store::SqliteStore;
 
@@ -38,77 +39,12 @@ pub struct Cli {
 
 #[derive(Subcommand)]
 pub enum Cmd {
-    /// Open the terminal interface (default)
-    Tui,
-    /// Start a focus session and its first focus unit
+    /// Start a session and give it the focus: for work without an agent, whose sessions start by themselves
     Start {
         /// What you expect to have when this session ends
         #[arg(long, short)]
         goal: Option<String>,
-        /// The session to start from; if it is an active background session, it ends
-        #[arg(long)]
-        parent: Option<Id>,
-        /// Result for the active background session `--parent` ends
-        #[arg(long, short)]
-        result: Option<String>,
-        /// Cancel the active background session `--parent` ends instead: no result, none asked for
-        #[arg(long, conflicts_with = "result")]
-        cancel: bool,
-        /// The project (default: the folder project of `--folder` or the working directory)
-        #[arg(long, short)]
-        project: Option<String>,
-        /// What in the project it works on, such as an issue (`dwa#1`)
-        #[arg(long, short)]
-        task: Option<String>,
-        /// The folder the session works in (default: the working directory, or `--parent`'s)
-        #[arg(long, short)]
-        folder: Option<String>,
-        /// The agent session this session refers to
-        #[arg(long)]
-        agent_session: Option<String>,
-        /// The agent kind (default: `config get agent`)
-        #[arg(long)]
-        agent: Option<String>,
-    },
-    /// End the active focus session and start the next one, carrying the unit or break over
-    Move {
-        /// What you expect to have when this session ends
-        #[arg(long, short)]
-        goal: Option<String>,
-        /// The session to move on from instead of the active focus session
-        #[arg(long)]
-        parent: Option<Id>,
-        /// Result for the session this ends (the active focus session, or `--parent` when it is an active background session)
-        #[arg(long, short)]
-        result: Option<String>,
-        /// Cancel the session this ends instead: no result, none asked for
-        #[arg(long, conflicts_with = "result")]
-        cancel: bool,
-        /// The project (default: the folder project, or `--parent`'s)
-        #[arg(long, short)]
-        project: Option<String>,
-        /// What in the project it works on, such as an issue (`dwa#1`)
-        #[arg(long, short)]
-        task: Option<String>,
-        /// The folder the session works in (default: the working directory, or `--parent`'s)
-        #[arg(long, short)]
-        folder: Option<String>,
-        /// The agent session this session refers to
-        #[arg(long)]
-        agent_session: Option<String>,
-        /// The agent kind (default: `config get agent`)
-        #[arg(long)]
-        agent: Option<String>,
-    },
-    /// Start a background session, opening an agent window unless `--agent-session` or `--no-agent` is given
-    Delegate {
-        /// What you expect to have when this session ends
-        #[arg(long, short)]
-        goal: Option<String>,
-        /// The first prompt for the agent opened for this session
-        #[arg(long, short)]
-        brief: Option<String>,
-        /// The project (default: the folder project of `--folder` or the working directory)
+        /// The project (default: the git repository of `--folder` or the working directory)
         #[arg(long, short)]
         project: Option<String>,
         /// What in the project it works on, such as an issue (`dwa#1`)
@@ -117,22 +53,24 @@ pub enum Cmd {
         /// The folder the session works in (default: the working directory)
         #[arg(long, short)]
         folder: Option<String>,
-        /// Attach to an existing agent session instead of opening one
-        #[arg(long, conflicts_with = "no_agent")]
-        agent_session: Option<String>,
-        /// The agent kind (default: `config get agent`)
-        #[arg(long)]
-        agent: Option<String>,
-        /// The model the agent runs on, such as `sonnet` (fills `{model}` in the open command)
-        #[arg(long, short)]
-        model: Option<String>,
-        /// Start with no agent (work set aside for later)
-        #[arg(long)]
-        no_agent: bool,
     },
-    /// End the running focus unit, paused or not (the focus session stays active: take a break)
+    /// Set the goal of this agent's session, or of the one that has the focus
+    Goal {
+        /// What you expect to have when the session ends, in your own words
+        #[arg(required = true)]
+        text: Vec<String>,
+        /// The session instead
+        #[arg(long, short)]
+        session: Option<Id>,
+    },
+    /// Give a session the focus; the running focus unit or the break goes along
+    Focus {
+        /// The session id
+        id: Id,
+    },
+    /// End the running focus unit, paused or not (the session keeps the focus: take a break)
     Stop,
-    /// Start the next focus unit of the active focus session, ending the break
+    /// Start the next focus unit, ending the break
     Unit,
     /// Stop the clock of the running focus unit, or of the break, until `dwa resume`
     Pause,
@@ -143,9 +81,9 @@ pub enum Cmd {
         #[arg(allow_negative_numbers = true)]
         minutes: String,
     },
-    /// End the active focus session, or `--session <id>`
+    /// End this agent's session, or the one that has the focus
     End {
-        /// The session to end (default: the active focus session)
+        /// The session to end instead
         #[arg(long, short)]
         session: Option<Id>,
         /// What it produced or found, and how that differs from its goal
@@ -185,34 +123,44 @@ pub enum Cmd {
         #[arg(long)]
         reopen: bool,
     },
-    /// Remove an ended session, its focus units with it (`dwa revert` brings it back)
+    /// Remove an ended session, with its share of the focus units (`dwa revert` brings it back)
     Delete {
         /// The session id
         id: Id,
     },
-    /// Revert the latest action that ended a session or a focus unit, or changed or removed a session
+    /// Revert the latest stop, end, edit, delete or change of a goal (this machine, within 10 minutes)
     Revert,
-    /// Report an agent session's state (`working`, `waiting`, `closed`)
+    /// Report an agent session's state (`working`, `waiting`, `done`, `closed`)
     Agent {
         state: String,
         /// The agent session id
         #[arg(long)]
         agent_session: String,
+        /// Start a session for it when no active one refers to it
+        #[arg(long)]
+        open: bool,
+        /// The kind of agent, for one dwa does not know yet
+        #[arg(long, default_value = keys::CLAUDE)]
+        agent: String,
     },
-    /// Show the window of a session's agent (default: the active focus session), resuming it if closed
+    /// Take a Claude Code hook's JSON on standard input (run by the plugin's hooks)
+    Hook {
+        /// The name of the hook event, such as `UserPromptSubmit`
+        event: String,
+    },
+    /// Show the window of a session's agent, resuming it if closed
     Go {
-        /// The session id (default: the active focus session)
+    /// The session id (default: the one that has the focus)
         id: Option<Id>,
     },
-    /// Set a domain's default target: focus units per day (`--today`: today's only)
+    /// Set how many focus units a day you mean to complete (`--today`: today only)
     Target {
-        domain: String,
         n: String,
         /// Only for the current day
         #[arg(long)]
         today: bool,
     },
-    /// Set how a domain counts its day: `daily` (against a target) or `free` (no target)
+    /// Set whether a domain's focus units count towards the target: `daily` or `free` (they do not)
     Strategy { domain: String, strategy: String },
     /// Show a project's domain, or put it in one (`--domain ""`: in none)
     Project {
@@ -256,7 +204,7 @@ pub enum Cmd {
         #[arg(long)]
         json: bool,
     },
-    /// Read or change settings (`due-length`, `break-length`, `min-unit-length`, `day-start`, `agent`, `agent.<kind>.open|resume`; `data_dir` for this machine)
+    /// Read or change settings (`due-length`, `break-length`, `min-unit-length`, `day-start`, `agent.<kind>.resume`; `data_dir` for this machine)
     #[command(subcommand)]
     Config(cmd::ConfigCmd),
     /// Print where the state is stored
@@ -265,7 +213,7 @@ pub enum Cmd {
     Sync {
         #[command(subcommand)]
         action: Option<sync::SyncCmd>,
-        /// Sync quietly (started by dwa after a command that wrote, or a pane that closed)
+        /// Sync quietly (started by dwa after a command that wrote)
         #[arg(long, hide = true)]
         background: bool,
     },
@@ -309,10 +257,15 @@ pub fn open() -> Result<Svc> {
     // This machine's own records, which sync never carries (@session/revert).
     let local = loc.dir().join("local.db");
     let store = store.with_local(&local).with_context(|| format!("opening {}", local.display()))?;
-    Ok(Service::new(store, clock).on_machine(sync::machine()))
+    Ok(Service::new(store, clock))
 }
 
 fn main() {
+    // An agent waits for its hooks and shows what they say: they fail in silence, whatever
+    // they are given (@agent/agent-hook-quiet).
+    if let Some(event) = hook::event() {
+        return hook::run(&event);
+    }
     let cli = Cli::parse();
     if let Err(e) = main_result(cli) {
         eprintln!("dwa: {e:#}");
@@ -331,39 +284,27 @@ fn main_result(cli: Cli) -> Result<()> {
         // `data_dir` lives outside the data, so it can be changed even when the data folder is missing.
         Some(Cmd::Config(c)) if cmd::is_machine_config(&c) => cmd::machine_config(c),
         Some(Cmd::Sync { action, background }) => sync::command(action, background),
-        command => run(command),
+        command => run(command.unwrap_or(Cmd::Status { json: false })),
     }
 }
 
-fn run(command: Option<Cmd>) -> Result<()> {
+fn run(command: Cmd) -> Result<()> {
     let loc = paths::location()?;
     loc.check()?;
-    match command {
-        None | Some(Cmd::Tui) => {
-            let live = sync::start_tui(&loc);
-            let svc = match open() {
-                Ok(svc) => svc,
-                Err(e) => {
-                    sync::finish(live);
-                    return Err(e);
-                }
-            };
-            let (result, live) = tui::run(svc, live);
-            sync::finish(live);
-            result
-        }
-        Some(c) => {
-            // `dwa agent` runs on every prompt of an agent, and changes only its own agent
-            // session: its change goes out with the next sync (@sync/sync-before-write).
-            let syncs = writes(&c) && !matches!(c, Cmd::Agent { .. });
-            if syncs {
-                sync::before_write(&loc);
-            }
-            let result = open().and_then(|svc| cmd::run(&svc, c));
-            if syncs && result.is_ok() {
-                sync::after_write(&loc);
-            }
-            result
-        }
+    if !writes(&command) {
+        let svc = open()?;
+        svc.look()?;
+        return cmd::run(&svc, command);
     }
+    // An agent waits for `dwa agent`, which changes only what concerns it: its change goes out
+    // with the next sync (@sync/sync-before-write).
+    let syncs = !matches!(command, Cmd::Agent { .. });
+    if syncs {
+        sync::before_write(&loc);
+    }
+    cmd::run(&open()?, command)?;
+    if syncs {
+        sync::after_write(&loc);
+    }
+    Ok(())
 }

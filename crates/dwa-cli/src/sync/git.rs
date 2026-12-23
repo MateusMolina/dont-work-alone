@@ -1,5 +1,5 @@
 //! The system `git`, so the user's own credentials (SSH agent, credential helper) just work.
-//! Every call has a timeout and never prompts: a sync runs in the background of the TUI.
+//! Every call has a timeout and never prompts: a sync runs beside what the person does.
 
 use anyhow::{anyhow, bail, Result};
 use std::io::Read;
