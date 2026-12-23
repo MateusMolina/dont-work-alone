@@ -149,7 +149,10 @@ Known before, not collected here: the selection bar only while the sidebar is ac
 ## 21. Away from the keyboard
 - **Said:** "any robust way to recognize AFK? Keep in mind: the terminal is not the only app the user works. It may have an editor, a browser e.g."
 - **Found:** macOS gives the seconds since the last key or mouse event in any app, with no permission, read in about 0.02 s (`HIDIdleTime`); also whether the screen is locked, and whether an app keeps the display on, as for a video or perhaps a call (seen for a video in Firefox). Windows has the like (`GetLastInputInfo`); Linux depends on the desktop. Neither tried.
-- **Proposed, not yet answered:** after 5 min without input in any app, or a locked screen or sleep, the clock stops, back-dated to the last input, and goes on by itself at the next input; no break and no screen. Not while an app keeps the display on, unless locked. Only this machine's input counts.
+- **Settled ("Nice. Yes."):** after 5 min without input in any app, or a locked screen or sleep, the clock stops, back-dated to the last input, and goes on by itself at the next input; no break and no screen. Not while an app keeps the display on, unless locked. Only this machine's input counts.
+- **Prototype:** 0f1f65f, macOS only; elsewhere the person is never away. The clock is grey with "away" after it. The count goes back to the last input, for sleep to when the machine slept. A break goes on whether the person is there or not. Checked in a copy of the mock with made-up signs (away, back, locked, video, break); sleep only in unit tests; the real signs are read, but not waited for. Over ssh what is typed in tmux counts instead of the input of the machine; not tried.
+- **Tooling:** a file `.sidebar/idle` in the data folder stands in for the system: seconds without input, and `locked` or `held`.
+- **Open:** two machines that sync and both show the sidebar: the one left alone would stop the clock of the other (belongs to "one clock", 20); an app that always keeps the display on, such as Amphetamine, turns this off; whether 5 min should be a setting.
 - **Follows:** time in a browser or editor goes on counting for the window looked at last in tmux.
 
 ## Handover from the orchestrating session (2026-12-23)
