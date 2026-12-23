@@ -48,12 +48,13 @@ const INDEX: &str = "[7077]";
 const OURS: &str = "sidebar place";
 /// After any of these a window may need the sidebar, or not any more, or another width; or
 /// another window is looked at.
-const HOOKS: [&str; 8] = [
+const HOOKS: [&str; 9] = [
     "window-linked",
     "window-resized",
     "window-layout-changed",
     "pane-exited",
     "session-window-changed",
+    "window-pane-changed",
     "client-session-changed",
     "client-attached",
     "client-detached",
@@ -340,6 +341,9 @@ pub struct Pane {
     pub window: String,
     /// Whether a client shows its window.
     pub seen: bool,
+    /// Whether it is the active one of its window, or was before that one.
+    pub active: bool,
+    pub last: bool,
     /// Whether a client is attached to a session of its window.
     pub attached: bool,
     pub sidebar: bool,
@@ -369,6 +373,13 @@ impl Snapshot {
         self.pane(id).is_some_and(|me| self.panes.iter().all(|p| p.window != me.window || p.sidebar))
     }
 
+    /// The agent session of the window of `id`, that of the pane active last when it has several.
+    pub fn mark_beside(&self, id: &str) -> Option<&str> {
+        let window = &self.pane(id)?.window;
+        let marked = self.panes.iter().filter(|p| p.window == *window && !p.sidebar && !p.mark.is_empty());
+        marked.min_by_key(|p| (!p.active, !p.last)).map(|p| p.mark.as_str())
+    }
+
     pub fn attached(&self) -> bool {
         self.panes.iter().any(|p| p.attached)
     }
@@ -377,7 +388,7 @@ impl Snapshot {
 /// Reads it in one call of tmux.
 pub fn snapshot() -> Result<Snapshot> {
     let format = format!(
-        "#{{pane_id}}\t#{{window_id}}\t#{{window_active}}\t#{{session_attached}}\t#{{{PANE}}}\t#{{window_zoomed_flag}}\t#{{{MARK}}}\t#{{{ICON}}}\t#{{?#{{==:#{{pane_title}},#{{host}}}},,#{{pane_title}}}}"
+        "#{{pane_id}}\t#{{window_id}}\t#{{window_active}}\t#{{?pane_active,active,#{{?pane_last,last,}}}}\t#{{session_attached}}\t#{{{PANE}}}\t#{{window_zoomed_flag}}\t#{{{MARK}}}\t#{{{ICON}}}\t#{{?#{{==:#{{pane_title}},#{{host}}}},,#{{pane_title}}}}"
     );
     let key = format!("prefix #{{?{BOUND},#{{prefix}},}}");
     let out = tmux(&["show-options", "-sqv", STATE, ";", "display-message", "-p", &key, ";", "list-panes", "-a", "-F", &format])?;
@@ -387,8 +398,8 @@ pub fn snapshot() -> Result<Snapshot> {
 fn parse_snapshot(out: &str) -> Snapshot {
     let mut s = Snapshot::default();
     for line in out.lines() {
-        let f: Vec<&str> = line.splitn(9, '\t').collect();
-        let [id, window, current, clients, sidebar, zoomed, mark, icon, title] = f[..] else {
+        let f: Vec<&str> = line.splitn(10, '\t').collect();
+        let [id, window, current, turn, clients, sidebar, zoomed, mark, icon, title] = f[..] else {
             s.shown |= line == "shown";
             if let Some(key) = line.strip_prefix("prefix ") {
                 s.prefix = key.trim().to_string();
@@ -407,6 +418,8 @@ fn parse_snapshot(out: &str) -> Snapshot {
             id: id.into(),
             window: window.into(),
             seen,
+            active: turn == "active",
+            last: turn == "last",
             attached,
             sidebar: sidebar == "1",
             zoomed: zoomed == "1",
@@ -610,7 +623,7 @@ mod tests {
     #[test]
     fn a_snapshot_joins_a_window_shown_in_two_sessions() {
         let row = |id: &str, window: &str, current: u8, clients: u8, sidebar: &str| {
-            format!("{id}\t{window}\t{current}\t{clients}\t{sidebar}\t0\tm-{id}\t\ta\ttitle")
+            format!("{id}\t{window}\t{current}\tactive\t{clients}\t{sidebar}\t0\tm-{id}\t\ta\ttitle")
         };
         let s = parse_snapshot(&["shown".into(), "prefix C-b".into(), row("%1", "@1", 1, 0, ""), row("%1", "@1", 0, 1, ""), row("%2", "@2", 1, 1, "1")].join("\n"));
         assert_eq!(s.prefix, "C-b");

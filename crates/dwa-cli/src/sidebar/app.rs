@@ -29,6 +29,9 @@ pub struct App {
     status: Option<StatusView>,
     now: Ts,
     selected: Option<Id>,
+    /// Whether the person is in this pane, and the agent session of its window.
+    pub active: bool,
+    beside: Option<String>,
     /// Where the selected tile was, for when it goes.
     at: usize,
     ask: Option<(Ask, String, String)>,
@@ -42,7 +45,7 @@ pub struct App {
 
 impl App {
     pub fn new(machine: String) -> App {
-        App { machine, status: None, now: 0, selected: None, at: 0, ask: None, said: None, help: false, turn: 0, notice: None }
+        App { machine, status: None, now: 0, selected: None, active: false, beside: None, at: 0, ask: None, said: None, help: false, turn: 0, notice: None }
     }
 
     pub fn status(&self) -> Option<&StatusView> {
@@ -66,6 +69,22 @@ impl App {
         Ok(())
     }
 
+    /// Takes note of where the person is. The selection begins at the session of the window.
+    pub fn at(&mut self, active: bool, beside: Option<&str>) {
+        self.beside = beside.map(str::to_string);
+        if active && !self.active && self.ask.is_none() {
+            self.selected = self.here().or_else(|| view::tiles(self.status.as_ref()?).first().map(|(s, _)| s.id));
+            self.at = self.status.iter().flat_map(view::tiles).position(|(s, _)| Some(s.id) == self.selected).unwrap_or(0);
+        }
+        self.active = active;
+    }
+
+    /// The session of the window this pane is in.
+    fn here(&self) -> Option<Id> {
+        let beside = self.beside.as_deref()?;
+        view::tiles(self.status.as_ref()?).iter().find(|(_, a)| a.is_some_and(|a| a.id == beside)).map(|(s, _)| s.id)
+    }
+
     /// Whether a spinner turns.
     pub fn turns(&self) -> bool {
         let working = |st: &StatusView| view::tiles(st).iter().any(|(_, a)| a.is_some_and(|a| a.state == AgentState::Working));
@@ -82,7 +101,7 @@ impl App {
             now: self.now,
             machine: &self.machine,
             titles: s.panes.iter().filter(|p| !p.mark.is_empty()).map(|p| (p.mark.as_str(), p.title.as_str())).collect(),
-            selected: self.selected,
+            selected: if self.active { self.selected } else { self.here() },
             turn: self.turn,
             asks: self.ask.as_ref().map(|(_, prompt, answer)| Question { prompt, answer }),
             said: self.notice.as_deref().map(|s| (s, false)).or(self.said.as_ref().map(|(s, failed)| (s.as_str(), *failed))),
@@ -264,6 +283,31 @@ mod tests {
         t.keys("kkkx");
         assert!(!t.svc.session(1).unwrap().is_active());
         assert_eq!((t.focus(), t.app.selected), (None, Some(2)), "the next one to choose");
+    }
+
+    #[test]
+    fn the_bar_is_at_the_session_of_the_window_until_it_is_moved() {
+        let mut t = T::new(&["one", "two"]);
+        for agent in ["a", "b"] {
+            let open = Some(dwa_core::service::Opening::default());
+            t.svc.report(dwa_core::service::Report { agent, kind: "claude", state: AgentState::Done, open, prompt: false }).unwrap();
+        }
+        t.app.read(&t.svc).unwrap();
+        let of = |t: &T, agent: &str| t.svc.session_of(agent).unwrap().map(|s| s.id);
+        let bar = |t: &T| t.app.view(&Snapshot::default()).selected;
+        let (a, b) = (of(&t, "a"), of(&t, "b"));
+        assert!(a.is_some() && a != b);
+        t.app.at(false, Some("a"));
+        assert_eq!(bar(&t), a);
+        t.app.at(true, Some("a"));
+        assert_eq!(bar(&t), a);
+        t.key(KeyCode::Up);
+        t.app.at(true, Some("a"));
+        assert_ne!(bar(&t), a, "it stays where it was moved");
+        t.app.at(false, Some("a"));
+        assert_eq!(bar(&t), a, "back when the person leaves");
+        t.app.at(false, None);
+        assert_eq!(bar(&t), None);
     }
 
     #[test]

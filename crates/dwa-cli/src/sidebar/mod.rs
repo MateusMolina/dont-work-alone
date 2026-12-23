@@ -257,7 +257,11 @@ impl Pane {
         }
         (self.nudge, self.asked) = (nudge, Some(Instant::now()));
         match tmux::snapshot() {
-            Ok(s) => self.snapshot = s,
+            Ok(s) => {
+                let me = me();
+                self.app.at(s.pane(&me).is_some_and(|p| p.active), s.mark_beside(&me));
+                self.snapshot = s;
+            }
             Err(_) => return false,
         }
         true
@@ -318,6 +322,11 @@ impl Pane {
     fn key(&mut self, code: event::KeyCode, mods: event::KeyModifiers) {
         if self.app.notice.take().is_some() {
             notice::clear();
+        }
+        // The first key may come before the news that this pane is the active one.
+        if !self.app.active {
+            self.asked = None;
+            self.ask_tmux();
         }
         match self.app.key(&self.svc, code, mods) {
             Then::Nothing => {}
