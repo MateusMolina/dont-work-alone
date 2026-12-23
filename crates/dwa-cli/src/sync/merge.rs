@@ -76,17 +76,23 @@ fn quote(name: &str) -> String {
     format!("\"{}\"", name.replace('"', "\"\""))
 }
 
-fn version(path: &Path) -> Result<i64> {
+pub fn version(path: &Path) -> Result<i64> {
     let c = Connection::open(path).with_context(|| format!("opening {}", path.display()))?;
     Ok(c.query_row("PRAGMA user_version", [], |r| r.get(0))?)
 }
 
-/// Brings a snapshot to this dwa's schema, or fails when it is newer.
-fn prepare(path: &Path) -> Result<()> {
+/// The schema of a snapshot, which must be none newer than this dwa's.
+pub fn known(path: &Path) -> Result<i64> {
     let v = version(path)?;
     if v > dwa_store::VERSION {
         return Err(Newer(v).into());
     }
+    Ok(v)
+}
+
+/// Brings a snapshot to this dwa's schema, or fails when it is newer.
+fn prepare(path: &Path) -> Result<()> {
+    let v = known(path)?;
     if v < dwa_store::VERSION {
         drop(SqliteStore::open(path).map_err(|e| anyhow!("{e}"))?);
     }
@@ -99,7 +105,7 @@ pub fn merge(live: &Path, base: Option<&Path>, remote: &Path) -> Result<Report> 
         prepare(p)?;
     }
     // The live database at this dwa's schema too (created when it isn't there yet).
-    let store = SqliteStore::open(live).with_context(|| format!("opening {}", live.display()))?;
+    let store = crate::open_store(live)?;
     let c = store.connection();
     c.busy_timeout(Duration::from_secs(10))?;
     c.execute("ATTACH DATABASE ?1 AS r", [remote.to_string_lossy()])?;

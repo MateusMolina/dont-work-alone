@@ -212,7 +212,7 @@ pub fn window_command(cmd: &[String]) -> String {
 /// How the window names this executable: its path with forward slashes, which every shell
 /// takes as it is, or `dwa` from `PATH` when the path holds a space or cannot be read.
 fn self_command() -> String {
-    std::env::current_exe()
+    crate::update::exe()
         .ok()
         .and_then(|p| p.to_str().map(|s| s.replace('\\', "/")))
         .filter(|s| !s.contains(' ') && !s.contains(['\'', '"', '$', '`', '(', ')', '&', ';', '#']))
@@ -221,7 +221,7 @@ fn self_command() -> String {
 
 /// The path of this executable, or `dwa` from `PATH` when it cannot be read.
 pub fn self_command_path() -> String {
-    std::env::current_exe().ok().and_then(|p| p.to_str().map(str::to_string)).unwrap_or_else(|| "dwa".to_string())
+    crate::update::exe().ok().and_then(|p| p.to_str().map(str::to_string)).unwrap_or_else(|| "dwa".to_string())
 }
 
 /// The window's name: the file stem of the agent's program, such as `claude`.

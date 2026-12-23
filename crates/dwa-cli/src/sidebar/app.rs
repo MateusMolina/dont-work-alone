@@ -38,11 +38,13 @@ pub struct App {
     said: Option<(String, bool)>,
     help: bool,
     pub turn: usize,
+    /// What did not come of a key here, until the next one.
+    pub notice: Option<String>,
 }
 
 impl App {
     pub fn new(machine: String) -> App {
-        App { machine, status: None, now: 0, selected: None, at: 0, ask: None, said: None, help: false, turn: 0 }
+        App { machine, status: None, now: 0, selected: None, at: 0, ask: None, said: None, help: false, turn: 0, notice: None }
     }
 
     pub fn status(&self) -> Option<&StatusView> {
@@ -85,7 +87,7 @@ impl App {
             selected: self.selected,
             turn: self.turn,
             asks: self.ask.as_ref().map(|(_, prompt, answer)| Question { prompt, answer }),
-            said: self.said.as_ref().map(|(s, failed)| (s.as_str(), *failed)),
+            said: self.notice.as_deref().map(|s| (s, false)).or(self.said.as_ref().map(|(s, failed)| (s.as_str(), *failed))),
             help: self.help,
             prefix: &s.prefix,
         }

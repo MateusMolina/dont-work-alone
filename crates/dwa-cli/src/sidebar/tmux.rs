@@ -79,6 +79,17 @@ pub fn lead_file() -> String {
     format!("lead-{name}")
 }
 
+/// Changes when another program is in the place of the one the panes run.
+pub fn renewed() -> String {
+    dir().ok().and_then(|d| std::fs::read_to_string(d.join("renewed")).ok()).unwrap_or_default()
+}
+
+/// Starts the sidebar anew in its pane `me`, ending this process.
+#[cfg(not(unix))]
+pub fn respawn(me: &str) -> Result<()> {
+    tmux(&["respawn-pane", "-k", "-t", me, &command("run")]).map(|_| ())
+}
+
 /// Tells every pane of the sidebar to look at tmux again.
 fn nudge() {
     if let Ok(d) = dir() {

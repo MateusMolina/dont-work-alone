@@ -44,7 +44,14 @@ pub enum Outcome {
     Synced { pushed: bool, merged: Option<Report> },
     /// The remote couldn't be reached (or refused the push); git's reason.
     Offline(String),
+    /// The remote's edits came in, and this machine's stay here: an older dwa could not read
+    /// them (@sync/sync-unreleased).
+    Held { merged: Option<Report> },
 }
+
+/// Why changes stay on this machine (@sync/sync-unreleased).
+pub const HELD: &str = "changes here are not sent: this dwa was built from source, and those of a release could not \
+                        read its format (`dwa sync --new-format` sends them)";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Keep {
@@ -57,6 +64,7 @@ pub struct Status {
     pub base: Option<Commit>,
     pub remote: Option<Commit>,
     pub local_changed: bool,
+    pub held: bool,
     pub remote_changed: bool,
     pub offline: Option<String>,
 }
@@ -68,19 +76,46 @@ pub struct Syncer {
     files: Vec<(&'static str, PathBuf)>,
     pub machine: String,
     net: Duration,
+    /// Whether it may send a newer format than the remote's.
+    new_format: bool,
     /// Content hash per blob id: a blob never changes.
     hashes: RefCell<BTreeMap<String, Option<u64>>>,
 }
 
 impl Syncer {
     pub fn new(mirror: PathBuf, files: Vec<(&'static str, PathBuf)>, machine: String) -> Syncer {
-        Syncer { git: Git::new(&mirror), mirror, files, machine, net: NETWORK, hashes: RefCell::default() }
+        Syncer { git: Git::new(&mirror), mirror, files, machine, net: NETWORK, new_format: false, hashes: RefCell::default() }
     }
 
     /// With a short network timeout, for a command that waits on it.
     pub fn quick(mut self) -> Syncer {
         self.net = QUICK;
         self
+    }
+
+    /// Lets it send a format newer than the remote's, when `yes` (@sync/sync-unreleased).
+    pub fn new_format(mut self, yes: bool) -> Syncer {
+        self.new_format = yes;
+        self
+    }
+
+    /// Whether `remote` holds a state in an older format than the live one, which is not to change.
+    fn held(&self, remote: Option<&str>) -> Result<bool> {
+        if self.new_format {
+            return Ok(false);
+        }
+        for (name, sha) in self.blobs(remote)? {
+            let live = self.live(&name);
+            if live.exists() {
+                let tmp = self.blob_file(&sha, &format!("dwa-format-{name}"))?;
+                let theirs = merge::version(&tmp);
+                remove_db(&tmp);
+                if merge::version(live)? > theirs? {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
     }
 
     fn meta(&self, name: &str) -> PathBuf {
@@ -282,6 +317,9 @@ impl Syncer {
             if changed.is_empty() && !self.has_old_lease(remote.as_deref())? {
                 return Ok(Outcome::Synced { pushed: false, merged });
             }
+            if !changed.is_empty() && self.held(remote.as_deref())? {
+                return Ok(Outcome::Held { merged });
+            }
             let what = if changed.is_empty() { "sync" } else { "changes" };
             let Some(sha) = self.commit_on(remote.as_deref(), &changed, what)? else {
                 return Ok(Outcome::Synced { pushed: false, merged });
@@ -305,6 +343,9 @@ impl Syncer {
             self.fetch().map_err(|e| anyhow!("can't reach the remote: {e}"))?;
             let remote = self.remote()?;
             let files = self.differing(remote.as_deref())?;
+            if !files.is_empty() && self.held(remote.as_deref())? {
+                bail!("{HELD}");
+            }
             match self.commit_on(remote.as_deref(), &files, "kept this machine's data")? {
                 None => {
                     if let Some(r) = &remote {
@@ -328,6 +369,12 @@ impl Syncer {
         let _op = lock::exclusive(&self.op_lock())?;
         self.fetch().map_err(|e| anyhow!("can't reach the remote: {e}"))?;
         let Some(r) = self.remote()? else { bail!("the remote has no data yet") };
+        for sha in self.blobs(Some(&r))?.values() {
+            let tmp = self.blob_file(sha, "dwa-restore-check")?;
+            let known = merge::known(&tmp);
+            remove_db(&tmp);
+            known?;
+        }
         let mut backups = Vec::new();
         for name in self.differing(Some(&r))? {
             let live = self.live(name);
@@ -364,11 +411,13 @@ impl Syncer {
         let _op = lock::exclusive(&self.op_lock())?;
         let offline = self.fetch().err();
         let (remote, base) = (self.remote()?, self.base()?);
+        let local_changed = !self.differing(base.as_deref())?.is_empty();
         Ok(Status {
             url: self.url(),
             base: base.as_deref().map(|b| self.commit_info(b)).transpose()?,
             remote: remote.as_deref().map(|r| self.commit_info(r)).transpose()?,
-            local_changed: !self.differing(base.as_deref())?.is_empty(),
+            local_changed,
+            held: local_changed && self.held(remote.as_deref())?,
             remote_changed: self.blobs(remote.as_deref())? != self.blobs(base.as_deref())?,
             offline,
         })

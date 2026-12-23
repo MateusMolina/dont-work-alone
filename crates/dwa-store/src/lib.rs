@@ -7,7 +7,7 @@ use dwa_core::time::Ts;
 use dwa_core::{Error, Result};
 use rusqlite::types::Value;
 use rusqlite::{params, Connection, OptionalExtension, Row, TransactionBehavior};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// The current schema, for a new file.
 const SCHEMA: &str = r#"
@@ -448,14 +448,38 @@ impl SqliteStore {
         if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
             std::fs::create_dir_all(dir).map_err(|e| Error::Storage(format!("can't create {}: {e}", dir.display())))?;
         }
-        Self::init(Connection::open(path).q()?)
+        Self::init(Connection::open(path).q()?, |_| Ok(()))
+    }
+
+    /// `open`, which first makes a complete copy of a state whose format it changes, at the
+    /// path `copy` gives for the version of that format (@setup/state-backup); the copy it made.
+    pub fn open_keeping(path: &Path, copy: &dyn Fn(i64) -> PathBuf) -> Result<(Self, Option<PathBuf>)> {
+        if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+            std::fs::create_dir_all(dir).map_err(|e| Error::Storage(format!("can't create {}: {e}", dir.display())))?;
+        }
+        let mut kept = None;
+        // By a connection of its own, while the one that changes the format keeps others from
+        // writing.
+        let store = Self::init(Connection::open(path).q()?, |version| {
+            let to = copy(version);
+            let from = Connection::open(path).q()?;
+            from.busy_timeout(std::time::Duration::from_secs(5)).q()?;
+            from.execute("VACUUM INTO ?1", [to.to_string_lossy()])
+                .map_err(|e| Error::Storage(format!("can't copy the state to {} before changing its format: {e}", to.display())))?;
+            kept = Some(to);
+            Ok(())
+        })?;
+        Ok((store, kept))
     }
 
     pub fn open_in_memory() -> Result<Self> {
-        Self::init(Connection::open_in_memory().q()?)
+        Self::init(Connection::open_in_memory().q()?, |_| Ok(()))
     }
 
-    fn init(conn: Connection) -> Result<Self> {
+    /// `keep` is called with the version of a state whose format is about to change, once no
+    /// other process can write to it any more.
+    fn init(conn: Connection, keep: impl FnOnce(i64) -> Result<()>) -> Result<Self> {
+        let mut keep = Some(keep);
         conn.busy_timeout(std::time::Duration::from_secs(5)).q()?;
         // WAL lets `dwa status` and every other command read while one writes.
         let _: String = conn.query_row("PRAGMA journal_mode = WAL", [], |r| r.get(0)).q()?;
@@ -469,7 +493,10 @@ impl SqliteStore {
                 rows.collect::<rusqlite::Result<_>>().q()?
             };
             conn.execute_batch("PRAGMA foreign_keys = OFF;").q()?;
-            let tx = conn.unchecked_transaction().q()?;
+            let tx = rusqlite::Transaction::new_unchecked(&conn, TransactionBehavior::Immediate).q()?;
+            if let Some(keep) = keep.take_if(|_| !tables.is_empty()) {
+                keep(0)?;
+            }
             for t in tables {
                 tx.execute_batch(&format!("DROP TABLE \"{}\";", t.replace('"', "\"\""))).q()?;
             }
@@ -490,6 +517,9 @@ impl SqliteStore {
             let tx = rusqlite::Transaction::new_unchecked(&conn, TransactionBehavior::Immediate).q()?;
             // Another process may have migrated meanwhile.
             let version: i64 = tx.query_row("PRAGMA user_version", [], |r| r.get(0)).q()?;
+            if let Some(keep) = keep.take_if(|_| version < VERSION) {
+                keep(version)?;
+            }
             if version < 2 {
                 // MIGRATE_V1 rebuilds work_session only; work_unit keeps its version 1 columns.
                 tx.execute_batch(MIGRATE_V1).q()?;
@@ -580,7 +610,17 @@ impl SqliteStore {
 
 impl Store for SqliteStore {
     fn begin(&self) -> Result<()> {
-        self.conn.execute_batch("BEGIN IMMEDIATE").q()
+        self.conn.execute_batch("BEGIN IMMEDIATE").q()?;
+        // A newer dwa may have changed the format since this one opened it
+        // (@setup/update-old-running).
+        let version: i64 = self.conn.query_row("PRAGMA main.user_version", [], |r| r.get(0)).q()?;
+        if version != VERSION {
+            self.rollback()?;
+            return Err(Error::Storage(format!(
+                "a newer dwa has changed the format of the state (to {version}, this one knows {VERSION}): start dwa again"
+            )));
+        }
+        Ok(())
     }
 
     fn commit(&self) -> Result<()> {
@@ -1362,5 +1402,25 @@ CREATE INDEX pause_started ON pause(started_at);
         svc.set_quiet(None).unwrap();
         assert!(svc.take_due_alert().unwrap().is_some());
         assert!(svc.take_due_alert().unwrap().is_none(), "already alerted");
+    }
+
+    /// @setup/update-old-running
+    #[test]
+    fn nothing_is_written_once_a_newer_dwa_changed_the_format() {
+        let db = std::env::temp_dir().join(format!("dwa-store-newer-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&db);
+        let old = SqliteStore::open(&db).unwrap();
+        let newer = Connection::open(&db).unwrap();
+        old.begin().unwrap();
+        old.commit().unwrap();
+        newer.pragma_update(None, "user_version", VERSION + 1).unwrap();
+        assert!(old.begin().unwrap_err().to_string().contains("newer dwa"));
+        assert!(old.connection().is_autocommit(), "no transaction stays open");
+        newer.pragma_update(None, "user_version", VERSION).unwrap();
+        old.begin().unwrap();
+        old.rollback().unwrap();
+        for f in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{f}", db.display()));
+        }
     }
 }

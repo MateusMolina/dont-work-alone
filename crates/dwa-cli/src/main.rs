@@ -14,6 +14,7 @@ mod sidebar;
 mod status;
 mod style;
 mod sync;
+mod update;
 
 use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand};
@@ -21,6 +22,7 @@ use dwa_core::model::Id;
 use dwa_core::service::{keys, Service};
 use dwa_core::time::{Clock, FixedClock, SystemClock};
 use dwa_store::SqliteStore;
+use std::path::{Path, PathBuf};
 
 pub type Svc = Service<SqliteStore>;
 
@@ -248,17 +250,31 @@ pub enum Cmd {
         #[arg(long)]
         json: bool,
     },
-    /// Read or change settings (`due-length`, `break-length`, `min-unit-length`, `day-start`, `agent.<kind>.resume`; `data_dir`, `machine` and `claude-status` for this machine)
+    /// Read or change settings (`due-length`, `break-length`, `min-unit-length`, `day-start`, `agent.<kind>.resume`; `data_dir`, `machine`, `claude-status` and `auto-update` for this machine)
     #[command(subcommand)]
     Config(cmd::ConfigCmd),
     /// Connect dwa to the agents of this machine: Claude Code and agy run it at each step
     Setup(setup::Setup),
+    /// Replace dwa by its latest release, when that is newer (dwa does so by itself, unless
+    /// `dwa config set auto-update off`)
+    Update {
+        /// Say nothing (started by dwa itself)
+        #[arg(long, hide = true)]
+        background: bool,
+    },
+    /// What a new dwa does first (run by the one it replaced)
+    #[command(hide = true)]
+    Updated,
     /// Print where the state is stored
     Where,
     /// Sync the state through a git repo (`dwa sync init <url>`); alone, syncs now
     Sync {
         #[command(subcommand)]
         action: Option<sync::SyncCmd>,
+        /// Send the state although an older dwa on another machine cannot read it: for a dwa
+        /// built from source, which otherwise keeps it here
+        #[arg(long, global = true)]
+        new_format: bool,
         /// Sync quietly (started by dwa after a command that wrote)
         #[arg(long, hide = true)]
         background: bool,
@@ -291,7 +307,7 @@ fn writes(cmd: &Cmd) -> bool {
 }
 
 /// The clock: `DWA_NOW` when set (and valid), the machine's otherwise.
-fn clock() -> Result<Box<dyn Clock>> {
+pub fn clock() -> Result<Box<dyn Clock>> {
     match std::env::var(NOW_ENV) {
         Ok(v) => match FixedClock::parse(&v) {
             Some(c) => Ok(Box::new(c)),
@@ -302,11 +318,25 @@ fn clock() -> Result<Box<dyn Clock>> {
     }
 }
 
+/// Opens the state at `db`. When this dwa changes its format, a copy of it as it was stays
+/// beside it, and the sidebar says where (@setup/state-backup).
+pub fn open_store(db: &Path) -> Result<SqliteStore> {
+    let copy = |version: i64| {
+        let at = chrono::Local::now().format("%Y%m%d-%H%M%S");
+        PathBuf::from(format!("{}.format-{version}-{at}", db.display()))
+    };
+    let (store, kept) = SqliteStore::open_keeping(db, &copy).with_context(|| format!("opening {}", db.display()))?;
+    if let Some(copy) = kept {
+        sidebar::notice::add(&format!("the state has a new format; as it was, it is in {}", copy.display()));
+    }
+    Ok(store)
+}
+
 pub fn open() -> Result<Svc> {
     let clock = clock()?;
     let loc = paths::location()?;
     loc.check()?;
-    let store = SqliteStore::open(&loc.db).with_context(|| format!("opening {}", loc.db.display()))?;
+    let store = open_store(&loc.db)?;
     // This machine's own records, which sync never carries (@session/revert).
     let local = loc.dir().join("local.db");
     let store = store.with_local(&local).with_context(|| format!("opening {}", local.display()))?;
@@ -314,6 +344,7 @@ pub fn open() -> Result<Svc> {
 }
 
 fn main() {
+    let _ = update::exe();
     // An agent waits for its hooks and shows what they say: they fail in silence, whatever
     // they are given (@agent/agent-hook-quiet).
     if let Some((agent, event)) = hook::event() {
@@ -345,7 +376,9 @@ fn main_result(cli: Cli) -> Result<()> {
         Some(Cmd::Config(c)) if cmd::is_machine_config(&c) => cmd::machine_config(c),
         Some(Cmd::Models) => route::list_models(),
         Some(Cmd::Setup(s)) => setup::command(s),
-        Some(Cmd::Sync { action, background }) => sync::command(action, background),
+        Some(Cmd::Update { background }) => update::command(background),
+        Some(Cmd::Updated) => update::updated(),
+        Some(Cmd::Sync { action, new_format, background }) => sync::command(action, new_format, background),
         None if sidebar::in_tmux() => sidebar::toggle(),
         command => run(command.unwrap_or(Cmd::Status { json: false })),
     }

@@ -186,6 +186,22 @@ silence, and ignore agents that a program runs, such as `claude -p` and `agy -p`
 waits for a permission nor that it ends: its session never shows `?`, and is closed within seconds of its
 end while the sidebar is shown, otherwise with your next command.
 
+## Updates
+
+A dwa taken from a release replaces itself by the latest one: it looks once a day, and at once when
+your sync repository holds the state of a newer dwa. The new one writes your agents' hooks again and
+takes over the sidebar, which says so.
+
+```sh
+dwa update                         # now; needs the program `gh`, logged in
+dwa config set auto-update off     # on this machine, only when you run `dwa update`
+```
+
+When a new dwa changes the format of the state, a copy of the state as it was stays beside it
+(`dwa.db.format-<n>-<time>`). A dwa built from source never updates by itself, and does not send your
+sync repository a newer format than it holds, which your other machines could not read yet:
+`dwa sync --new-format` does.
+
 ## Layout
 
 ```

@@ -14,10 +14,11 @@ mod merge;
 
 use crate::paths::{self, Location, Source};
 use crate::style::*;
+use crate::update;
 use anyhow::{bail, Result};
 use clap::Subcommand;
 pub use engine::Keep;
-use engine::{Outcome, Syncer};
+use engine::{Outcome, Syncer, HELD};
 use merge::Report;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -64,7 +65,16 @@ fn files(loc: &Location) -> Vec<(&'static str, PathBuf)> {
 }
 
 fn syncer(loc: &Location) -> Syncer {
-    Syncer::new(mirror(loc), files(loc), machine())
+    Syncer::new(mirror(loc), files(loc), machine()).new_format(update::released())
+}
+
+/// Passes on what a sync gave; when the repo holds the state of a newer dwa, looks for that dwa
+/// (@setup/update-auto).
+fn newer<T>(done: Result<T>) -> Result<T> {
+    if done.as_ref().is_err_and(|e| e.downcast_ref::<merge::Newer>().is_some()) {
+        update::look(update::Why::Newer);
+    }
+    done
 }
 
 /// `machine` in the config file, else the host name up to its first dot (@sync/machine-name-default).
@@ -191,13 +201,18 @@ fn work(loc: &Location, stop: &AtomicBool, said: &Mutex<Option<String>>) {
             }
         }
         if due {
-            let (say, failed) = match s.sync() {
-                Ok(Outcome::Synced { merged, .. }) => (merged.map(|r| notes(&r)).filter(|n| !n.is_empty()).map(|n| n.join("; ")), None),
+            let said_of = |merged: Option<Report>| merged.map(|r| notes(&r)).filter(|n| !n.is_empty()).map(|n| n.join("; "));
+            let (say, failed) = match newer(s.sync()) {
+                Ok(Outcome::Synced { merged, .. }) => (said_of(merged), None),
+                Ok(Outcome::Held { merged }) => (said_of(merged), Some(format!("sync: {HELD}"))),
                 Ok(Outcome::Offline(_)) => (None, Some("sync: offline".to_string())),
                 Err(e) => (None, Some(format!("sync: {e:#}"))),
             };
             // The same trouble is said once.
-            let say = say.or_else(|| failed.clone().filter(|_| failed != trouble));
+            let say = match (say, failed.clone().filter(|_| failed != trouble)) {
+                (Some(a), Some(b)) => Some(format!("{a}; {b}")),
+                (a, b) => a.or(b),
+            };
             trouble = failed;
             if say.is_some() {
                 *said.lock().unwrap_or_else(|e| e.into_inner()) = say;
@@ -217,8 +232,8 @@ pub fn before_write(loc: &Location) {
     if !enabled(loc) {
         return;
     }
-    match syncer(loc).quick().sync() {
-        Ok(Outcome::Synced { merged: Some(r), .. }) => {
+    match newer(syncer(loc).quick().sync()) {
+        Ok(Outcome::Synced { merged: Some(r), .. } | Outcome::Held { merged: Some(r) }) => {
             for n in notes(&r) {
                 eprintln!("{}", dim(&format!("sync: {n}")));
             }
@@ -235,15 +250,15 @@ pub fn after_write(loc: &Location) {
         return;
     }
     if crate::isolated() {
-        let _ = syncer(loc).sync();
+        let _ = newer(syncer(loc).sync());
     } else {
         let _ = spawn_detached(&["sync", "--background"]);
     }
 }
 
-fn spawn_detached(args: &[&str]) -> Result<()> {
+pub fn spawn_detached(args: &[&str]) -> Result<()> {
     use std::process::Stdio;
-    let mut cmd = std::process::Command::new(std::env::current_exe()?);
+    let mut cmd = std::process::Command::new(update::exe()?);
     cmd.args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     #[cfg(windows)]
     {
@@ -269,19 +284,19 @@ pub fn describe(loc: &Location) -> String {
 
 // ------------------------------------------------------------------ `dwa sync`
 
-pub fn command(action: Option<SyncCmd>, background: bool) -> Result<()> {
+pub fn command(action: Option<SyncCmd>, new_format: bool, background: bool) -> Result<()> {
     let loc = paths::location()?;
     if background {
         if enabled(&loc) {
-            let _ = syncer(&loc).sync();
+            let _ = newer(syncer(&loc).sync());
         }
         return Ok(());
     }
     match action {
-        Some(SyncCmd::Init { url, keep }) => init(&loc, &url, keep),
+        Some(SyncCmd::Init { url, keep }) => newer(init(&loc, &url, keep, new_format)),
         Some(SyncCmd::Status) => status(&loc),
         Some(SyncCmd::Off) => off(&loc),
-        None => sync_now(&loc),
+        None => sync_now(&loc, new_format),
     }
 }
 
@@ -294,7 +309,7 @@ fn need(loc: &Location) -> Result<Syncer> {
 }
 
 /// @sync/sync-init, @sync/sync-init-both, @sync/sync-init-fail
-fn init(loc: &Location, url: &str, keep: Option<Keep>) -> Result<()> {
+fn init(loc: &Location, url: &str, keep: Option<Keep>, new_format: bool) -> Result<()> {
     loc.check()?;
     if matches!(loc.source, Source::Default | Source::Home) {
         std::fs::create_dir_all(loc.dir())?;
@@ -309,7 +324,7 @@ fn init(loc: &Location, url: &str, keep: Option<Keep>) -> Result<()> {
     }
     git::clone(url, &m)?;
     let done = (|| -> Result<()> {
-        let s = syncer(loc);
+        let s = syncer(loc).new_format(new_format || update::released());
         let local = db::has_rows(&loc.db, "session")?;
         let (remote_state, remote_sessions) = s.remote_data()?;
         match (local, remote_state, remote_sessions, keep) {
@@ -332,6 +347,7 @@ fn init(loc: &Location, url: &str, keep: Option<Keep>) -> Result<()> {
                 Outcome::Synced { pushed: true, .. } => println!("pushed this machine's data to {url}"),
                 Outcome::Synced { .. } => println!("nothing to push yet: your data goes to {url} as you use dwa"),
                 Outcome::Offline(e) => bail!("push failed: {e}"),
+                Outcome::Held { .. } => bail!("{HELD}"),
             },
         }
         Ok(())
@@ -352,9 +368,9 @@ fn init(loc: &Location, url: &str, keep: Option<Keep>) -> Result<()> {
 }
 
 /// @sync/sync-now
-fn sync_now(loc: &Location) -> Result<()> {
-    let s = need(loc)?;
-    match s.sync()? {
+fn sync_now(loc: &Location, new_format: bool) -> Result<()> {
+    let s = need(loc)?.new_format(new_format || update::released());
+    match newer(s.sync())? {
         Outcome::Synced { pushed, merged } => {
             let brought = merged.as_ref().is_some_and(|r| r.applied > 0);
             println!(
@@ -371,6 +387,12 @@ fn sync_now(loc: &Location) -> Result<()> {
             }
         }
         Outcome::Offline(e) => bail!("can't reach the remote: {e}"),
+        Outcome::Held { merged } => {
+            for n in merged.as_ref().map(notes).unwrap_or_default() {
+                println!("{}", dim(&n));
+            }
+            println!("{}", yellow(HELD));
+        }
     }
     Ok(())
 }
@@ -388,7 +410,7 @@ fn status(loc: &Location) -> Result<()> {
         .map(|b| format!("{}, with {}'s change ({})", when(b.at), if b.machine.is_empty() { "?" } else { &b.machine }, short(&b.sha)))
         .unwrap_or_else(|| "never".into());
     println!("last sync   {last}");
-    println!("this side   {}", if st.local_changed { "changes not sent yet" } else { "all sent" });
+    println!("this side   {}", if st.held { HELD } else if st.local_changed { "changes not sent yet" } else { "all sent" });
     let remote = match (&st.offline, &st.remote) {
         (Some(e), _) => yellow(&format!("unreachable: {e}")),
         (None, Some(r)) if st.remote_changed => format!("newer changes from {} ({}): `dwa sync` brings them in", r.machine, when(r.at)),

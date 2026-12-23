@@ -5,13 +5,14 @@
 
 mod app;
 mod layout;
+pub mod notice;
 mod tmux;
 mod view;
 
 use crate::mux::env_nonempty;
 use crate::sync::lock::{self, Lock};
 use crate::sync::Live;
-use crate::{cmd, notify, paths, programs, Svc};
+use crate::{cmd, notify, paths, programs, update, Svc};
 use anyhow::{bail, Result};
 use app::{App, Then};
 use clap::Subcommand;
@@ -85,10 +86,19 @@ pub fn watched() -> bool {
 fn run() {
     let mut terminal = ratatui::init();
     std::panic::set_hook(Box::new(|_| {}));
+    let mut renewed = tmux::renewed();
     loop {
+        if tmux::renewed() != renewed {
+            ratatui::restore();
+            replace_myself();
+            // It could not: this one goes on.
+            renewed = tmux::renewed();
+            terminal = ratatui::init();
+        }
         let turn = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| Pane::open()?.run(&mut terminal)));
         let why = match turn {
-            Ok(Ok(())) => break,
+            Ok(Ok(End::Over)) => break,
+            Ok(Ok(End::Renewed)) => continue,
             Ok(Err(e)) => format!("dwa: {e:#}"),
             Err(_) => "dwa: the sidebar failed".into(),
         };
@@ -100,6 +110,35 @@ fn run() {
         }
     }
     ratatui::restore();
+}
+
+/// Has every pane of the sidebar make way for the program that is now in its place
+/// (@setup/update-after).
+pub fn renew() -> Result<()> {
+    std::fs::write(tmux::dir()?.join("renewed"), format!("{} {}", update::VERSION, std::process::id()))?;
+    Ok(())
+}
+
+/// Runs the program that is now in the place of this one, in the same pane; returns when it
+/// cannot.
+fn replace_myself() {
+    #[cfg(unix)]
+    if let Ok(exe) = update::exe() {
+        use std::os::unix::process::CommandExt;
+        let _ = std::process::Command::new(exe).args(["sidebar", "run"]).exec();
+    }
+    #[cfg(not(unix))]
+    if tmux::respawn(&me()).is_ok() {
+        std::thread::sleep(SLOW);
+    }
+}
+
+/// Why a pane stops showing the state.
+enum End {
+    /// Nothing is left to be there for.
+    Over,
+    /// Another program is in the place of this one.
+    Renewed,
 }
 
 fn me() -> String {
@@ -134,28 +173,35 @@ struct Pane {
     /// When tmux was last asked, and the nudge it was asked after.
     asked: Option<Instant>,
     nudge: Option<SystemTime>,
+    renewed: String,
+    /// When a release was last looked for, or found not to be due.
+    looked: Option<Instant>,
 }
 
 impl Pane {
     fn open() -> Result<Pane> {
         let app = App::new(crate::sync::machine());
-        Ok(Pane { svc: programs::open()?, app, snapshot: Snapshot::default(), lead: None, asked: None, nudge: None })
+        Ok(Pane { svc: programs::open()?, app, snapshot: Snapshot::default(), lead: None, asked: None, nudge: None, renewed: tmux::renewed(), looked: None })
     }
 
     fn seen(&self) -> bool {
         self.snapshot.pane(&me()).is_none_or(|p| p.seen)
     }
 
-    fn run(&mut self, terminal: &mut DefaultTerminal) -> Result<()> {
+    fn run(&mut self, terminal: &mut DefaultTerminal) -> Result<End> {
         let mut read: Option<Instant> = None;
         loop {
             if self.ask_tmux() && over(&self.snapshot) {
-                return Ok(());
+                return Ok(End::Over);
             }
             self.take_lead();
             let every = if self.seen() || self.lead.is_some() { TICK } else { SLOW };
             if read.is_none_or(|t| t.elapsed() >= every) {
                 read = Some(Instant::now());
+                if tmux::renewed() != self.renewed {
+                    return Ok(End::Renewed);
+                }
+                self.app.notice = notice::read();
                 self.app.read(&self.svc)?;
                 self.lead()?;
             }
@@ -205,6 +251,11 @@ impl Pane {
     fn lead(&mut self) -> Result<()> {
         let Some(lead) = &mut self.lead else { return Ok(()) };
         programs::close_ended(&self.svc, true)?;
+        // @setup/update-auto
+        if self.snapshot.shown && self.looked.is_none_or(|t| t.elapsed() >= Duration::from_secs(60)) {
+            self.looked = Some(Instant::now());
+            update::look(update::Why::Day);
+        }
         // @sidebar/sidebar-due-alert
         if self.snapshot.shown {
             if let Some((s, u)) = self.svc.take_due_alert()? {
@@ -242,6 +293,9 @@ impl Pane {
     }
 
     fn key(&mut self, code: event::KeyCode, mods: event::KeyModifiers) {
+        if self.app.notice.take().is_some() {
+            notice::clear();
+        }
         match self.app.key(&self.svc, code, mods) {
             Then::Nothing => {}
             Then::Leave => tmux::leave(&me()),

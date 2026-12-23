@@ -1,0 +1,52 @@
+;; `bin/gh` stands in for `gh`, and gives what `rel` holds; `bin/release` puts a release there,
+;; whose program is a script that prints a version and notes in `apps/ran` what it is run with.
+;; The dwa that updates is a copy in `apps`, so the one under test stays as it is.
+{:cases
+ [{:name "replaces-itself-by-a-newer-release"
+   :satisfy [setup/update setup/update-after]
+   :steps [{:files {"bin/gh" "#!/bin/sh\ncd \"$(dirname \"$0\")/..\"\necho \"$*\" >> gh.log\ncase \"$1 $2\" in\n'release view') cat rel/tag;;\n'release download') for d; do :; done; cp rel/dwa-* rel/SHA256SUMS \"$d\";;\n*) exit 0;;\nesac\n"
+                    "bin/release" "#!/bin/sh\n# release <version> [<version its program prints>]\ncd \"$(dirname \"$0\")/..\"\nmkdir -p rel apps\n[ -e apps/dwa ] || cp \"$DWA\" apps/dwa\nos=$(uname -s | sed 's/Darwin/macos/;s/Linux/linux/')\narch=$(uname -m | sed 's/arm64/aarch64/')\nf=dwa-$os-$arch\necho \"v$1\" > rel/tag\nprintf '#!/bin/sh\\nif [ \"$1\" = --version ]; then echo \"dwa %s\"; else echo \"$@\" >> \"$(dirname \"$0\")/ran\"; fi\\n' \"${2:-$1}\" > rel/$f\n(cd rel && shasum -a 256 $f > SHA256SUMS)\n"}
+            :exec ["{root}/bin/release" "0.0.1"]}
+           {:exec ["{root}/apps/dwa" "update"] :out-has "no older than the latest"}
+           {:exec ["cmp" "{root}/apps/dwa" "{dwa}"]}
+           {:exec ["{root}/bin/release" "99.1.0"]}
+           {:exec ["{root}/apps/dwa" "update"] :out-has "to 99.1.0" :holds {"apps/ran" "updated\n"}}
+           {:exec ["{root}/apps/dwa" "--version"] :out "dwa 99.1.0"}
+           ;; nothing it needed on the way stays
+           {:exec ["ls" "{root}/apps"] :out "dwa\nran"}]}
+
+  {:name "leaves-the-program-when-the-new-one-is-not-right"
+   :satisfy [setup/update-safe]
+   :steps [{:files {"bin/gh" "#!/bin/sh\ncd \"$(dirname \"$0\")/..\"\ncase \"$1 $2\" in\n'release view') cat rel/tag;;\n'release download') for d; do :; done; cp rel/dwa-* rel/SHA256SUMS \"$d\";;\nesac\n"
+                    "bin/release" "#!/bin/sh\ncd \"$(dirname \"$0\")/..\"\nmkdir -p rel apps\n[ -e apps/dwa ] || cp \"$DWA\" apps/dwa\nos=$(uname -s | sed 's/Darwin/macos/;s/Linux/linux/')\narch=$(uname -m | sed 's/arm64/aarch64/')\nf=dwa-$os-$arch\necho \"v$1\" > rel/tag\nprintf '#!/bin/sh\\n%s\\n' \"$2\" > rel/$f\n(cd rel && shasum -a 256 $f > SHA256SUMS)\n"}
+            :exec ["{root}/bin/release" "99.1.0" "echo dwa 99.0.0"]}
+           {:exec ["{root}/apps/dwa" "update"] :exit :fail :err-has "does not run"}
+           {:exec ["{root}/bin/release" "99.1.0" "echo dwa 99.1.0; exit 1"]}
+           {:exec ["{root}/apps/dwa" "update"] :exit :fail :err-has "does not run"}
+           {:exec ["{root}/bin/release" "99.1.0" "echo dwa 99.1.0"]}
+           {:exec ["sh" "-c" "for f in \"$0\"/rel/dwa-*; do echo '# more' >> \"$f\"; done" "{root}"]}
+           {:exec ["{root}/apps/dwa" "update"] :exit :fail :err-has "digest"}
+           {:exec ["sh" "-c" ": > \"$0\"/rel/SHA256SUMS" "{root}"]}
+           {:exec ["{root}/apps/dwa" "update"] :exit :fail :err-has "digest"}
+           {:exec ["cmp" "{root}/apps/dwa" "{dwa}"]}]}
+
+  {:name "says-that-gh-is-missing-or-not-logged-in"
+   :satisfy [setup/update-access]
+   :steps [{:exec ["sh" "-c" "mkdir \"$0\"/apps && cp \"$DWA\" \"$0\"/apps/dwa" "{root}"]}
+           {:exec ["{root}/apps/dwa" "update"] :env {"PATH" "{root}/bin"} :exit :fail :err-has ["gh" "not on this machine"]}
+           {:files {"bin/gh" "#!/bin/sh\nexit 4\n"} :exec ["{root}/apps/dwa" "update"] :exit :fail :err-has "gh auth login"}
+           {:exec ["cmp" "{root}/apps/dwa" "{dwa}"]}]}
+
+  {:name "a-release-updates-by-itself-once-a-day"
+   :satisfy [setup/update-auto setup/update-source setup/update-quiet]
+   :steps [{:files {"bin/gh" "#!/bin/sh\ncd \"$(dirname \"$0\")/..\"\n[ \"$1 $2\" = 'auth status' ] || echo asked >> gh.log\nexit 1\n"
+                    "bin/start" "#!/bin/sh\n# an agent session starts; then gh.log as it is once it had the time\ncd \"$(dirname \"$0\")/..\"\n[ -e apps/dwa ] || { mkdir apps; cp \"$DWA\" apps/dwa; }\nunset TMUX\necho '{\"session_id\":\"a\",\"cwd\":\"/\"}' | apps/dwa hook SessionStart > /dev/null || exit 1\nsleep 1\ncat gh.log 2>/dev/null\nexit 0\n"}
+            :at "2026-12-03T09:00:00Z" :exec ["{root}/bin/start"] :out ""}
+           {:run ["config" "get" "auto-update"] :out-has ["on" "built from source"]}
+           {:run ["config" "set" "auto-update" "maybe"] :exit :fail}
+           {:run ["config" "set" "auto-update" "off"]}
+           {:exec ["{root}/bin/start"] :env {"DWA_RELEASE" "1"} :out ""}
+           {:run ["config" "unset" "auto-update"]}
+           {:exec ["{root}/bin/start"] :env {"DWA_RELEASE" "1"} :out "asked"}
+           {:at "2026-12-04T08:59:00Z" :exec ["{root}/bin/start"] :env {"DWA_RELEASE" "1"} :out "asked"}
+           {:at "2026-12-04T09:00:00Z" :exec ["{root}/bin/start"] :env {"DWA_RELEASE" "1"} :out "asked\nasked"}]}]}

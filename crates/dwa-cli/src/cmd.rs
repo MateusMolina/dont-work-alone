@@ -1,6 +1,6 @@
 //! The commands. They print one line for people, or JSON.
 
-use crate::{mux, paths, place, route, status, Cmd, Svc};
+use crate::{mux, paths, place, route, status, update, Cmd, Svc};
 use anyhow::{bail, Context, Result};
 use clap::Subcommand;
 use dwa_core::model::{AgentState, Id, Reverted, Session};
@@ -23,10 +23,10 @@ fn key_of(c: &ConfigCmd) -> Option<&str> {
     }
 }
 
-/// `data_dir`, `machine` and `claude-status` are kept in this machine's config file, not in the state, and are
+/// `data_dir`, `machine`, `claude-status` and `auto-update` are kept in this machine's config file, not in the state, and are
 /// handled before the state is opened.
 pub fn is_machine_config(c: &ConfigCmd) -> bool {
-    matches!(key_of(c), Some(k) if [paths::DATA_DIR_KEY, crate::sync::MACHINE_KEY, route::CLAUDE_STATUS_KEY].contains(&k))
+    matches!(key_of(c), Some(k) if [paths::DATA_DIR_KEY, crate::sync::MACHINE_KEY, route::CLAUDE_STATUS_KEY, update::AUTO_KEY].contains(&k))
 }
 
 pub fn machine_config(c: ConfigCmd) -> Result<()> {
@@ -35,6 +35,9 @@ pub fn machine_config(c: ConfigCmd) -> Result<()> {
     }
     if key_of(&c) == Some(route::CLAUDE_STATUS_KEY) {
         return route::status_config(c);
+    }
+    if key_of(&c) == Some(update::AUTO_KEY) {
+        return update::auto_config(c);
     }
     if crate::isolated() {
         bail!("{} is set: the state is in that folder, and data_dir doesn't apply", crate::HOME_ENV);
@@ -168,7 +171,7 @@ fn machine_name(c: ConfigCmd) -> Result<()> {
 
 pub fn run(svc: &Svc, cmd: Cmd) -> Result<()> {
     match cmd {
-        Cmd::Sync { .. } | Cmd::RunAgent { .. } | Cmd::Sidebar { .. } | Cmd::Hook { .. } | Cmd::Models | Cmd::Setup(_) => unreachable!("handled in main"),
+        Cmd::Sync { .. } | Cmd::RunAgent { .. } | Cmd::Sidebar { .. } | Cmd::Hook { .. } | Cmd::Models | Cmd::Setup(_) | Cmd::Update { .. } | Cmd::Updated => unreachable!("handled in main"),
         Cmd::Start { goal, project, task, folder } => {
             let at = place::resolve(folder, project)?;
             let s = svc.start(Start { goal, project: at.project, task, folder: at.folder, branch: at.branch })?;

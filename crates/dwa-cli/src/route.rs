@@ -165,14 +165,14 @@ impl std::fmt::Display for Quota {
     }
 }
 
-enum Answer {
+pub enum Answer {
     Said(String),
     Nothing,
     Absent,
 }
 
 /// What `program` prints, if it does within `limit`.
-fn ask(program: &str, args: &[&str], limit: Duration) -> Answer {
+pub fn ask(program: &str, args: &[&str], limit: Duration) -> Answer {
     let child = Command::new(program).args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn();
     let mut child = match child {
         Ok(c) => c,

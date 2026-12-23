@@ -1,7 +1,7 @@
 //! `dwa setup`: what makes the agents of this machine run `dwa hook` (spec/setup.medl,
 //! @setup/setup-machine). What it writes comes out of this program, so the two agree.
 
-use crate::{mux, paths, sync};
+use crate::{mux, paths, sync, update};
 use anyhow::{anyhow, bail, Context, Result};
 use dwa_core::service::keys;
 use serde::de::{MapAccess, Visitor};
@@ -37,7 +37,7 @@ pub fn home() -> Option<PathBuf> {
 }
 
 fn program() -> Result<String> {
-    let exe = std::env::current_exe().context("finding the path of this program")?;
+    let exe = update::exe()?;
     exe.to_str().map(str::to_string).ok_or_else(|| anyhow!("the path of this program, {}, is not text", exe.display()))
 }
 
@@ -240,6 +240,19 @@ fn connections() -> Result<Vec<(&'static str, Result<Connection>)>> {
 
 fn put(c: &Connection) -> Result<()> {
     c.files.iter().try_for_each(|(f, text)| write(f, text.as_bytes()))
+}
+
+/// Writes again each connection that is there (@setup/update-after); what fails is left for
+/// `dwa setup --check` to say.
+pub fn refresh() -> Result<()> {
+    for (_, c) in connections()? {
+        if let Ok(c) = c {
+            if c.now == Now::Other {
+                put(&c)?;
+            }
+        }
+    }
+    Ok(())
 }
 
 pub fn command(s: Setup) -> Result<()> {

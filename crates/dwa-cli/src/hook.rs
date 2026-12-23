@@ -121,9 +121,15 @@ fn of_agy(event: &str) -> Result<Vec<String>> {
     let told = svc.report(Report { agent: id, kind: keys::AGY, state, open, prompt: prompted })?;
     mux::mark_current_pane(id, false);
     if event == "SessionStart" {
-        crate::sidebar::auto();
+        started();
     }
     Ok(told)
+}
+
+/// An agent session starts (@sidebar/sidebar-auto, @setup/update-auto).
+fn started() {
+    crate::sidebar::auto();
+    crate::update::look(crate::update::Why::Day);
 }
 
 /// @agent/agent-orchestrator: whether the person opened this agent in a terminal, not a
@@ -188,7 +194,7 @@ fn handle(event: &str) -> Result<Vec<String>> {
     let told = svc.report(Report { agent: id, kind: keys::CLAUDE, state, open, prompt })?;
     mux::mark_current_pane(id, state == AgentState::Closed);
     if event == "SessionStart" {
-        crate::sidebar::auto();
+        started();
     }
     Ok(told)
 }

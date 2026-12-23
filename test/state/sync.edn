@@ -109,4 +109,11 @@
  {:digest "sha256:b65254412c1b2077038979d52b2f4e42ee35cfc071f82b501d361b1fcebd795a"
   :deps {["spec/sync.medl" :machine] "sha256:cd57d508e7e2b64166defee1c7f6ac113be21d22eba174ef44f58d90e2e61689"
          ["spec/sync.medl" :machine-name] "sha256:b831d5bb1bb4f55947b5b4343c7988e7232fe671f2be07b88109be7da0ba501a"
+         ["spec/sync.medl" :sync-repo] "sha256:0041254853849de19af32fc7c4cc9227dae4ae686cd54d6bb6da8732c60df608"}}
+
+ ["spec/sync.medl" :sync-unreleased]
+ {:digest "sha256:ff11b94ebae3c473d67f5398982e5e40c1fedbed9802eee518203fa9f9ea8a66"
+  :deps {["spec/dwa.medl" :state] "sha256:6749e0720d18f0d9d4a0a4c3f0c7a606d1bced24fc3339488110f48a3e7d4240"
+         ["spec/setup.medl" :release] "sha256:6de7538bc365d70b01cd44bc09afe719cf4249bf2ccd504d3cb60165ac343973"
+         ["spec/sidebar.medl" :sidebar] "sha256:64ca781c771657e2c168a555560c0d1d826cde1831ec270ce726478e08f530d5"
          ["spec/sync.medl" :sync-repo] "sha256:0041254853849de19af32fc7c4cc9227dae4ae686cd54d6bb6da8732c60df608"}}}

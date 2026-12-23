@@ -150,4 +150,41 @@
            {:home "desktop" :at "2026-12-03T09:40:00Z" :run ["sync"]}
            {:home "desktop" :run ["status" "--json"] :json-has {"focus" nil "background" [{"id" 2}] "awaiting_result" [{"id" 1}]}}
            {:home "desktop" :run ["sessions" "--from" "2026-12-03" "--to" "2026-12-03" "--json"]
-           :json-has [{"id" 1 "end" "2026-12-03T09:30:00+00:00" "minutes" 10} {"id" 2 "end" nil "minutes" 20 "units" 1}]}]}]}
+           :json-has [{"id" 1 "end" "2026-12-03T09:30:00+00:00" "minutes" 10} {"id" 2 "end" nil "minutes" 20 "units" 1}]}]}
+
+  ;; `bin/format` gives the repository's state another format, as a dwa of another version would
+  {:name "a-newer-format-is-refused-and-an-older-one-is-kept"
+   :satisfy [sync/merge-newer sync/sync-unreleased setup/update-auto setup/state-backup]
+   :steps [{:files {"bin/format" "#!/bin/sh\n# format <sql>\ncd \"$(dirname \"$0\")/..\"\nrm -rf clone && git clone -q remote.git clone && cd clone || exit 1\nsqlite3 dwa.db \"$1\" || exit 1\ngit -c user.name=t -c user.email=t@t commit -qam 'desktop: changes' && git push -q origin HEAD:main\n"
+                    "bin/gh" "#!/bin/sh\n[ \"$1\" = auth ] || echo asked >> \"$(dirname \"$0\")/../gh.log\"\nexit 1\n"}
+            :home "laptop" :at "2026-12-03T09:00:00Z" :run ["start" "--goal" "One"]}
+           {:home "laptop" :run ["sync" "init" "{root}/remote.git"]}
+           ;; the format before this one
+           {:exec ["{root}/bin/format" "DROP TABLE run; DROP TABLE run_agent; ALTER TABLE agent_session DROP COLUMN prompted_at; ALTER TABLE unit ADD COLUMN extended INTEGER; ALTER TABLE session ADD COLUMN kind TEXT; DROP TABLE focus; DROP TABLE day_told; CREATE TABLE target (domain TEXT); UPDATE session SET kind = 'focus'; PRAGMA user_version = 7;"]}
+           {:home "laptop" :run ["sync"] :out-has "--new-format"}
+           {:home "laptop" :run ["start" "--goal" "Two"]}
+           {:home "laptop" :run ["sync" "status"] :out-has "--new-format"}
+           {:exec ["sh" "-c" "cd \"$0\"/clone && git pull -q origin main && sqlite3 dwa.db 'PRAGMA user_version'" "{root}"] :out "7"}
+           {:home "laptop" :run ["sync" "--new-format"] :out-lacks "--new-format"}
+           {:home "laptop" :run ["sync" "status"] :out-has "all sent"}
+           {:exec ["sh" "-c" "cd \"$0\"/clone && git pull -q origin main && sqlite3 dwa.db 'PRAGMA user_version'" "{root}"] :out "8"}
+           ;; one from a dwa that does not exist yet
+           {:exec ["{root}/bin/format" "PRAGMA user_version = 99;"]}
+           {:home "laptop" :run ["sync"] :exit :fail :err-has "update dwa"}
+           {:home "laptop" :run ["status" "--json"] :json-has {"focus" {"goal" "Two"}} :holds {"gh.log" nil}}
+           ;; a dwa of a release looks for that dwa, at once and then once an hour
+           {:home "laptop" :env {"DWA_RELEASE" "1"} :run ["sync"] :exit :fail :err-has "update dwa"}
+           {:home "laptop" :env {"DWA_RELEASE" "1"} :run ["sync"] :exit :fail}
+           {:exec ["sleep" "1"] :holds {"gh.log" "asked\n"}}
+           {:home "laptop" :at "2026-12-03T10:00:00Z" :env {"DWA_RELEASE" "1"} :run ["sync"] :exit :fail}
+           {:exec ["sleep" "1"] :holds {"gh.log" "asked\nasked\n"}}]}
+
+  {:name "a-copy-stays-when-the-format-changes"
+   :satisfy [setup/state-backup]
+   :steps [{:at "2026-12-03T09:00:00Z" :run ["start" "--goal" "One"]}
+           {:exec ["sh" "-c" "sqlite3 \"$DWA_HOME\"/dwa.db \"$0\"" "DROP TABLE run; DROP TABLE run_agent; ALTER TABLE agent_session DROP COLUMN prompted_at; ALTER TABLE unit ADD COLUMN extended INTEGER; ALTER TABLE session ADD COLUMN kind TEXT; DROP TABLE focus; DROP TABLE day_told; CREATE TABLE target (domain TEXT); UPDATE session SET kind = 'focus'; PRAGMA user_version = 7;"]}
+           {:exec ["sh" "-c" "sqlite3 \"$DWA_HOME\"/dwa.db .dump > \"$DWA_HOME\"/was"]}
+           {:run ["status" "--json"] :json-has {"focus" {"goal" "One"}}}
+           {:run ["status"]}
+           {:exec ["sh" "-c" "cd \"$DWA_HOME\" && ls dwa.db.format-* | wc -l | tr -d ' ' && sqlite3 dwa.db.format-7-* .dump | cmp - was && cat .sidebar/notices"]
+            :out-has ["1\n" "dwa.db.format-7-"]}]}]}

@@ -3,6 +3,7 @@ name = "dwa-cli"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 
 [[bin]]
 name = "dwa"
@@ -23,6 +24,7 @@ ratatui.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 toml.workspace = true
+sha2.workspace = true
 sysinfo.workspace = true
 rusqlite = { workspace = true, features = ["backup"] }
 notify-rust = { workspace = true, optional = true }
