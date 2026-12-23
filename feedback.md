@@ -157,11 +157,13 @@ Known before, not collected here: the selection bar only while the sidebar is ac
 
 ## 22. One clock: ssh, tmux in tmux, two machines
 - **Said:** "yes." (to working out simple rules before building)
-- **Proposed by the agent, not yet answered or built:** (1) the clock runs on the machine whose keyboard the person uses; (2) a dwa reached through another terminal, over ssh or in a tmux in a tmux, never counts: it tells the outer one the repository of its current window, which gets the time as after a `cd`; its sidebar shows windows and agents, but no clock, circles or breaks; (3) of two machines that sync, the one with the latest input has the clock, and one left alone never stops the clock of the other.
+- **Settled ("yes."), (1) and (2) for the mock, (3) for the real build:** (1) the clock runs on the machine whose keyboard the person uses; (2) a dwa reached through another terminal, over ssh or in a tmux in a tmux, never counts: it tells the outer one the repository of its current window, which gets the time as after a `cd`; its sidebar shows windows and agents, but no clock, circles or breaks; (3) of two machines that sync, the one with the latest input has the clock, and one left alone never stops the clock of the other.
 - **Replaces:** the title of the terminal as the way to tell (20), and typing over ssh as input (21).
 - **Checked:** tmux takes an OSC 7 message from the inner terminal as `#{pane_path}` and leaves the title alone, between two tmux on this machine; not over ssh. It stays after the inner tmux ended, so it may count only while ssh or tmux runs in that pane.
-- **Cost:** over ssh from a device without dwa, such as a phone, no time counts. Without sync the agents there still show only in the sidebar there. Changing machines takes effect with the next sync, up to about a minute.
-- **Open:** whether Mateus connects from a device without dwa.
+- **Refined while building:** a dwa counts by itself when a plain terminal shows it, such as a phone; it leaves the clock to the outer one only when every terminal that shows its tmux session is a window of a tmux, which tmux tells (`client_termtype`). So no time is lost over ssh from a device without dwa, and what is typed there tells whether the person is away (21).
+- **Prototype:** f92000b. Checked in a copy of the mock with a second tmux with data and an ssh environment of its own: the window here goes to the repository there, also after leaving it and coming back, and back to its folder when the inner tmux ends; the clock there stands still; a plain terminal on it starts it. Not tried: real ssh (it is off on this machine), mosh, Windows.
+- **Known:** the outer sidebar follows within about 4 s. An outer tmux without dwa counts nothing. When ssh is started by a script, tmux may name the shell instead of ssh, and the window stays with its folder. With sync set up on both, the clock there is not stopped, which is for (3).
+- **Tooling:** `mock.sh server` adds a window `ssh` that stands for such a machine; `mock.sh other` an agent in another tmux session.
 
 ## Handover from the orchestrating session (2026-12-23)
 It has wrapped up; the redesign stays here, with Mateus. This file is the list from now on, no longer the copy in its scratchpad. What it passed on:
