@@ -6,7 +6,7 @@ This document specifies how dwa connects itself to the @agent|pl of a @machine, 
 [#concepts]
 
 [:def [#connection]] Connection
-    What makes an @agent-kind run `dwa hook` at its @hook-event|pl: for `claude`, the plugin folder `skills/dwa` in its configuration folder (`~/.claude`, or what `CLAUDE_CONFIG_DIR` names); for `agy`, the entry `dwa` of `~/.gemini/config/hooks.json`.
+    What makes an @agent-kind run `dwa hook`: for `claude`, the plugin folder `skills/dwa` in its configuration folder (`~/.claude`, or what `CLAUDE_CONFIG_DIR` names); for `agy`, the entry `dwa` of `~/.gemini/config/hooks.json` and, for @agy-waiting, the entry `title` of `~/.gemini/antigravity-cli/settings.json`.
 
 [:def [#release]] Release
     A version of dwa published on GitHub by the repository of dwa, with a program for macOS, Linux and Windows, and the SHA-256 digest of each.
@@ -19,6 +19,9 @@ This document specifies how dwa connects itself to the @agent|pl of a @machine, 
 
 [:req [#setup-only-own]]
     `dwa setup` MUST change nothing of the configuration of an @agent-kind but its @connection, and MUST fail for an @agent-kind, leaving its files as they are, when it cannot read the file its @connection is an entry of; an empty file MUST count as one without entries.
+
+[:req [#setup-title]]
+    When `agy` has an entry `title` whose command does not run `dwa hook`, by whatever path, `dwa setup`, with `--remove` and an update too, MUST leave it and treat the rest of the @connection as all of it; and `dwa setup`, with `--check` too, MUST say that dwa then does not show when agy waits for a permission.
 
 [:req [#setup-program]]
     A @connection MUST name the program `dwa` by its absolute path and, where the @agent-kind allows it, run it without a shell.
