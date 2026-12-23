@@ -104,6 +104,18 @@ Known before, not collected here: the selection bar only while the sidebar is ac
 - **Settled:** the circles of a session stand below its title instead of beside its name; its time shows only while it has the focus, after them; the unit that is not full shows too: `○` before its half, `◐` from it.
 - **Prototype:** 33c788c: the same for the day, where a unit before its half so looks like one still missing to the target. A session with less than a minute shows none, but for the one in focus. Not yet judged by Mateus.
 
+## 15. The half circle is out of line
+- **Said:** "why is the semicircle always out of aligment?"
+- **Found:** Mateus's Terminal.app uses SF Mono, which has `●` and `○` but no half circle; `◐` comes from Menlo and stands about a tenth of the font size lower (measured). No half circle would be in line there.
+- **Prototype:** a9cb3fe: a half unit is a grey `●`, on the day line, the tiles and the break screen. It replaces the `◐` of point 14. Not yet judged by Mateus.
+- **Open:** a grey `●` alone is told from a full one by its colour only. The alternative is `◐` with a font that has all three, such as Menlo.
+
+## 16. Sessions grouped by repository
+- **Said:** "sessions should group by repository, since repo is still being tracked i believed."
+- **Found:** it is: each session records the repository, by its remote `origin`, so git worktrees of one count as the same.
+- **Prototype:** a9cb3fe: the name of the repository once, its sessions below it, a line only between repositories. A session goes by the title of its pane, without one by its branch. Repositories, and the sessions in each, in the order they started; outside a repository the folder groups. Checked in a copy of the mock with a worktree; not yet judged by Mateus.
+- **For the specification:** the repository (project) of a session stays, though domains and the project commands go (5).
+
 ## Handover from the orchestrating session (2026-12-23)
 It has wrapped up; the redesign stays here, with Mateus. This file is the list from now on, no longer the copy in its scratchpad. What it passed on:
 - `main` is at ac3817c (part 4, agy waiting, git access in worktrees); `ui/feedback` started from 740f0c7 and lacks it. Merged on 2026-12-23, with Mateus's yes.
