@@ -14,3 +14,11 @@
 - **Found:** the user's terminal is Terminal.app. The usual branch signs (`⎇`, that of Powerline) are not in its fonts and would sit crooked; `⌥` and `□` are in SF Mono, Menlo and Fira Code.
 - **Chosen by the agent:** magenta symbols, grey names; one line each, cut at the end, in place of two lines for a long branch; both on one line when they fit.
 - **Open:** whether every window shows it, or only those in a worktree or off the main branch (asked, not answered). Fonts on Windows and Linux not checked.
+
+## 3. `g`, and commits not pushed
+- **Said:** "instead of b, make it g (for git). Also add the information about commits added without pushing (like this upper arrow, maybe the down arrow too)"
+- **Settled:** the key is `g` (replaces `b` in 1).
+- **Prototype:** c47ca90; only checked by the agent, against `git status`. `⌥ fix-login ↑2 ↓1`: ↑ commits not pushed, ↓ commits of the remote that are not here. Nothing when there are none.
+- **Chosen by the agent:** the arrows in the normal text colour; a long branch name gives way to them. ↑ of a branch that was never pushed counts the commits that no branch of the remote has. A repository that never had anything from a remote shows none.
+- **Follows:** ↓ is only as fresh as the last `git fetch`: dwa does not fetch.
+- **Open:** changed files that are not committed are not shown. Agents on other machines show only their branch.
