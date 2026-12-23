@@ -15,7 +15,9 @@ const PLUGIN: &str = include_str!("../../../claude/.claude-plugin/plugin.json");
 const HOOKS: &str = include_str!("../../../claude/hooks/hooks.json");
 /// The name of the plugin, and of the entry among the hooks of agy.
 const NAME: &str = "dwa";
+const TITLE: &str = "title";
 const AGY_EVENTS: [&str; 3] = ["SessionStart", "PreInvocation", "Stop"];
+const TITLE_KEPT: &str = "settings.json already has a title command, so dwa will not show when agy waits for a permission";
 
 #[derive(clap::Args)]
 pub struct Setup {
@@ -60,6 +62,8 @@ struct Connection {
     now: Now,
     /// Every file it takes, with all it must hold.
     files: Vec<(PathBuf, String)>,
+    /// Any note to tell the person alongside the connection's status.
+    note: Option<&'static str>,
 }
 
 fn read(file: &Path) -> Result<Option<String>> {
@@ -125,7 +129,7 @@ fn old_plugin(dir: &Path) -> Result<Option<String>> {
 
 fn claude(program: &str) -> Result<Connection> {
     let kind = keys::CLAUDE;
-    let Some(dir) = claude_dir().filter(|d| d.is_dir()) else { return Ok(Connection { kind, now: Now::NoAgent, files: Vec::new() }) };
+    let Some(dir) = claude_dir().filter(|d| d.is_dir()) else { return Ok(Connection { kind, now: Now::NoAgent, files: Vec::new(), note: None }) };
     let files = claude_files(&dir, program)?;
     let folder = dir.join("skills").join(NAME);
     let held: Vec<Option<String>> = files.iter().map(|(f, _)| read(f)).collect::<Result<_>>()?;
@@ -144,7 +148,7 @@ fn claude(program: &str) -> Result<Connection> {
     } else {
         Now::Missing
     };
-    Ok(Connection { kind, now, files })
+    Ok(Connection { kind, now, files, note: None })
 }
 
 // ------------------------------------------------------------------ agy
@@ -181,18 +185,18 @@ impl Entries {
         serde_json::from_str(&text).with_context(|| format!("{} is not what agy reads, and stays as it is", file.display()))
     }
 
-    fn ours(&self) -> Option<&RawValue> {
-        self.0.iter().find(|(k, _)| k == NAME).map(|(_, v)| v.as_ref())
+    fn ours(&self, key: &str) -> Option<&RawValue> {
+        self.0.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_ref())
     }
 
-    /// The object with our entry `with`, or without one.
-    fn text(&self, with: Option<&Value>) -> Result<String> {
+    /// The object with entry `key` as `with`, or without `key`.
+    fn text(&self, key: &str, with: Option<&Value>) -> Result<String> {
         let mut lines = Vec::new();
-        for (k, v) in self.0.iter().filter(|(k, _)| k != NAME) {
+        for (k, v) in self.0.iter().filter(|(k, _)| k != key) {
             lines.push(format!("  {}: {}", Value::from(k.as_str()), v.get()));
         }
         if let Some(v) = with {
-            lines.push(format!("  \"{NAME}\": {}", serde_json::to_string_pretty(v)?.replace('\n', "\n  ")));
+            lines.push(format!("  {}: {}", Value::from(key), serde_json::to_string_pretty(v)?.replace('\n', "\n  ")));
         }
         Ok(if lines.is_empty() { "{}\n".into() } else { format!("{{\n{}\n}}\n", lines.join(",\n")) })
     }
@@ -214,21 +218,76 @@ fn agy_entry(program: &str) -> Value {
     Value::Object(AGY_EVENTS.iter().map(|e| (e.to_string(), hook(e))).collect())
 }
 
+fn agy_title_entry(program: &str) -> Value {
+    json!({
+        "type": "command",
+        "command": format!("{} hook --agent agy title", shell_word(program)),
+        "enabled": true,
+    })
+}
+
+fn runs_dwa_hook(raw: &RawValue) -> bool {
+    let Ok(v) = serde_json::from_str::<Value>(raw.get()) else { return false };
+    let Some(cmd) = v["command"].as_str() else { return false };
+    if crate::shell::runs_of(cmd, "dwa").iter().any(|args| args.first().is_some_and(|w| !w.open && w.text == "hook")) {
+        return true;
+    }
+    let trimmed = cmd.trim_start();
+    let first = trimmed.split_whitespace().next().unwrap_or("");
+    let base = first.rsplit(['/', '\\']).next().unwrap_or("");
+    let name = base.strip_suffix(".exe").unwrap_or(base);
+    name == "dwa" && trimmed[first.len()..].trim_start().starts_with("hook")
+}
+
 fn agy_dir() -> Option<PathBuf> {
     home().map(|h| h.join(".gemini").join("config")).filter(|d| d.is_dir())
 }
 
+fn agy_settings_file() -> Option<PathBuf> {
+    home().map(|h| h.join(".gemini").join("antigravity-cli").join("settings.json"))
+}
+
+fn entry_now(raw: Option<&RawValue>, expected: &Value) -> Now {
+    match raw {
+        None => Now::Missing,
+        Some(v) if serde_json::from_str::<Value>(v.get()).is_ok_and(|v| v == *expected) => Now::Same,
+        Some(_) => Now::Other,
+    }
+}
+
 fn agy(program: &str) -> Result<Connection> {
     let kind = keys::AGY;
-    let Some(dir) = agy_dir() else { return Ok(Connection { kind, now: Now::NoAgent, files: Vec::new() }) };
-    let file = dir.join("hooks.json");
-    let (held, entry) = (Entries::read(&file)?, agy_entry(program));
-    let now = match held.ours() {
-        None => Now::Missing,
-        Some(v) if serde_json::from_str::<Value>(v.get()).is_ok_and(|v| v == entry) => Now::Same,
-        Some(_) => Now::Other,
+    let Some(dir) = agy_dir() else { return Ok(Connection { kind, now: Now::NoAgent, files: Vec::new(), note: None }) };
+    let hooks_file = dir.join("hooks.json");
+    let (hooks_held, hooks_entry) = (Entries::read(&hooks_file)?, agy_entry(program));
+    let hooks_now = entry_now(hooks_held.ours(NAME), &hooks_entry);
+
+    let settings_file = agy_settings_file().context("no home folder")?;
+    let settings_held = Entries::read(&settings_file)?;
+    let title_entry = agy_title_entry(program);
+    let other_title = settings_held.ours(TITLE).is_some_and(|v| !runs_dwa_hook(v));
+    if other_title {
+        return Ok(Connection {
+            kind,
+            now: hooks_now,
+            files: vec![(hooks_file, hooks_held.text(NAME, Some(&hooks_entry))?)],
+            note: Some(TITLE_KEPT),
+        });
+    }
+    let title_now = entry_now(settings_held.ours(TITLE), &title_entry);
+    let now = match (&hooks_now, &title_now) {
+        (Now::Same, Now::Same) => Now::Same,
+        (Now::Missing, Now::Missing) => Now::Missing,
+        _ => Now::Other,
     };
-    Ok(Connection { kind, now, files: vec![(file, held.text(Some(&entry))?)] })
+    let mut files = Vec::new();
+    if hooks_now != Now::Same {
+        files.push((hooks_file, hooks_held.text(NAME, Some(&hooks_entry))?));
+    }
+    if title_now != Now::Same {
+        files.push((settings_file, settings_held.text(TITLE, Some(&title_entry))?));
+    }
+    Ok(Connection { kind, now, files, note: None })
 }
 
 // ------------------------------------------------------------------ the command
@@ -270,12 +329,17 @@ pub fn command(s: Setup) -> Result<()> {
                 failed += 1;
                 eprintln!("{kind}: {e:#}");
             }
-            Ok(c) => match &c.now {
-                Now::NoAgent => println!("{kind}: not on this machine"),
-                Now::Same => println!("{kind}: connected already"),
-                Now::OldPlugin(remove) => println!("{kind}: not connected, since the plugin from the marketplace does the same: `{remove}`, then `dwa setup`"),
-                Now::Missing | Now::Other => todo.push(c),
-            },
+            Ok(c) => {
+                if let Some(note) = c.note {
+                    println!("{kind}: {note}");
+                }
+                match &c.now {
+                    Now::NoAgent => println!("{kind}: not on this machine"),
+                    Now::Same => println!("{kind}: connected already"),
+                    Now::OldPlugin(remove) => println!("{kind}: not connected, since the plugin from the marketplace does the same: `{remove}`, then `dwa setup`"),
+                    Now::Missing | Now::Other => todo.push(c),
+                }
+            }
         }
     }
     if !todo.is_empty() {
@@ -314,14 +378,20 @@ pub fn command(s: Setup) -> Result<()> {
 fn check() -> Result<()> {
     let mut wrong = false;
     for (kind, c) in connections()? {
-        let says = match c.map(|c| c.now) {
-            Ok(Now::NoAgent) => "not on this machine".to_string(),
-            Ok(Now::Missing) => "not connected (`dwa setup`)".to_string(),
-            Ok(Now::Same) => "connected".to_string(),
-            Ok(Now::OldPlugin(remove)) => format!("connected by the plugin from the marketplace (`{remove}`, then `dwa setup`)"),
-            Ok(Now::Other) => {
-                wrong = true;
-                "connected, but not as this dwa does it (`dwa setup`)".to_string()
+        let mut note = None;
+        let says = match c {
+            Ok(c) => {
+                note = c.note;
+                match c.now {
+                    Now::NoAgent => "not on this machine".to_string(),
+                    Now::Missing => "not connected (`dwa setup`)".to_string(),
+                    Now::Same => "connected".to_string(),
+                    Now::OldPlugin(remove) => format!("connected by the plugin from the marketplace (`{remove}`, then `dwa setup`)"),
+                    Now::Other => {
+                        wrong = true;
+                        "connected, but not as this dwa does it (`dwa setup`)".to_string()
+                    }
+                }
             }
             Err(e) => {
                 wrong = true;
@@ -329,6 +399,9 @@ fn check() -> Result<()> {
             }
         };
         println!("{kind}: {says}");
+        if let Some(note) = note {
+            println!("{kind}: {note}");
+        }
     }
     if wrong {
         bail!("a connection is not the one this dwa writes");
@@ -339,9 +412,9 @@ fn check() -> Result<()> {
 /// @setup/setup-remove
 fn remove() -> Result<()> {
     let mut failed = false;
-    let mut of = |kind: &str, done: Result<Option<PathBuf>>| match done {
-        Ok(Some(at)) => println!("{kind}: removed from {}", at.display()),
-        Ok(None) => println!("{kind}: not connected"),
+    let mut of = |kind: &str, done: Result<Vec<PathBuf>>| match done {
+        Ok(from) if from.is_empty() => println!("{kind}: not connected"),
+        Ok(from) => from.iter().for_each(|at| println!("{kind}: removed from {}", at.display())),
         Err(e) => {
             failed = true;
             eprintln!("{kind}: {e:#}");
@@ -355,13 +428,13 @@ fn remove() -> Result<()> {
     Ok(())
 }
 
-fn remove_claude() -> Result<Option<PathBuf>> {
-    let Some(dir) = claude_dir() else { return Ok(None) };
+fn remove_claude() -> Result<Vec<PathBuf>> {
+    let Some(dir) = claude_dir() else { return Ok(Vec::new()) };
     let folder = dir.join("skills").join(NAME);
     let files = claude_files(&dir, "")?;
     let plugin: Option<Value> = read(&files[0].0)?.and_then(|t| serde_json::from_str(&t).ok());
     if plugin.is_none_or(|p| p["name"] != NAME) {
-        return Ok(None);
+        return Ok(Vec::new());
     }
     for (f, _) in &files {
         match std::fs::remove_file(f) {
@@ -372,17 +445,24 @@ fn remove_claude() -> Result<Option<PathBuf>> {
         let _ = f.parent().map(std::fs::remove_dir);
     }
     let _ = std::fs::remove_dir(&folder);
-    Ok(Some(folder))
+    Ok(vec![folder])
 }
 
-fn remove_agy() -> Result<Option<PathBuf>> {
-    let Some(file) = agy_dir().map(|d| d.join("hooks.json")) else { return Ok(None) };
-    let held = Entries::read(&file)?;
-    if held.ours().is_none() {
-        return Ok(None);
+fn remove_agy() -> Result<Vec<PathBuf>> {
+    let Some(hooks_file) = agy_dir().map(|d| d.join("hooks.json")) else { return Ok(Vec::new()) };
+    let hooks_held = Entries::read(&hooks_file)?;
+    let settings_file = agy_settings_file().context("no home folder")?;
+    let settings_held = Entries::read(&settings_file)?;
+    let mut from = Vec::new();
+    if hooks_held.ours(NAME).is_some() {
+        write(&hooks_file, hooks_held.text(NAME, None)?.as_bytes())?;
+        from.push(hooks_file);
     }
-    write(&file, held.text(None)?.as_bytes())?;
-    Ok(Some(file))
+    if settings_held.ours(TITLE).is_some_and(runs_dwa_hook) {
+        write(&settings_file, settings_held.text(TITLE, None)?.as_bytes())?;
+        from.push(settings_file);
+    }
+    Ok(from)
 }
 
 #[cfg(test)]
@@ -405,10 +485,10 @@ mod tests {
     fn what_others_wrote_stays_to_the_letter() {
         let was = r#"{"z": {"n": 1.50,   "a":[ ]}, "dwa": 1, "b": null}"#;
         let held: Entries = serde_json::from_str(was).unwrap();
-        assert_eq!(held.text(None).unwrap(), "{\n  \"z\": {\"n\": 1.50,   \"a\":[ ]},\n  \"b\": null\n}\n");
-        let with = held.text(Some(&agy_entry("/x/dwa"))).unwrap();
+        assert_eq!(held.text(NAME, None).unwrap(), "{\n  \"z\": {\"n\": 1.50,   \"a\":[ ]},\n  \"b\": null\n}\n");
+        let with = held.text(NAME, Some(&agy_entry("/x/dwa"))).unwrap();
         let again: Entries = serde_json::from_str(&with).unwrap();
-        assert_eq!(again.text(Some(&agy_entry("/x/dwa"))).unwrap(), with);
+        assert_eq!(again.text(NAME, Some(&agy_entry("/x/dwa"))).unwrap(), with);
         assert!(serde_json::from_str::<Entries>("[]").is_err());
     }
 

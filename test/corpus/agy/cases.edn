@@ -76,4 +76,20 @@
             :env {"DO" "h PreInvocation c1 one >&3; export DWA_NOW=2026-12-03T10:00:00Z; h SessionStart c2 two >&3; h PreInvocation c2 two >&3; ROOT=c2 h PreInvocation c9 sub >&3; \"$DWA\" status --json"}
             :json-has {"focus" {"id" 2 "agent" {"session" "c2"}} "background" []}}
            {:run ["sessions" "--from" "2026-12-03" "--to" "2026-12-03" "--json"] :at "2026-12-03T10:00:00Z"
-            :json-has [{"id" 1 "end" "2026-12-03T09:00:00+00:00"} {"id" 2}]}]}]}
+            :json-has [{"id" 1 "end" "2026-12-03T09:00:00+00:00"} {"id" 2}]}]}
+
+  {:name "waiting-for-a-permission"
+   :satisfy [agent/agy-waiting agent/agy-prompt agent/agy-output]
+   :steps [{:run ["config" "set" "min-unit-length" "1"] :files {"bin/agy" "#!/bin/sh\nexec 3>/dev/null\nh() { printf '{\"conversationId\":\"%s\",\"rootConversationId\":\"%s\",\"lastUserInput\":\"%s\",\"fullyIdle\":%s}' \"$2\" \"${ROOT:-$2}\" \"$3\" \"${4:-false}\" | \"$DWA\" hook --agent agy \"$1\"; }\nt() { printf '{\"conversation_id\":\"%s\",\"agent_state\":\"%s\",\"tool_confirmation_pending\":%s}' \"$1\" \"$2\" \"$3\" | \"$DWA\" hook --agent agy title; }\neval \"$DO\"\n"} :at "2026-12-03T09:00:00Z"}
+           {:exec ["{root}/bin/agy"]
+            :env {"DO" "h PreInvocation c1 one >&3; t c1 tool_use true; \"$DWA\" status --json; DWA_NOW=2026-12-03T09:30:00Z \"$DWA\" stop >&3; export DWA_NOW=2026-12-03T09:40:00Z; h PreInvocation c1 one >&3; \"$DWA\" status --json"}
+            :out-has ["\"state\":\"waiting\"" "\"state\":\"working\"" "\"unit\":null"] :err? false}
+           {:exec ["{root}/bin/agy"] :at "2026-12-03T10:00:00Z"
+            :env {"DO" "h PreInvocation c2 one >&3; t c2 tool_use true; \"$DWA\" status --json; t c2 working false; \"$DWA\" status --json"}
+            :out-has ["\"state\":\"waiting\"" "\"state\":\"working\""] :err? false}
+           {:exec ["{root}/bin/agy"] :at "2026-12-03T10:10:00Z"
+            :env {"DO" "h PreInvocation c3 one >&3; t c3 tool_use true; t c3 idle false; t c3 tool_use true; \"$DWA\" status --json"}
+            :out-has ["\"state\":\"done\""] :out-lacks "\"state\":\"waiting\"" :err? false}
+           {:run ["hook" "--agent" "agy" "title"] :stdin {"conversation_id" "" "agent_state" "idle"} :out "" :err? false}
+           {:run ["hook" "--agent" "agy" "title"] :stdin {"conversation_id" "c99" "agent_state" "tool_use" "tool_confirmation_pending" true} :out "" :err? false}
+           {:run ["hook" "--agent" "agy" "title"] :stdin "not json" :out "" :err? false}]}]}]}

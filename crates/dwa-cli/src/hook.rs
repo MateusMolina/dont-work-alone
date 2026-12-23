@@ -38,7 +38,7 @@ pub fn run(agent: &str, event: &str) {
         _ => Ok(Vec::new()),
     });
     let mut told = told.ok().and_then(Result::ok).unwrap_or_default();
-    if agent == keys::AGY {
+    if agent == keys::AGY && event != "title" {
         told = vec![for_agy(&told).to_string()];
     }
     let mut out = std::io::stdout();
@@ -78,8 +78,11 @@ fn digest(text: &str) -> String {
     format!("{h:016x}")
 }
 
-/// The hooks of `agy` (@agent/agy).
+/// The hooks of `agy` (@agent/agy), and its `title` command (@agent/agy-waiting).
 fn of_agy(event: &str) -> Result<Vec<String>> {
+    if event == "title" {
+        return of_agy_title();
+    }
     if !matches!(event, "SessionStart" | "PreInvocation" | "Stop") || std::io::stdin().is_terminal() {
         return Ok(Vec::new());
     }
@@ -99,7 +102,7 @@ fn of_agy(event: &str) -> Result<Vec<String>> {
     let mut prompted = false;
     if event == "PreInvocation" {
         let now = digest(input["lastUserInput"].as_str().unwrap_or_default());
-        prompted = now != prompt || svc.agent(id)?.is_none_or(|a| a.state != AgentState::Working);
+        prompted = now != prompt || svc.agent(id)?.is_none_or(|a| !matches!(a.state, AgentState::Working | AgentState::Waiting));
         prompt = now;
     }
     // @agent/agy-closed
@@ -124,6 +127,35 @@ fn of_agy(event: &str) -> Result<Vec<String>> {
         started();
     }
     Ok(told)
+}
+
+/// @agent/agy-waiting: `dwa hook --agent agy title` reports `waiting` and back again.
+fn of_agy_title() -> Result<Vec<String>> {
+    if std::io::stdin().is_terminal() {
+        return Ok(Vec::new());
+    }
+    let input = input()?;
+    let Some(id) = input["conversation_id"].as_str().map(str::trim).filter(|v| !v.is_empty()) else {
+        return Ok(Vec::new());
+    };
+    let svc = programs::open()?;
+    let Some(agent) = svc.agent(id)? else {
+        return Ok(Vec::new());
+    };
+    let pending = input["tool_confirmation_pending"] == true;
+    let next = match agent.state {
+        AgentState::Working if pending => AgentState::Waiting,
+        AgentState::Waiting if !pending => {
+            if input["agent_state"].as_str() == Some("idle") {
+                AgentState::Done
+            } else {
+                AgentState::Working
+            }
+        }
+        _ => return Ok(Vec::new()),
+    };
+    svc.report(Report { agent: id, kind: keys::AGY, state: next, open: None, prompt: false })?;
+    Ok(Vec::new())
 }
 
 /// An agent session starts (@sidebar/sidebar-auto, @setup/update-auto).

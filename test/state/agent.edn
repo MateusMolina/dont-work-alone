@@ -78,16 +78,22 @@
  {:digest "sha256:c23f802ef4595884f36f2d191dc2e3cd7f6833a7a6e30e8a82f0638842c17972"}
 
  ["spec/agent.medl" :agy-output]
- {:digest "sha256:191d224317be071e8c20e61fa7960ec0327357f8d1920dbd8e4b9e82a5cac6a0"
+ {:digest "sha256:c5468a5536bd6c8498aa15fde7f8a913a1dde3e41c62da9c96f451b70e7d0c46"
   :deps {["spec/agent.medl" :agent] "sha256:e689b3e4992632204aafac67501a7a1f41f9c49e8f00234417a936e5614a7c88"
+         ["spec/agent.medl" :hook-event] "sha256:566b9a53fab8a1e57e3ee05ab8b3adf9bea3b40a99f95ea1e6fd4c5f98b1a7a9"
          ["spec/agent.medl" :told] "sha256:56ca8a11514a2b50566104f7a68469892ca2ad9ce1879d6250bba5ad77c0c4e1"}}
 
  ["spec/agent.medl" :agy-prompt]
- {:digest "sha256:55410ebbfe25952375c20bb2e165f37aa60cc05b23124a764a1e7b7e7386b9ee"
+ {:digest "sha256:9c6fd6781096fa3bcb9f8f621b310fb798c1495c031647b6150c130cbd03f838"
   :deps {["spec/workspace.medl" :agent-session] "sha256:11ebf47cb3803bff8b80e4d498bc8e548f4aed72568e8f7e4d99fe6f78d2367c"}}
 
  ["spec/agent.medl" :agy-report]
  {:digest "sha256:169782bd52dc50cd7c8869c144b2c204fe1792bc1eacc500484c9b3db5459038"
   :deps {["spec/workspace.medl" :agent-kind] "sha256:01ed749ba78caa5acea95ca287e4e3bc48b95edc86bf16e15debc7867aa4a762"
          ["spec/workspace.medl" :agent-session] "sha256:11ebf47cb3803bff8b80e4d498bc8e548f4aed72568e8f7e4d99fe6f78d2367c"
+         ["spec/workspace.medl" :reporting] "sha256:e6dd2ca6eced00237893bebc46ee097243835b1b4624792338b6826e30b7e260"}}
+
+ ["spec/agent.medl" :agy-waiting]
+ {:digest "sha256:5009d6fece1ec3752da20c8c5f01bd49f385ee558e99beb7ae2045da15d7160c"
+  :deps {["spec/workspace.medl" :agent-session] "sha256:11ebf47cb3803bff8b80e4d498bc8e548f4aed72568e8f7e4d99fe6f78d2367c"
          ["spec/workspace.medl" :reporting] "sha256:e6dd2ca6eced00237893bebc46ee097243835b1b4624792338b6826e30b7e260"}}}

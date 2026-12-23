@@ -277,7 +277,7 @@ fn quota(now: i64) -> Quota {
 /// @route/brief-advice
 const BRIEF: &str = "brief: say what to do and why, by reference or excerpt; the files to touch, and where; the check that tells done from not;
        and to report in under 200 words. A computation of more than a few minutes is to be handed back as a command to run.";
-const BRIEF_AGY: &str = "       agy refuses a folder it was never trusted in, such as a new worktree.";
+const BRIEF_AGY: &str = "       agy has failed when its `response` is empty or it lists `denied_actions`, whatever its `status` says.";
 
 pub struct Task {
     pub answer: Option<String>,
@@ -326,12 +326,12 @@ fn show(svc: &Svc, r: &Routed, reading: Option<u64>, continues: Option<String>) 
     match (run.runner == AGY, continues) {
         (false, None) => println!("start: the Agent tool, with model \"{model}\" and a description that starts with \"{}\"", run.id),
         (true, None) => println!(
-            "start, in the folder it works in and in the background:\n       agy -p \"[run {}] $(cat brief.md)\" --model {model} --mode auto --output-format json",
+            "start, in the folder it works in and in the background:\n       agy -p \"[run {}] $(cat brief.md)\" --model {model} --mode auto --output-format json --add-dir \"$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null || pwd)\"",
             run.id
         ),
         (false, Some(old)) => println!("continue the agent of run {old} (SendMessage): it has read the material"),
         (true, Some(old)) => println!(
-            "continue the conversation of run {old}, which has read the material (`conversation_id` in what it printed):\n       agy -p \"[run {}] $(cat brief.md)\" --conversation <id> --model {model} --mode auto --output-format json",
+            "continue the conversation of run {old}, which has read the material (`conversation_id` in what it printed):\n       agy -p \"[run {}] $(cat brief.md)\" --conversation <id> --model {model} --mode auto --output-format json --add-dir \"$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null || pwd)\"",
             run.id
         ),
     }

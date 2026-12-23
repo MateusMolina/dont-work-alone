@@ -60,16 +60,20 @@ What the requirements above say of Claude Code holds for the @agent-kind `agy` o
     `dwa hook --agent agy` MUST do for the @agent-session of its input, with the @agent-kind `agy`, what `dwa agent` does (@workspace/reporting): for `SessionStart` as `done` and for `PreInvocation` as `working`, each with `--open`, and for a `Stop` whose input has `fullyIdle` true as `done`, without it.
 
 [:req [#agy-prompt]]
-    A `PreInvocation` of an @agent-session that was not `working` before it, or whose `lastUserInput` differs from that of the one before, MUST count as a `UserPromptSubmit` wherever this specification names one.
+    A `PreInvocation` of an @agent-session that was neither `working` nor `waiting` before it, or whose `lastUserInput` differs from that of the one before, MUST count as a `UserPromptSubmit` wherever this specification names one.
+
+[:req [#agy-waiting]]
+    `dwa hook --agent agy title` MUST do for the @agent-session that `conversation_id` of its input names what `dwa agent` does (@workspace/reporting), without `--open`: when that @agent-session is `working` and `tool_confirmation_pending` is true, as `waiting`; when it is `waiting` and that is not so, as `done` when `agent_state` is `idle` and otherwise as `working`; and in no other case; and MUST exit with status 0 and print nothing, whatever fails.
 
 [:req [#agy-closed]]
     When the `agy` that ran `dwa hook` for an @agent-session on this @machine has ended, or runs another conversation the @person opened in it, dwa MUST report that @agent-session as `closed` and remove its @mark from the pane that has it, within 5 seconds while the @sidebar is shown and otherwise before the next command does anything; what that ends MUST end at the last @hook-event of that @agent-session when the @sidebar was not shown.
 
 [:req [#agy-output]]
-    `dwa hook --agent agy` MUST exit with status 0, print nothing on standard error and print one JSON object, whatever fails: `{}`, or, when the @agent is @told a text, one whose `injectSteps` holds it as a `systemMessage`.
+    `dwa hook --agent agy` MUST, at a @hook-event, exit with status 0, print nothing on standard error and print one JSON object, whatever fails: `{}`, or, when the @agent is @told a text, one whose `injectSteps` holds it as a `systemMessage`.
 
 agy runs its hooks alike whether the @person opened it or a program did, so only how it was started tells the two apart.
-It has no @hook-event for a permission it waits for, so its @agent-session is never `waiting`, nor for its end.
+It has no @hook-event for its end, nor for a permission it waits for; that it tells only the command that makes the title of its terminal, which stays as it is while that command prints nothing (@agy-waiting).
+A question it asks in the middle of its work is not told there either, so its @agent-session is `working` meanwhile.
 An @agent-start by `agy` itself is not checked (@start-routed): the @person gives work away from Claude Code.
 
 ## What an agent is told

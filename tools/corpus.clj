@@ -201,7 +201,15 @@
                     :let [data (edn/read-string (slurp f))
                           group (str (fs/file-name (fs/parent f)))]
                     c (:cases data)
-                    :when (not (and (fs/windows?) (some :exec (:steps c))))]
+                    ;; Windows runs no `#!` scripts (neither `:exec` nor stand-ins in `bin/`, such as `bin/agy`)
+                    :when (not (and (fs/windows?)
+                                    (or (some :exec (:steps c))
+                                        (some (fn [s]
+                                                (some (fn [[k v]]
+                                                        (and (str/starts-with? k "bin/")
+                                                             (str/starts-with? v "#!")))
+                                                      (:files s)))
+                                              (:steps c)))))]
                 [f group c (:repos data)])
         ;; each case has its own folders, so they run side by side
         results (doall (pmap (fn [[f group c repos]] [(str group "/" (:name c)) (run-case f group c repos)]) cases))
