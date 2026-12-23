@@ -1,0 +1,86 @@
+# A new version in Cargo.toml on main becomes a release, which every dwa then takes by itself
+# (spec/setup.medl): a program per platform, `dwa-<os>-<arch>` as Rust names them, and their
+# SHA-256 digests in SHA256SUMS (crates/dwa-cli/src/update.rs reads these names).
+name: release
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+
+jobs:
+  test:
+    uses: ./.github/workflows/ci.yml
+
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.look.outputs.tag }}
+      new: ${{ steps.look.outputs.new }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: look
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="v$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+          released=$(gh release list --limit 1000 --json tagName --jq '.[].tagName')
+          if grep -qxF "$tag" <<< "$released"; then new=false; else new=true; fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "new=$new" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: [test, version]
+    if: needs.version.outputs.new == 'true'
+    strategy:
+      matrix:
+        include:
+          - { os: macos-latest, name: dwa-macos-aarch64 }
+          - { os: macos-15-intel, name: dwa-macos-x86_64 }
+          # the oldest Linux there is a runner for, so that the program runs on newer ones
+          - { os: ubuntu-22.04, name: dwa-linux-x86_64 }
+          - { os: ubuntu-22.04-arm, name: dwa-linux-aarch64 }
+          - { os: windows-latest, name: dwa-windows-x86_64.exe }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: cargo build --release --locked -p dwa-cli
+        env:
+          DWA_RELEASE: ${{ needs.version.outputs.tag }}
+      - run: |
+          mkdir dist
+          cp "target/release/dwa${{ runner.os == 'Windows' && '.exe' || '' }}" "dist/${{ matrix.name }}"
+          test "$("dist/${{ matrix.name }}" --version)" = "dwa ${TAG#v}"
+        env:
+          TAG: ${{ needs.version.outputs.tag }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: dist/${{ matrix.name }}
+          if-no-files-found: error
+
+  publish:
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - run: |
+          cd dist
+          sha256sum dwa-* | tee SHA256SUMS
+          gh release create "$TAG" dwa-* SHA256SUMS --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version.outputs.tag }}

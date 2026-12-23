@@ -8,10 +8,32 @@ are told only when they have something to do.
 
 Specification: [`spec/`](spec), kept by the workflow in [`spec/process/workflow.medl`](spec/process/workflow.medl).
 
+## Install
+
+With the program [`gh`](https://cli.github.com), logged in (`gh auth login`), take the program for your
+machine from the latest release: `dwa-macos-aarch64`, `dwa-macos-x86_64`, `dwa-linux-x86_64`,
+`dwa-linux-aarch64` or `dwa-windows-x86_64.exe`. Put it in a folder of your PATH that you can write to:
+
+```sh
+gh release download --repo MateusMolina/dont-work-alone --pattern dwa-macos-aarch64 --output ~/.local/bin/dwa
+chmod +x ~/.local/bin/dwa
+dwa setup              # connects Claude Code and agy to it (below)
+```
+
+On Windows, in PowerShell:
+
+```powershell
+gh release download --repo MateusMolina/dont-work-alone --pattern dwa-windows-x86_64.exe --output "$HOME\bin\dwa.exe"
+dwa setup
+```
+
+From then on it updates itself (see Updates). A new version in `Cargo.toml` on `main` makes a release
+([`release.yml`](.github/workflows/release.yml)).
+
 ## Build
 
 ```sh
-cargo install --path crates/dwa-cli --locked   # installs `dwa` into ~/.cargo/bin; rerun to update
+cargo install --path crates/dwa-cli --locked   # installs `dwa` into ~/.cargo/bin; it does not update itself
 cargo test --workspace                         # implementation tests
 bb corpus                                      # the conformance corpus (test/corpus/), needs babashka
 bb open                                        # requirements open: unstamped or escalated (needs ../medl)

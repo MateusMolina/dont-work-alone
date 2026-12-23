@@ -1,0 +1,57 @@
+# The tests on the three systems dwa runs on, and, on Windows, a try of the sidebar in psmux.
+name: ci
+on:
+  pull_request:
+  push:
+    branches-ignore: [main]   # there, release.yml runs this
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      # the corpus checks files byte by byte
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - uses: DeLaGuardo/setup-clojure@13.4
+        with:
+          bb: latest
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: cargo test --workspace --locked
+        env:
+          DWA_HOME: ${{ runner.temp }}/dwa-test
+      - run: bb corpus
+
+  # Whether the sidebar comes up in psmux. It says what works there today, and fails nothing.
+  psmux:
+    runs-on: windows-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: cargo build --locked
+      - run: cargo install psmux --locked
+      - name: Show the sidebar
+        shell: pwsh
+        env:
+          DWA_HOME: ${{ runner.temp }}/dwa-psmux
+        run: |
+          $env:PATH = "$PWD\target\debug;$env:PATH"
+          dwa start --goal "Try the sidebar"
+          psmux new-session -d -s try -x 140 -y 30
+          Start-Sleep 3
+          psmux send-keys -t try "dwa" Enter
+          Start-Sleep 8
+          $panes = psmux list-panes -t try -F '#{pane_id} [#{@dwa-sidebar-pane}] #{pane_width}'
+          $panes
+          foreach ($p in $panes) { $id = ($p -split ' ')[0]; "--- $id"; psmux capture-pane -p -t $id }
+          $shown = [bool]($panes | Select-String -SimpleMatch '[1]')
+          psmux kill-server
+          if (-not $shown) { Write-Error "no pane of the sidebar"; exit 1 }
