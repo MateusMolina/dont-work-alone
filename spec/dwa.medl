@@ -22,6 +22,7 @@ Each component has a document of its own, which states its concepts and its inte
 - `alert.medl`: @alert|pl and @quiet.
 - `report.medl`: past @session|pl and the time spent, for a review.
 - `status.medl`: the present @state in one JSON object, from which every @frontend and status line is built.
+- `sidebar.medl`: the @sidebar, in which the @person sees their @session|pl and their @day.
 - `agent.medl`: what an @agent's hooks report to dwa, and what dwa tells an @agent.
 - `sync.medl`: sharing the @state between the @person's @machine|pl.
 - `usecases.medl`: the situations dwa is for.
@@ -49,7 +50,7 @@ They are rationale, not requirements.
     What dwa records: its @session|pl, with all they record, the @agent-session|pl they refer to, with their @agent-state|pl, latest prompts and @machine-name|pl, the @focus-unit|pl, what an @agent has been @told of them, the @domain of each @project, the @extension of each @focus-unit and @break, their @pause|pl, the @strategy of each @domain, the @default-target and the @target|pl, and the settings of the @person, its @agent-kind|pl among them.
 
 [:def [#frontend]] Frontend
-    A program that shows or changes the @state: the command line, a status line.
+    A program that shows or changes the @state: the command line, the @sidebar, a status line.
 
 [:def [#local-time]] Local Time
     The time of day and date at which dwa takes the present to be, in the offset @test-local gives.
