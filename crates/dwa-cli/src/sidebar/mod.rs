@@ -13,7 +13,7 @@ mod view;
 use crate::mux::env_nonempty;
 use crate::sync::lock::{self, Lock};
 use crate::sync::Live;
-use crate::{notify, paths, programs, update, Svc};
+use crate::{cmd, notify, paths, programs, update, Svc};
 use anyhow::{bail, Result};
 use app::{App, Then};
 use clap::Subcommand;
@@ -380,6 +380,14 @@ impl Pane {
             Then::Nothing => {}
             Then::Leave => tmux::leave(&me()),
             Then::Tell => tmux::nudge(),
+            Then::Go(id) => {
+                match cmd::go(&self.svc, Some(id)) {
+                    // The next time this window is looked at, its own pane is the active one.
+                    Ok(_) => tmux::leave(&me()),
+                    Err(e) => self.app.say(format!("{e:#}"), true),
+                }
+                self.svc.look_away();
+            }
             // Not by this process, which ends with its pane.
             Then::Hide => {
                 if let Err(e) = tmux::have_run("hide") {

@@ -16,6 +16,7 @@ pub enum Then {
     Nothing,
     /// A break began or ended.
     Tell,
+    Go(Id),
     Leave,
     Hide,
 }
@@ -27,6 +28,8 @@ pub struct App {
     /// Whether the person is in this pane, and the agent session of its window.
     pub active: bool,
     beside: Option<String>,
+    /// Where the arrows moved the bar, while the person is in this pane.
+    moved: Option<Id>,
     /// The answer so far, while it asks for the target.
     ask: Option<String>,
     /// What there is to say until the next key, and whether something failed.
@@ -52,7 +55,7 @@ pub fn go_on(svc: &Svc, st: &StatusView, here: Option<Id>) -> dwa_core::Result<(
 
 impl App {
     pub fn new(machine: String) -> App {
-        App { machine, status: None, now: 0, active: false, beside: None, ask: None, said: None, help: false, turn: 0, notice: None }
+        App { machine, status: None, now: 0, active: false, beside: None, moved: None, ask: None, said: None, help: false, turn: 0, notice: None }
     }
 
     pub fn status(&self) -> Option<&StatusView> {
@@ -72,7 +75,28 @@ impl App {
     /// Takes note of where the person is.
     pub fn at(&mut self, active: bool, beside: Option<&str>) {
         self.beside = beside.map(str::to_string);
+        if !active {
+            self.moved = None;
+        }
         self.active = active;
+    }
+
+    /// The session that has the bar: that of the window, until an arrow moves it.
+    fn bar(&self) -> Option<Id> {
+        let there = |id: &Id| self.status.iter().flat_map(view::tiles).any(|(s, _)| s.id == *id);
+        self.moved.filter(there).or_else(|| self.here())
+    }
+
+    fn step(&mut self, by: isize) {
+        let ids: Vec<Id> = self.status.iter().flat_map(view::tiles).map(|(s, _)| s.id).collect();
+        let at = self.bar().and_then(|id| ids.iter().position(|i| *i == id));
+        // Without a bar the first arrow brings it in, at the end it points away from.
+        let to = match at {
+            Some(at) => at.saturating_add_signed(by).min(ids.len().saturating_sub(1)),
+            None if by > 0 => 0,
+            None => ids.len().saturating_sub(1),
+        };
+        self.moved = ids.get(to).copied();
     }
 
     /// The session of the window this pane is in.
@@ -97,7 +121,7 @@ impl App {
             now: self.now,
             machine: &self.machine,
             titles: s.panes.iter().filter(|p| !p.mark.is_empty()).map(|p| (p.mark.as_str(), p.title.as_str())).collect(),
-            here: self.here(),
+            here: self.bar(),
             turn: self.turn,
             asks: self.ask.as_ref().map(|answer| Question { prompt: "target for today", answer }),
             said: self.notice.as_deref().map(|s| (s, false)).or(self.said.as_ref().map(|(s, failed)| (s.as_str(), *failed))),
@@ -136,6 +160,9 @@ impl App {
             // @sidebar/sidebar-reach
             KeyCode::Esc => return Then::Leave,
             KeyCode::Char('q') => return Then::Hide,
+            KeyCode::Down => self.step(1),
+            KeyCode::Up => self.step(-1),
+            KeyCode::Enter => return self.bar().map_or(Then::Nothing, Then::Go),
             KeyCode::Char('?') => self.help = !help,
             KeyCode::Char('t') => self.ask = Some(String::new()),
             KeyCode::Char(' ') => {
@@ -203,6 +230,29 @@ mod tests {
         assert!(a.is_some() && bar(&app).is_some() && a != bar(&app));
         app.at(false, None);
         assert_eq!(bar(&app), None);
+    }
+
+    #[test]
+    fn the_arrows_move_the_bar_and_enter_goes_there() {
+        let (svc, mut app) = new(&["a", "b"]);
+        let ids: Vec<Id> = view::tiles(app.status().unwrap()).iter().map(|(s, _)| s.id).collect();
+        let key = |app: &mut App, code| app.key(&svc, code, KeyModifiers::NONE);
+        app.at(true, Some("a"));
+        assert_eq!(key(&mut app, KeyCode::Enter), Then::Go(ids[1]));
+        key(&mut app, KeyCode::Down);
+        key(&mut app, KeyCode::Down);
+        app.at(true, Some("a"));
+        assert_eq!(key(&mut app, KeyCode::Enter), Then::Go(ids[2]), "it stays at the last");
+        key(&mut app, KeyCode::Up);
+        key(&mut app, KeyCode::Up);
+        assert_eq!(key(&mut app, KeyCode::Enter), Then::Go(ids[0]));
+        app.at(false, Some("a"));
+        assert_eq!(app.bar(), Some(ids[1]), "back at the window's when the person leaves");
+        // In a window without a session.
+        app.at(true, None);
+        assert_eq!(key(&mut app, KeyCode::Enter), Then::Nothing);
+        key(&mut app, KeyCode::Down);
+        assert_eq!(app.bar(), Some(ids[0]));
     }
 
     #[test]
