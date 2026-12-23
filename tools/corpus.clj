@@ -17,6 +17,8 @@
   :stdin, :json, :json-has, :out-has and :err-has, a string starting with \"{root}\" is expanded to that
   case's canonical root path (with native path separators). A step's keys:
     :run    the arguments
+    :exec   instead of :run, a program and its arguments, such as one :files wrote, which finds
+            dwa's path in $DWA; a case with one is skipped on Windows, which runs no scripts
     :at     DWA_NOW for it, kept by the following steps until one gives another
     :env    more environment, such as {\"DWA_NOW\" \"garbage\"}; what an agent or a multiplexer
             sets in its own (`outer` below) is never passed on
@@ -160,17 +162,18 @@
                 home (str (fs/path root (str "home-" (or (:home step) "main"))))
                 env (merge {"DWA_HOME" home
                             "PATH" (path-without "agy" (fs/path root "bin"))
+                            "DWA" (bin)
                             "GIT_CEILING_DIRECTORIES" (str root)}
                            (when at {"DWA_NOW" at})
                            (:env step))
                 res (if-let [[from to] (:mv step)]
                       (do (fs/move (fs/path root from) (fs/path root to)) {:exit 0 :out "" :err ""})
-                      (sh (fs/path root (or (:in step) "_")) env (into [(bin)] (:run step))
+                      (sh (fs/path root (or (:in step) "_")) env (or (:exec step) (into [(bin)] (:run step)))
                           (let [in (:stdin step)] (if (map? in) (json/generate-string in) in))))
                 found (for [[k re] (:keep step)] [k (second (re-find (re-pattern re) (:out res)))])
                 errs (into (check-step step res) (for [[k v] found :when (nil? v)] (str "nothing to keep as " k ": " (str/trim (:out res)))))]
             (recur more (inc i) at (into kept (filter second) found)
-                   (into fails (map #(str group "/" name " step " i " (dwa " (str/join " " (:run step)) "): " %) errs))))))
+                   (into fails (map #(str group "/" name " step " i " (" (str/join " " (or (:exec step) (cons "dwa" (:run step)))) "): " %) errs))))))
       (finally (fs/delete-tree root {:force true})))))
 
 (defn build []
@@ -183,7 +186,8 @@
         cases (for [f files
                     :let [data (edn/read-string (slurp f))
                           group (str (fs/file-name (fs/parent f)))]
-                    c (:cases data)]
+                    c (:cases data)
+                    :when (not (and (fs/windows?) (some :exec (:steps c))))]
                 [f group c (:repos data)])
         ;; each case has its own folders, so they run side by side
         results (doall (pmap (fn [[f group c repos]] [(str group "/" (:name c)) (run-case f group c repos)]) cases))
