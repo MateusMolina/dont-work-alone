@@ -1,5 +1,4 @@
-//! `dwa update`: this program replaced by that of the latest release (spec/setup.medl,
-//! @setup/updating), by hand or by itself, and what follows.
+//! `dwa update`: this program replaced by that of the latest release, by hand or by itself, and what follows.
 
 use crate::route::{ask, Answer};
 use crate::sidebar::{self, notice};
@@ -21,7 +20,7 @@ const FIRST_RUN: Duration = Duration::from_secs(30);
 
 /// Whether this program was taken from a release: the workflow that makes one builds it with
 /// `DWA_RELEASE` set (.github/workflows/release.yml). A debug build, which is never released,
-/// takes it from its environment too, for the conformance corpus.
+/// takes it from its environment too, for the tests.
 pub fn released() -> bool {
     option_env!("DWA_RELEASE").is_some() || cfg!(debug_assertions) && std::env::var_os("DWA_RELEASE").is_some()
 }
@@ -52,7 +51,7 @@ fn newer(a: &str, than: &str) -> bool {
 
 // ------------------------------------------------------------------ the update
 
-/// Runs `gh`, and returns what it prints (@setup/update-access).
+/// Runs `gh`, and returns what it prints.
 fn gh(args: &[&str]) -> Result<String> {
     let run = |args: &[&str]| Command::new("gh").args(args).env("GH_PROMPT_DISABLED", "1").stdin(Stdio::null()).output();
     let out = match run(args) {
@@ -89,7 +88,7 @@ impl Drop for Folder {
     }
 }
 
-/// The version it is now, when it was replaced (@setup/update, @setup/update-safe).
+/// The version it is now, when it was replaced.
 fn update() -> Result<Option<String>> {
     let program = std::fs::canonicalize(exe()?).context("finding this program")?;
     let dir = program.parent().context("finding the folder of this program")?.to_path_buf();
@@ -160,7 +159,7 @@ fn clear_old(program: &Path) {
 pub fn command(background: bool) -> Result<()> {
     let done = update();
     if let Ok(Some(_)) = &done {
-        // The new program knows what it writes (@setup/update-after).
+        // The new program knows what it writes.
         let _ = Command::new(exe()?).arg("updated").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
     }
     if background {
@@ -173,7 +172,7 @@ pub fn command(background: bool) -> Result<()> {
     Ok(())
 }
 
-/// `dwa updated`, which the program an update replaced runs (@setup/update-after).
+/// `dwa updated`, which the program an update replaced runs.
 pub fn updated() -> Result<()> {
     if cfg!(windows) {
         clear_old(&exe()?);
@@ -187,7 +186,7 @@ pub fn updated() -> Result<()> {
 
 // ------------------------------------------------------------------ by itself
 
-/// Why dwa looks for a release by itself (@setup/update-auto).
+/// Why dwa looks for a release by itself.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Why {
     /// It does so each day.
@@ -201,7 +200,7 @@ fn auto() -> bool {
 }
 
 /// Looks for a release in the background when it is time to; nothing waits for it, or fails
-/// because of it (@setup/update-quiet).
+/// because of it.
 pub fn look(why: Why) {
     let _ = (|| -> Result<()> {
         if !auto() {

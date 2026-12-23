@@ -134,37 +134,6 @@ pub fn fmt_clock(secs: i64) -> String {
     }
 }
 
-/// Parses durations like `90m`, `1h`, `1h30m`, `45` (minutes), `30s`.
-pub fn parse_duration(s: &str) -> Option<i64> {
-    let s = s.trim().to_ascii_lowercase();
-    if s.is_empty() {
-        return None;
-    }
-    if let Ok(m) = s.parse::<i64>() {
-        return Some(m * 60);
-    }
-    let mut total = 0i64;
-    let mut num = String::new();
-    for c in s.chars() {
-        if c.is_ascii_digit() {
-            num.push(c);
-        } else {
-            let n: i64 = num.parse().ok()?;
-            num.clear();
-            total += match c {
-                'h' => n * 3600,
-                'm' => n * 60,
-                's' => n,
-                _ => return None,
-            };
-        }
-    }
-    if !num.is_empty() {
-        return None;
-    }
-    Some(total)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -198,10 +167,6 @@ mod tests {
 
     #[test]
     fn durations() {
-        assert_eq!(parse_duration("90m"), Some(5400));
-        assert_eq!(parse_duration("1h30m"), Some(5400));
-        assert_eq!(parse_duration("45"), Some(2700));
-        assert_eq!(parse_duration("x"), None);
         assert_eq!(fmt_clock(3725), "1:02:05");
         assert_eq!(fmt_clock(-65), "01:05");
     }

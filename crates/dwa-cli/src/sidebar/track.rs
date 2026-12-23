@@ -1,80 +1,35 @@
 //! What counts: one process for each tmux server, in the background, whether the sidebar is
-//! shown or hidden (model/model.medl, r-focus to r-hidden). It sees which window is looked at
-//! and when something is typed, gives the time to the place of that window, starts and ends the
-//! breaks, and does whatever else is done once for all panes.
+//! shown or hidden (r-hidden). It sees which window is looked at, when something is typed and
+//! whether the person is there, for `Service::turn` to bring the clock and the breaks to what
+//! they should be, and does whatever else is done once for all panes.
 
-use super::away::{Told, Watch};
+use super::away::Watch;
 use super::tmux::{self, Snapshot};
-use super::{belongs, nudged, notice, view};
-use crate::place::Place;
+use super::{notice, nudged, view};
+use crate::place;
 use crate::sync::lock::{self, Lock};
 use crate::sync::Live;
 use crate::{notify, paths, programs, update, Svc};
 use anyhow::Result;
-use dwa_core::model::{AgentState, Id};
-use dwa_core::time::Ts;
+use dwa_core::model::{AgentState, Home};
+use dwa_core::service::Looks;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 const TICK: Duration = Duration::from_secs(1);
 const NOTICE: Duration = Duration::from_millis(50);
 
-/// What the person looks at in tmux, and when they last did something there.
-#[derive(Clone, Copy, Debug)]
-pub struct Looks {
-    pub session: Id,
-    pub typed: Ts,
-}
-
-/// Brings the clock to what it should be. Whether anything changed.
-pub fn count(svc: &Svc, looks: Option<Looks>, told: Option<Told>) -> dwa_core::Result<bool> {
-    let st = svc.status()?;
-    let running = st.focus.as_ref().and_then(|f| f.running.as_ref());
-    // Without tmux nothing counts.
-    let Some(looks) = looks else {
-        return Ok(running.is_some_and(|r| r.paused.is_none()) && svc.away(svc.now())?);
-    };
-    let mut changed = false;
-    if let Some(r) = running {
-        changed |= match (told, r.paused.is_some()) {
-            (Some(Told::Away(since)), false) => svc.away(since)?,
-            (Some(Told::Slept(since)), false) => svc.away(since)? && svc.resume().is_ok(),
-            (Some(Told::Here | Told::Slept(_)), true) => svc.resume().is_ok(),
-            _ => false,
-        };
-        if st.break_due {
-            // A full circle starts a break.
-            svc.stop_unit(false)?;
-            changed = true;
-        }
-    }
-    let focus = st.focus.as_ref().map(|f| f.session.id);
-    let begins = running.is_none()
-        && match st.brk {
-            Some(b) => b.over && looks.typed >= svc.now() - b.over_for,
-            None => looks.typed >= svc.today()?.start,
-        };
-    if focus != Some(looks.session) && (focus.is_some() || begins) {
-        svc.focus_on(looks.session)?;
-        changed = true;
-    }
-    if begins && svc.focus()?.is_some_and(|f| f.running.is_none()) {
-        svc.start_unit()?;
-        changed = true;
-    }
-    Ok(changed)
-}
-
 struct Tracker {
     svc: Svc,
+    machine: String,
     away: Watch,
     sync: Option<Live>,
     /// The break whose screen was opened, and the clients it was opened on.
-    splash: (Option<Id>, Vec<String>),
+    splash: (Option<String>, Vec<String>),
     /// When a release was last looked for, or found not to be due.
     looked: Option<Instant>,
     /// Where the folders of the windows belong, as git told.
-    places: HashMap<String, Place>,
+    places: HashMap<String, Home>,
 }
 
 /// Starts it, when none runs for this tmux server.
@@ -127,33 +82,26 @@ pub fn run() {
 
 impl Tracker {
     fn open() -> Result<Tracker> {
-        Ok(Tracker { svc: programs::open()?, away: Watch::default(), sync: None, splash: (None, Vec::new()), looked: None, places: HashMap::new() })
+        Ok(Tracker { svc: programs::open()?, machine: crate::sync::machine(), away: Watch::default(), sync: None, splash: (None, Vec::new()), looked: None, places: HashMap::new() })
     }
 
     fn turn(&mut self, s: Snapshot) -> Result<()> {
         programs::close_ended(&self.svc, true)?;
         let looks = self.looks(&s)?;
-        let st = self.svc.status()?;
-        let paused = st.focus.as_ref().and_then(|f| f.running.as_ref()).map(|r| r.paused.is_some());
-        let told = looks.and_then(|l| self.away.look(self.svc.now(), l.typed, paused == Some(true)));
-        self.svc.look_away();
-        let changed = count(&self.svc, looks, told);
-        self.svc.look_away();
-        let after = self.svc.status()?;
-        self.svc.look_away();
-        if paused.is_some() && st.break_due && after.brk.is_some() {
+        let rested = self.svc.status()?.rest.is_some();
+        let changed = self.svc.turn(&self.machine, looks.as_ref())?;
+        let rest = self.svc.status()?.rest;
+        if !rested && rest.as_ref().is_some_and(|r| !r.overdue()) {
             notify::alert("Time for a break", "A circle is full");
         }
-        self.screen(after.brk.map(|b| b.after.id))?;
-        if changed? {
+        self.screen(rest.map(|r| r.id))?;
+        if changed {
             tmux::nudge();
         }
-        // @setup/update-auto
         if s.shown && self.looked.is_none_or(|t| t.elapsed() >= Duration::from_secs(60)) {
             self.looked = Some(Instant::now());
             update::look(update::Why::Day);
         }
-        // @sidebar/sidebar-syncs
         if !s.attached() {
             self.sync = None;
         } else if self.sync.is_none() {
@@ -165,31 +113,33 @@ impl Tracker {
         self.icons(&s)
     }
 
-    /// The window looked at last, in whichever terminal something was typed last: the session of
-    /// its agent, or without one that of its place.
+    /// The window looked at last, in whichever terminal something was done last (r-focus): what
+    /// its agent works on, or without one the place it is in.
     fn looks(&mut self, s: &Snapshot) -> Result<Option<Looks>> {
         let Some(client) = s.clients.iter().max_by_key(|c| c.typed) else { return Ok(None) };
         let mut panes: Vec<_> = s.panes.iter().filter(|p| p.window == client.window && !p.sidebar).collect();
         panes.sort_by_key(|p| (!p.active, !p.last));
         let Some(main) = panes.first() else { return Ok(None) };
-        let place = self.places.entry(main.folder.clone()).or_insert_with(|| belongs(&main.folder)).clone();
-        // That of the place is there before it is needed: the clock goes on when the agent closes.
-        let plain = self.svc.place_session(place.project, place.folder, place.branch)?;
-        let mut session = plain.id;
-        for p in panes.iter().rev().filter(|p| !p.mark.is_empty()) {
-            if let Some(of) = self.svc.session_of(&p.mark)?.filter(|s| s.is_active()) {
-                session = of.id;
+        let mut agent = None;
+        for p in panes.iter().filter(|p| !p.mark.is_empty()) {
+            if agent.is_none() {
+                agent = self.svc.agent(&p.mark)?.filter(|a| a.state != AgentState::Closed);
             }
         }
-        Ok(Some(Looks { session, typed: client.typed }))
+        let home = match &agent {
+            Some(a) => a.home(),
+            None => self.places.entry(main.folder.clone()).or_insert_with(|| place::home(&main.folder)).clone(),
+        };
+        let (presence, used) = self.away.look(self.svc.now(), client.typed);
+        Ok(Some(Looks { home, agent: agent.map(|a| a.id), typed: client.typed, used, presence }))
     }
 
     /// Opens the screen of a break, once on each terminal.
-    fn screen(&mut self, brk: Option<Id>) -> Result<()> {
-        if brk != self.splash.0 {
-            self.splash = (brk, Vec::new());
+    fn screen(&mut self, rest: Option<String>) -> Result<()> {
+        if rest != self.splash.0 {
+            self.splash = (rest, Vec::new());
         }
-        if brk.is_some() {
+        if self.splash.0.is_some() {
             for client in tmux::clients()? {
                 if !self.splash.1.contains(&client) {
                     tmux::splash(&client)?;
@@ -200,28 +150,32 @@ impl Tracker {
         Ok(())
     }
 
-    /// @sidebar/window-icon
+    /// The names of the windows show what their agents do.
     fn icons(&self, s: &Snapshot) -> Result<()> {
         for p in s.panes.iter().filter(|p| !p.sidebar) {
             let hidden = !s.shown || p.mark.is_empty();
             let state: Option<AgentState> = if hidden { None } else { self.svc.agent(&p.mark)?.map(|a| a.state) };
-            let icon = state.map(|s| format!("{} ", view::state_icon(Some(s)))).unwrap_or_default();
+            let icon = state.map(|s| format!("{} ", view::state_icon(s))).unwrap_or_default();
             if icon != p.icon {
                 tmux::set_icon(&p.id, &icon);
             }
         }
-        self.svc.look_away();
         Ok(())
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::away::Signs;
     use super::*;
     use dwa_core::service::Service;
-    use dwa_core::time::FixedClock;
+    use dwa_core::time::{FixedClock, Ts};
     use dwa_store::SqliteStore;
     use std::sync::Arc;
+
+    fn repo(name: &str) -> Home {
+        Home::Repository(name.into())
+    }
 
     /// A day from 9:00 on, by the minute.
     struct Day {
@@ -231,6 +185,7 @@ mod tests {
         away: Watch,
         typed: Ts,
         input: Ts,
+        machine: &'static str,
     }
 
     impl Day {
@@ -238,41 +193,35 @@ mod tests {
             let clock = Arc::new(FixedClock::parse("2026-12-03T09:00:00Z").unwrap());
             let svc: Svc = Service::new(SqliteStore::open_in_memory().unwrap(), Box::new(clock.clone()));
             let start = svc.now();
-            Day { svc, clock, start, away: Watch::default(), typed: 0, input: 0 }
-        }
-
-        fn place(&self, name: &str) -> Id {
-            self.svc.place_session(Some(name.into()), None, None).unwrap().id
+            Day { svc, clock, start, away: Watch::default(), typed: 0, input: 0, machine: "laptop" }
         }
 
         /// Until minute `to` the window of `name` is looked at, with a key in tmux (`t`), input
         /// in another app (`o`) or none (`-`) all along.
         fn until(&mut self, to: i64, name: &str, does: char) {
-            let session = self.place(name);
             while self.svc.now() < self.start + to * 60 {
-                self.clock.advance(5);
                 let now = self.svc.now();
                 match does {
                     't' => (self.typed, self.input) = (now, now),
                     'o' => self.input = now,
                     _ => {}
                 }
-                let signs = super::super::away::Signs { idle: now - self.input, ..Default::default() };
-                let told = self.away.judge(now, signs);
-                count(&self.svc, Some(Looks { session, typed: self.typed }), Some(told)).unwrap();
+                let presence = self.away.judge(now, Signs { idle: now - self.input, ..Default::default() });
+                let looks = Looks { home: repo(name), agent: None, typed: self.typed, used: self.input, presence };
+                self.svc.turn(self.machine, Some(&looks)).unwrap();
+                self.clock.advance(5);
             }
         }
 
-        /// The minutes of focus so far: of the day, or of a place.
+        /// The minutes on the clock so far: of the day, or of a repository.
         fn minutes(&self, name: Option<&str>) -> i64 {
-            let focused = self.svc.status().unwrap().focused;
-            let of = name.map(|n| self.place(n));
-            let secs: i64 = focused.iter().filter(|(id, _)| of.is_none_or(|of| of == **id)).map(|(_, s)| s).sum();
+            let st = self.svc.status().unwrap();
+            let secs = name.map_or_else(|| st.total(), |n| st.in_home(&repo(n)));
             (secs + 20) / 60
         }
 
         fn rests(&self) -> bool {
-            self.svc.status().unwrap().brk.is_some()
+            self.svc.status().unwrap().rest.is_some()
         }
     }
 
@@ -285,11 +234,13 @@ mod tests {
     }
 
     #[test]
-    fn r_start_and_r_hidden_the_first_thing_done_in_tmux_starts_the_clock() {
+    fn r_start_the_first_thing_done_in_tmux_starts_the_clock() {
         let mut d = Day::new();
         d.typed = d.start - 9 * 3600;
         d.until(10, "notes", 'o');
         assert_eq!(d.minutes(None), 0, "typed yesterday only");
+        d.until(11, "notes", 't');
+        d.until(30, "notes", 'o');
         d.until(40, "notes", 't');
         assert_eq!(d.minutes(None), 30);
     }
@@ -303,13 +254,14 @@ mod tests {
         d.until(46, "shop-web", 't');
         assert!(d.rests());
         assert_eq!((d.minutes(Some("shop-api")), d.minutes(Some("shop-web"))), (30, 15));
+        assert_eq!(d.svc.status().unwrap().count(), 1);
     }
 
     #[test]
     fn r_break_the_clock_goes_on_where_it_stood() {
         let mut d = Day::new();
         d.until(40, "notes", 't');
-        d.svc.stop_unit(false).unwrap();
+        d.svc.space("laptop").unwrap();
         d.until(100, "notes", '-');
         assert!(d.rests());
         d.until(104, "notes", 't');
@@ -323,13 +275,19 @@ mod tests {
     fn r_break_end_only_a_key_in_tmux_ends_an_overdue_one() {
         let mut d = Day::new();
         d.until(10, "notes", 't');
-        d.svc.stop_unit(false).unwrap();
+        d.svc.space("laptop").unwrap();
         d.until(15, "notes", 't');
         assert!(d.rests(), "not overdue yet");
         d.until(120, "notes", 'o');
         assert!(d.rests(), "a film");
         d.until(130, "notes", 't');
         assert_eq!((d.rests(), d.minutes(None)), (false, 20));
+        d.svc.space("laptop").unwrap();
+        d.until(131, "notes", 't');
+        d.svc.space("laptop").unwrap();
+        assert!(!d.rests(), "Space does at once");
+        d.until(140, "notes", 't');
+        assert_eq!(d.minutes(None), 29);
     }
 
     #[test]
@@ -345,22 +303,57 @@ mod tests {
     }
 
     #[test]
-    fn r_target_a_full_day_goes_on() {
+    fn asleep_nothing_counts() {
         let mut d = Day::new();
-        d.svc.set_target("1", true).unwrap();
-        d.until(45, "notes", 't');
-        d.until(60, "notes", 't');
-        d.until(130, "notes", 't');
-        assert!(d.minutes(None) >= 90, "{}", d.minutes(None));
-        assert_eq!(d.svc.status().unwrap().day.target, 1);
+        d.until(10, "notes", 't');
+        d.clock.advance(3600);
+        d.until(75, "notes", 't');
+        assert_eq!(d.minutes(None), 15);
     }
 
     #[test]
-    fn without_tmux_nothing_counts() {
+    fn r_one_clock_the_machine_used_last_has_it() {
         let mut d = Day::new();
         d.until(10, "notes", 't');
-        count(&d.svc, None, None).unwrap();
+        // The desktop is used from here on, over the same state as a sync would give it.
+        d.machine = "desktop";
+        d.until(20, "shop-api", 't');
+        d.machine = "laptop";
+        d.input = d.start + 9 * 60;
+        d.until(21, "notes", '-');
+        let running = |d: &Day| d.svc.status().unwrap().running.map(|s| s.machine);
+        assert_eq!(running(&d).as_deref(), Some("desktop"));
+        d.until(30, "notes", 't');
+        assert_eq!(running(&d).as_deref(), Some("laptop"));
+        assert_eq!(d.minutes(None), 30, "each moment once");
+        assert_eq!(d.minutes(Some("shop-api")), 11);
+    }
+
+    #[test]
+    fn r_hidden_without_tmux_nothing_counts() {
+        let mut d = Day::new();
+        d.until(10, "notes", 't');
+        d.svc.turn("laptop", None).unwrap();
         d.clock.advance(30 * 60);
         assert_eq!(d.minutes(None), 10);
+    }
+
+    #[test]
+    fn r_target_a_full_day_goes_on() {
+        let mut d = Day::new();
+        d.svc.set_target("1", true).unwrap();
+        d.until(130, "notes", 't');
+        let st = d.svc.status().unwrap();
+        assert!(st.reached() && st.count() == 2, "{}", st.count());
+    }
+
+    #[test]
+    fn a_day_begins_with_no_time() {
+        let mut d = Day::new();
+        d.svc.set_setting("day-start", Some("10")).unwrap();
+        d.start += 45 * 60; // from 9:45 on
+        d.clock.advance(45 * 60);
+        d.until(20, "notes", 't');
+        assert_eq!(d.minutes(None), 5);
     }
 }

@@ -43,9 +43,10 @@ pub fn content_hash(path: &Path) -> Result<Option<u64>> {
     hash_but(path, &[])
 }
 
-/// The same, for all but what agents do from one moment to the next (@workspace/agent-state).
-pub fn hash_but_agent_states(path: &Path) -> Result<Option<u64>> {
-    hash_but(path, &[("agent_session", "state"), ("agent_session", "since"), ("agent_session", "prompted_at")])
+/// The same, for all but what changes from one moment to the next: what the agents do, and that
+/// the clock still runs.
+pub fn hash_but_moments(path: &Path) -> Result<Option<u64>> {
+    hash_but(path, &[("agent", "state"), ("agent", "since"), ("stretch", "seen_at")])
 }
 
 /// All but these columns: (table, column).
@@ -128,18 +129,21 @@ pub fn restore(live: &Path, from: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Whether `table` exists in the database at `path` and has a row.
-pub fn has_rows(path: &Path, table: &str) -> Result<bool> {
+/// Whether the database at `path` holds any record of this format: time, an agent or a run.
+pub fn has_records(path: &Path) -> Result<bool> {
     if !path.exists() {
         return Ok(false);
     }
     let c = open(path)?;
-    let exists: bool =
-        c.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1)", [table], |r| r.get(0))?;
-    if !exists {
-        return Ok(false);
+    for table in ["stretch", "agent", "run"] {
+        let there = |sql: &str| c.query_row(sql, [], |r| r.get::<_, bool>(0));
+        if there(&format!("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '{table}')"))?
+            && there(&format!("SELECT EXISTS(SELECT 1 FROM {table})"))?
+        {
+            return Ok(true);
+        }
     }
-    Ok(c.query_row(&format!("SELECT EXISTS(SELECT 1 FROM \"{table}\")"), [], |r| r.get(0))?)
+    Ok(false)
 }
 
 #[cfg(test)]
@@ -178,8 +182,9 @@ mod tests {
         c.execute("UPDATE t SET v = 'changed' WHERE id = 1", []).unwrap();
         assert_ne!(content_hash(&live).unwrap(), Some(h));
         assert_eq!(content_hash(&d.join("missing.db")).unwrap(), None);
-        assert!(has_rows(&live, "t").unwrap());
-        assert!(!has_rows(&live, "nope").unwrap());
+        assert!(!has_records(&live).unwrap());
+        c.execute_batch("CREATE TABLE run (id TEXT); INSERT INTO run VALUES ('a');").unwrap();
+        assert!(has_records(&live).unwrap());
         drop(c);
         let _ = std::fs::remove_dir_all(d);
     }

@@ -1,4 +1,4 @@
-//! The programs of agents that do not say when they end, such as `agy` (@agent/agy-closed):
+//! The programs of agents that do not say when they end, such as `agy`:
 //! which process ran their hooks, whether it still runs, and what to do once it does not.
 
 use crate::{mux, sidebar, Svc};
@@ -47,7 +47,7 @@ fn runs(sys: &mut System, p: &Program) -> bool {
     u32::try_from(p.pid).is_ok_and(|pid| look_at(sys, Pid::from_u32(pid)).is_some_and(|q| q.start_time() as i64 == p.started))
 }
 
-/// Reports as closed the agent sessions whose program has ended.
+/// Reports as closed the agents whose program has ended.
 pub fn close_ended(svc: &Svc, watched: bool) -> Result<()> {
     let all = svc.programs()?;
     if all.is_empty() {
@@ -57,7 +57,7 @@ pub fn close_ended(svc: &Svc, watched: bool) -> Result<()> {
     all.iter().filter(|p| !runs(&mut sys, p)).try_for_each(|p| close(svc, p, watched))
 }
 
-/// Reports the agent session of `p` as closed: at the present while the sidebar is `watched`,
+/// Reports the agent of `p` as closed: at the present while the sidebar is `watched`,
 /// which would have noticed, and otherwise at its last hook event.
 pub fn close(svc: &Svc, p: &Program, watched: bool) -> Result<()> {
     svc.program_ended(p, if watched { svc.now() } else { p.seen_at })?;

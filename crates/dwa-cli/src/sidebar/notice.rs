@@ -1,5 +1,5 @@
 //! What the sidebar has to tell that did not come of a key in it, such as where a copy of the
-//! state is (@setup/state-backup): kept in a file until a key is pressed in one of its panes.
+//! state is: kept in a file until a key is pressed in one of its panes.
 
 use super::tmux::dir;
 use std::io::Write;

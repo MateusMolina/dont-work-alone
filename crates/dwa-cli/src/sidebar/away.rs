@@ -1,7 +1,8 @@
 //! Whether the person is away from this machine, whatever app they work in: by the last key or
-//! mouse event the system saw, not by what happens in the terminal.
+//! mouse event the system saw, not by what happens in the terminal (r-away).
 
 use super::tmux;
+use dwa_core::service::Presence;
 use dwa_core::time::Ts;
 use std::process::Command;
 
@@ -9,6 +10,8 @@ use std::process::Command;
 const LONG: i64 = 5 * 60;
 /// The system is asked this often.
 const EVERY: i64 = 3;
+/// Where the system does not tell: too short to be away.
+const UNKNOWN: i64 = LONG - 1;
 /// When this much time passed unnoticed, the machine slept.
 const SLEPT: i64 = 60;
 
@@ -22,60 +25,63 @@ pub struct Signs {
     pub held: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Told {
-    Here,
-    /// Away since then.
-    Away(Ts),
-    /// Here again, after the machine slept since then.
-    Slept(Ts),
-}
-
 /// What is known from one look to the next.
 #[derive(Default)]
 pub struct Watch {
     looked: Option<Ts>,
+    away: Option<Ts>,
     /// When an app last kept the display on.
     held: Ts,
+    /// The last input on this machine, as far as it is known.
+    used: Ts,
 }
 
 impl Watch {
-    /// What there is to tell at `now`, when something was last typed in tmux at `typed`; nothing
-    /// when it is not time to look, or no way to.
-    pub fn look(&mut self, now: Ts, typed: Ts, away: bool) -> Option<Told> {
+    /// Whether the person is here at `now`, and when they last did something on this machine,
+    /// when something was last typed in tmux at `typed`.
+    pub fn look(&mut self, now: Ts, typed: Ts) -> (Presence, Ts) {
         // The first input after a time away counts at once.
-        if !away && self.looked.is_some_and(|t| (0..EVERY).contains(&(now - t))) {
-            return None;
+        if self.away.is_none() && self.looked.is_some_and(|t| (0..EVERY).contains(&(now - t))) {
+            self.used = self.used.max(typed);
+            return (Presence::Here, self.used);
         }
-        let s = signs()?;
+        let s = signs();
         // Over ssh the input of the person is only what they type here.
-        Some(self.judge(now, Signs { idle: s.idle.min(now - typed), ..s }))
+        let there = self.judge(now, Signs { idle: s.idle.min(now - typed), ..s });
+        (there, self.used)
     }
 
-    pub fn judge(&mut self, now: Ts, s: Signs) -> Told {
+    pub fn judge(&mut self, now: Ts, s: Signs) -> Presence {
+        let there = self.weigh(now, s);
+        self.away = if let Presence::Away(since) = there { Some(since) } else { None };
+        self.used = self.used.max(now - s.idle);
+        there
+    }
+
+    fn weigh(&mut self, now: Ts, s: Signs) -> Presence {
         let before = self.looked.replace(now);
         let slept = before.filter(|t| now - t > SLEPT);
         if s.locked {
-            return Told::Away(slept.unwrap_or(now));
+            return Presence::Away(slept.unwrap_or(now));
         }
         if s.held {
             self.held = now;
         }
         if s.idle < LONG || s.held {
-            return slept.map_or(Told::Here, Told::Slept);
+            return slept.map_or(Presence::Here, Presence::Slept);
         }
         // What went before counts.
-        Told::Away(slept.unwrap_or(self.held.max(now - s.idle + LONG)).min(now))
+        Presence::Away(slept.unwrap_or(self.held.max(now - s.idle + LONG)).min(now))
     }
 }
 
-fn signs() -> Option<Signs> {
+fn signs() -> Signs {
     // To try it: seconds without input, and `locked` or `held`.
-    if let Ok(said) = std::fs::read_to_string(tmux::dir().ok()?.join("idle")) {
+    if let Some(said) = tmux::dir().ok().and_then(|d| std::fs::read_to_string(d.join("idle")).ok()) {
         let idle = said.split_whitespace().find_map(|w| w.parse().ok()).unwrap_or(0);
-        return Some(Signs { idle, locked: said.contains("locked"), held: said.contains("held") });
+        return Signs { idle, locked: said.contains("locked"), held: said.contains("held") };
     }
-    system()
+    system().unwrap_or(Signs { idle: UNKNOWN, ..Signs::default() })
 }
 
 #[cfg(target_os = "macos")]
@@ -87,7 +93,7 @@ fn system() -> Option<Signs> {
     Some(Signs { idle, locked: root.contains("\"IOConsoleLocked\" = Yes"), held: idle >= LONG && held() })
 }
 
-/// Not known elsewhere yet: there the person is never away.
+/// Not known elsewhere yet: there the person is never away, but while the machine sleeps.
 #[cfg(not(target_os = "macos"))]
 fn system() -> Option<Signs> {
     None
@@ -122,27 +128,27 @@ mod tests {
     fn away_after_five_minutes_since_the_last_input() {
         let mut w = Watch::default();
         let s = |idle| Signs { idle, ..Signs::default() };
-        assert_eq!(w.judge(10_000, s(2)), Told::Here);
-        assert_eq!(w.judge(10_050, s(299)), Told::Here);
-        assert_eq!(w.judge(10_055, s(301)), Told::Away(10_054), "the five minutes count");
-        assert_eq!(w.judge(10_060, s(0)), Told::Here);
+        assert_eq!(w.judge(10_000, s(2)), Presence::Here);
+        assert_eq!(w.judge(10_050, s(299)), Presence::Here);
+        assert_eq!(w.judge(10_055, s(301)), Presence::Away(10_054), "the five minutes count");
+        assert_eq!(w.judge(10_060, s(0)), Presence::Here);
     }
 
     #[test]
     fn a_video_counts_until_it_ends_and_a_locked_screen_never() {
         let mut w = Watch::default();
         let held = |idle| Signs { idle, held: true, ..Signs::default() };
-        assert_eq!(w.judge(10_000, held(400)), Told::Here);
-        assert_eq!(w.judge(10_003, Signs { idle: 403, ..Signs::default() }), Told::Away(10_000));
-        assert_eq!(w.judge(10_006, Signs { locked: true, ..held(406) }), Told::Away(10_006));
+        assert_eq!(w.judge(10_000, held(400)), Presence::Here);
+        assert_eq!(w.judge(10_003, Signs { idle: 403, ..Signs::default() }), Presence::Away(10_000));
+        assert_eq!(w.judge(10_006, Signs { locked: true, ..held(406) }), Presence::Away(10_006));
     }
 
     #[test]
     fn asleep_since_the_last_look() {
         let mut w = Watch::default();
         w.judge(10_000, Signs::default());
-        assert_eq!(w.judge(13_600, Signs { idle: 1, ..Signs::default() }), Told::Slept(10_000));
-        assert_eq!(w.judge(17_200, Signs { locked: true, ..Signs::default() }), Told::Away(13_600));
+        assert_eq!(w.judge(13_600, Signs { idle: 1, ..Signs::default() }), Presence::Slept(10_000));
+        assert_eq!(w.judge(17_200, Signs { locked: true, ..Signs::default() }), Presence::Away(13_600));
     }
 
     #[test]

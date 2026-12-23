@@ -1,5 +1,4 @@
-# A new version in Cargo.toml on main becomes a release, which every dwa then takes by itself
-# (spec/setup.medl): a program per platform, `dwa-<os>-<arch>` as Rust names them, and their
+# A new version in Cargo.toml on main becomes a release, which every dwa then takes by itself: a program per platform, `dwa-<os>-<arch>` as Rust names them, and their
 # SHA-256 digests in SHA256SUMS (crates/dwa-cli/src/update.rs reads these names).
 name: release
 on:

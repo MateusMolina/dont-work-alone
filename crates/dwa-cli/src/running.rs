@@ -1,4 +1,4 @@
-//! Whether an agent session still runs in a pane without a mark (@workspace/go-running), such as
+//! Whether an agent session still runs in a pane without a mark, such as
 //! one opened before dwa's hooks were there. Claude Code keeps `sessions/<pid>.json` for each of
 //! its running programs; one that crashed leaves its file behind, so the process is looked at too.
 

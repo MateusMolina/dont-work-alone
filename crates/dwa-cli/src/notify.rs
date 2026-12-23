@@ -1,4 +1,4 @@
-//! Alerts (@alert/alert): a bell, and an OS pop-up where the build has one.
+//! Alerts: a bell, and an OS pop-up where the build has one.
 
 use std::io::Write;
 

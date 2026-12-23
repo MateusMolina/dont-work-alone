@@ -1,6 +1,4 @@
-//! The terminal multiplexer (`tmux` / `psmux`) and agent command templates
-//! (spec/workspace.medl: @workspace/agent-kind-fill, @workspace/agent-mark,
-//! @workspace/window-session, @workspace/go, @workspace/go-resume).
+//! The terminal multiplexer (`tmux` / `psmux`) and agent command templates.
 
 use anyhow::{bail, Context, Result};
 use std::process::{Command, Stdio};
@@ -8,9 +6,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::time::Duration;
 
-/// The pane option holding an agent session's id (@workspace/mark).
+/// The pane option holding an agent session's id.
 pub const MARK: &str = "@dwa-agent-session";
-/// The multiplexer session dwa opens windows in when it runs in none (@workspace/window-session).
+/// The multiplexer session dwa opens windows in when it runs in none.
 pub const DEFAULT_SESSION: &str = "dwa";
 
 /// A window of the terminal multiplexer, addressed by session name and window index so it
@@ -33,7 +31,7 @@ impl Window {
 }
 
 /// Splits a resume command at the spaces outside double quotes, removes the quotes, and
-/// replaces `{id}` with `id` (@workspace/agent-kind-fill).
+/// replaces `{id}` with `id`.
 pub fn fill(template: &str, id: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let mut cur: Option<String> = None;
@@ -95,7 +93,7 @@ pub fn env_nonempty(key: &str) -> Option<String> {
     std::env::var(key).ok().filter(|v| !v.trim().is_empty())
 }
 
-/// Sets or removes `@dwa-agent-session` on `pane` (@workspace/agent-mark).
+/// Sets or removes `@dwa-agent-session` on `pane`.
 pub fn mark_pane(pane: &str, id: &str, remove: bool) -> Result<()> {
     if remove {
         tmux(&["set-option", "-p", "-u", "-t", pane, MARK])?;
@@ -106,21 +104,20 @@ pub fn mark_pane(pane: &str, id: &str, remove: bool) -> Result<()> {
 }
 
 /// Removes the mark of an agent session from the pane that has it, if one does
-/// (@agent/agy-closed).
 pub fn unmark(id: &str) {
     if let Some(w) = find_window(id) {
         let _ = mark_pane(&w.pane_target(), id, true);
     }
 }
 
-/// If `TMUX_PANE` is set, marks (or unmarks for `closed`) that pane (@workspace/agent-mark).
+/// If `TMUX_PANE` is set, marks (or unmarks for `closed`) that pane.
 pub fn mark_current_pane(id: &str, remove: bool) {
     if let Some(pane) = env_nonempty("TMUX_PANE") {
         let _ = mark_pane(&pane, id, remove);
     }
 }
 
-/// The agent session whose mark is on the pane dwa runs in (@agent/agent-clear); none outside
+/// The agent session whose mark is on the pane dwa runs in; none outside
 /// the multiplexer.
 pub fn current_mark() -> Option<String> {
     let pane = env_nonempty("TMUX_PANE")?;
@@ -142,7 +139,7 @@ pub fn find_window(agent_session_id: &str) -> Option<Window> {
     None
 }
 
-/// Every pane of every multiplexer session, with its terminal (@workspace/go-running).
+/// Every pane of every multiplexer session, with its terminal.
 pub fn terminals() -> Vec<(Window, String)> {
     let out = tmux(&["list-panes", "-a", "-F", "#{pane_tty}\t#{session_name}\t#{window_index}\t#{pane_index}"]).unwrap_or_default();
     out.lines().filter_map(|l| l.split_once('\t')).filter_map(|(tty, w)| Some((parse_window(w).ok()?, tty.to_string()))).collect()
@@ -162,7 +159,7 @@ fn has_session(name: &str) -> bool {
 }
 
 /// The multiplexer session to open a window in: `TMUX_PANE`'s session when running in one,
-/// or `dwa` otherwise (@workspace/window-session). Returns `(session, exists)`.
+/// or `dwa` otherwise. Returns `(session, exists)`.
 fn target_session() -> (String, bool) {
     if let Some(pane) = env_nonempty("TMUX_PANE") {
         if let Ok(sess) = tmux(&["display-message", "-p", "-t", &pane, "#{session_name}"]) {
@@ -177,7 +174,7 @@ fn target_session() -> (String, bool) {
 
 /// Opens a new detached window in `folder` running `cmd` (from `fill`), in the target
 /// multiplexer session (creating `dwa` if needed), and sets the mark for `agent_session_id`
-/// on its pane (@workspace/window-session, @workspace/go-resume).
+/// on its pane.
 pub fn open_window(folder: &str, cmd: &[String], agent_session_id: &str) -> Result<Window> {
     if cmd.is_empty() {
         bail!("the agent command template is empty");
@@ -208,7 +205,6 @@ pub const RUN_AGENT: &str = "run-agent";
 /// a shell, and which shell (sh, bash, PowerShell) depends on the multiplexer and on who called
 /// dwa, so `cmd` itself is never put on that line: the line holds only characters no shell
 /// interprets, and `run_agent` starts `cmd` with its arguments exactly as `fill` made them
-/// (@workspace/agent-kind-fill).
 pub fn window_command(cmd: &[String]) -> String {
     let json = serde_json::to_string(cmd).expect("a list of strings serializes");
     let hex: String = json.bytes().map(|b| format!("{b:02x}")).collect();
@@ -242,7 +238,7 @@ fn window_name(cmd: &[String]) -> String {
 
 /// Decodes what `window_command` encoded.
 fn decode_command(hex: &str) -> Result<Vec<String>> {
-    if hex.len() % 2 != 0 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+    if !hex.len().is_multiple_of(2) || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
         bail!("run-agent: not a hex string");
     }
     let bytes: Vec<u8> = (0..hex.len())
@@ -284,7 +280,7 @@ fn hold(what: &str) {
 
 /// Shows `win` in the terminal multiplexer: selects it in its session, with the agent's pane
 /// active, not the sidebar beside it, and when running inside a client (`TMUX` set) switches
-/// the client to its session (@workspace/go).
+/// the client to its session.
 pub fn show(win: &Window) -> Result<()> {
     tmux(&["select-window", "-t", &win.window_target()])?;
     tmux(&["select-pane", "-t", &win.pane_target()])?;

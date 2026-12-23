@@ -1,7 +1,7 @@
-//! What the sidebar does to a tmux server (@sidebar/placing): its panes, its hooks, and the
+//! What the sidebar does to a tmux server: its panes, its hooks, and the
 //! icons in the names of windows.
 //!
-//! One operation, `place`, brings every window to what the spec asks of it, whatever happened
+//! One operation, `place`, brings every window to what it should have, whatever happened
 //! before; the hooks run it after everything that may call for it, and it changes nothing when
 //! nothing is to be done. A lock keeps two from running at once.
 //!
@@ -11,10 +11,10 @@
 
 use super::layout;
 use super::view::Window;
-use crate::place::Place;
 use crate::mux::{env_nonempty, self_command_path, tmux, MARK};
 use crate::sync::lock::{self, Lock};
 use anyhow::{Context, Result};
+use dwa_core::model::Home;
 use dwa_core::time::Ts;
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
@@ -35,7 +35,7 @@ const OTHERS: &str = "@dwa-sidebar-others";
 /// On the panes of agents: the icon the name of their window shows.
 const ICON: &str = "@dwa-sidebar-icon";
 
-/// On the server, while the prefix key and `KEY` lead to the sidebar (@sidebar/sidebar-reach).
+/// On the server, while the prefix key and `KEY` lead to the sidebar.
 const BOUND: &str = "@dwa-sidebar-key";
 const KEY: &str = "a";
 /// The pane of the sidebar in the current window, or nothing.
@@ -202,7 +202,7 @@ pub fn shown() -> Result<bool> {
     Ok(state()? == "shown")
 }
 
-/// Shows the sidebar; with `auto`, unless the person has hidden it (@sidebar/sidebar-auto).
+/// Shows the sidebar; with `auto`, unless the person has hidden it.
 pub fn show(auto: bool) -> Result<()> {
     let _lock = locked()?;
     if auto && state()? == "hidden" {
@@ -222,7 +222,7 @@ pub fn show(auto: bool) -> Result<()> {
 }
 
 /// Hides the sidebar, leaving nothing of it on the server but that it was hidden
-/// (@sidebar/sidebar-pane-kept). A window that is zoomed keeps its pane until it is no longer:
+///. A window that is zoomed keeps its pane until it is no longer:
 /// the pane sees to that itself, since no hook is left to.
 pub fn hide() -> Result<()> {
     let _lock = locked()?;
@@ -246,7 +246,7 @@ pub fn hide() -> Result<()> {
     Ok(())
 }
 
-/// What the hooks run (@sidebar/sidebar-windows, @sidebar/sidebar-alone).
+/// What the hooks run.
 pub fn place() -> Result<()> {
     let _lock = locked()?;
     place_all(shown()?)?;
@@ -285,7 +285,7 @@ fn is_ours(binding: &str) -> bool {
     binding.contains("@dwa-sidebar-pane")
 }
 
-/// @sidebar/sidebar-reach: unless the person has given the key another meaning.
+/// The key that leads there, unless the person has given the key another meaning.
 fn bind() -> Result<()> {
     let old = bound()?;
     if !old.is_empty() && !is_ours(&old) {
@@ -443,7 +443,7 @@ impl Snapshot {
         self.panes.iter().find(|p| p.id == id)
     }
 
-    /// Whether no other pane is left in the window of `id` (@sidebar/sidebar-alone).
+    /// Whether no other pane is left in the window of `id`.
     pub fn alone(&self, id: &str) -> bool {
         self.pane(id).is_some_and(|me| self.panes.iter().all(|p| p.window != me.window || p.sidebar))
     }
@@ -455,9 +455,9 @@ impl Snapshot {
         marked.min_by_key(|p| (!p.active, !p.last)).map(|p| p.mark.as_str())
     }
 
-    /// The windows of the tmux session of the pane `id`, by their numbers; `place` tells where a
-    /// folder belongs.
-    pub fn windows(&self, id: &str, mut place: impl FnMut(&str) -> Place) -> Vec<Window> {
+    /// The windows of the tmux session of the pane `id`, by their numbers; `home` tells what a
+    /// folder belongs to.
+    pub fn windows(&self, id: &str, mut home: impl FnMut(&str) -> Home) -> Vec<Window> {
         let Some((own, _)) = self.pane(id).and_then(|p| p.numbers.first()) else { return Vec::new() };
         let mut windows: BTreeMap<u32, Vec<&Pane>> = BTreeMap::new();
         for p in self.panes.iter().filter(|p| !p.sidebar) {
@@ -468,7 +468,7 @@ impl Snapshot {
         let window = |(number, panes): (u32, Vec<&Pane>)| {
             let main = panes.iter().min_by_key(|p| (!p.active, !p.last))?;
             let marks = panes.iter().filter(|p| !p.mark.is_empty()).map(|p| p.mark.clone()).collect();
-            Some(Window { id: main.window.clone(), number, marks, name: main.name.clone(), place: place(&main.folder) })
+            Some(Window { id: main.window.clone(), number, marks, name: main.name.clone(), home: home(&main.folder) })
         };
         windows.into_iter().filter_map(window).collect()
     }
@@ -643,7 +643,7 @@ fn number(pane: &str) -> u32 {
     pane.trim_start_matches('%').parse().unwrap_or(u32::MAX)
 }
 
-/// @sidebar/sidebar-pane-kept: at the left of all, the active pane active.
+/// At the left of all, the active pane active.
 fn add(w: &Win, others: &[&Placed], count: &str) -> Result<()> {
     let width = WIDTH.to_string();
     let id = tmux(&["split-window", "-hbf", "-d", "-l", &width, "-t", &others[0].id, "-P", "-F", "#{pane_id}", &command("run")])?;
@@ -750,7 +750,7 @@ mod tests {
         assert_eq!((p.mark.as_str(), p.title.as_str()), ("m-%1", "a\ttitle"));
         assert!(s.pane("%2").unwrap().seen);
         let of = |id| -> Vec<(u32, String)> {
-            let place = |f: &str| Place { folder: Some(f.into()), project: None, branch: None };
+            let place = |f: &str| Home::Folder(f.into());
             s.windows(id, place).into_iter().map(|w| (w.number, w.name)).collect()
         };
         assert_eq!((of("%2"), of("%1")), (vec![(7, "n-%1".into())], vec![(4, "n-%1".into())]), "as its own tmux session numbers them");

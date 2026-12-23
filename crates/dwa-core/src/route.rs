@@ -1,16 +1,21 @@
-//! Routing (spec/route.medl): who does a task an orchestrator gives away, and the runs that
-//! record it. Which models make a tier, and what is left of each pool, come from the frontend.
+//! Routing (r-route, r-runs): who does a task that an agent, its orchestrator, gives away, and
+//! the runs that record it. Which models make a tier, and what is left of each pool, come from
+//! the frontend.
+//!
+//! A run is one task, with all the agents started or continued for it: a swarm is one run, and
+//! its orchestrator judges what came back, not each agent that helped. A run that failed for
+//! another reason than its work, such as a quota that ran out, has no outcome. The kinds are few
+//! and the same in every repository, so that each gathers enough runs to learn from.
 
-use crate::model::{Id, Run, RunAgent, Session};
-use crate::service::Service;
+use crate::model::{Run, RunAgent};
+use crate::service::{random_id, Service};
 use crate::store::Store;
 use crate::time::{rfc3339, Ts};
 use crate::{Error, Result};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
-use std::hash::{BuildHasher, Hasher};
 
-/// @route/route-answer: each with what it means, in the order they are asked.
+/// What may be true of a task, each with what it means: the answer is the first that is.
 pub const ANSWERS: [(&str, &str); 6] = [
     ("meaning", "it carries the person's meaning, such as their decisions or the wording of a specification"),
     ("small", "what it needs is in your context and the change is a few edits"),
@@ -20,7 +25,7 @@ pub const ANSWERS: [(&str, &str); 6] = [
     ("settled", "anything else"),
 ];
 
-/// @route/kind-of-task: each with what it means.
+/// What sort of work a task is, each with what it means.
 pub const KINDS: [(&str, &str); 7] = [
     ("build", "make something new"),
     ("fix", "put right what is wrong"),
@@ -31,10 +36,10 @@ pub const KINDS: [(&str, &str); 7] = [
     ("run", "carry out and report"),
 ];
 
-/// @route/outcome
+/// Taken as it was, taken after small fixes, or done again because it was not good enough.
 pub const OUTCOMES: [&str; 3] = ["ok", "fixed", "redone"];
 
-/// @route/tier, from low to high.
+/// The levels of model, from low to high.
 pub const TIERS: [&str; 3] = ["haiku", "sonnet", "opus"];
 
 /// The program that runs a model: the Agent tool of Claude Code, or `agy`.
@@ -50,7 +55,7 @@ const LEAST: f64 = 15.0;
 /// What is left of a pool when it is not known.
 pub const UNKNOWN: f64 = 50.0;
 
-/// A model of a tier (@route/runner).
+/// A model of a tier.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Runner {
     /// `AGENT` or `AGY`.
@@ -69,7 +74,8 @@ pub enum Asked {
     Any,
 }
 
-/// One agent about to start (@route/agent-start).
+/// One agent about to start: a call of the Agent tool of Claude Code, or a shell command that
+/// runs `agy` with a prompt.
 #[derive(Clone, Debug)]
 pub struct AgentStart {
     /// Names this start, and no other.
@@ -88,7 +94,7 @@ pub struct Routed {
     pub run: Run,
     /// The tier of the answer, before what earlier runs made of it.
     pub usual: usize,
-    /// @route/outcome-asked
+    /// Runs of the same orchestrator that came back without an outcome; each is listed once.
     pub unjudged: Vec<Run>,
 }
 
@@ -143,7 +149,7 @@ pub fn meanings(names: &[(&str, &str)]) -> String {
     names.iter().map(|(n, what)| format!("  {n:<10}  {what}\n")).collect()
 }
 
-/// @route/route-fail
+/// Both as given, or a list of those there are.
 pub fn answer_and_kind(answer: Option<&str>, kind: Option<&str>) -> Result<(String, String)> {
     let find = |given: Option<&str>, among: &[(&str, &str)]| among.iter().find(|(n, _)| given.map(str::trim) == Some(n)).map(|(n, _)| n.to_string());
     let answer = find(answer, &ANSWERS)
@@ -161,7 +167,7 @@ fn usual_tier(answer: &str) -> usize {
     }
 }
 
-/// @route/route-tier: the tier of `answer`, moved by the outcomes, oldest first, of the runs of
+/// The tier of `answer`, moved by the outcomes, oldest first, of the runs of
 /// the same kind of task and answer.
 pub fn tier<'a>(answer: &str, outcomes: impl IntoIterator<Item = &'a str>) -> usize {
     let usual = usual_tier(answer);
@@ -187,7 +193,8 @@ pub fn tier<'a>(answer: &str, outcomes: impl IntoIterator<Item = &'a str>) -> us
     at
 }
 
-/// @route/route-runner: `left` gives the percentage left of a pool.
+/// The runner whose pool has the most left, or one of the Agent tool that has little less;
+/// `left` gives the percentage left of a pool.
 pub fn pick<'a>(runners: &'a [Runner], left: &dyn Fn(&str) -> f64) -> Option<&'a Runner> {
     let has = |r: &&Runner| left(&r.pool);
     let enough: Vec<&Runner> = runners.iter().filter(|r| has(r) >= LEAST).collect();
@@ -197,66 +204,8 @@ pub fn pick<'a>(runners: &'a [Runner], left: &dyn Fn(&str) -> f64) -> Option<&'a
     near.or_else(|| among.iter().find(|r| has(r) >= most)).copied()
 }
 
-/// Letters and digits that are not taken for one another.
-const LETTERS: &[u8; 32] = b"abcdefghijkmnpqrstuvwxyz23456789";
-
-fn letters(mut n: u64) -> String {
-    let mut out = String::new();
-    for _ in 0..8 {
-        out.push(LETTERS[(n % 32) as usize] as char);
-        n /= 32;
-    }
-    out
-}
-
-/// @route/run-id
-fn random_id() -> String {
-    letters(std::collections::hash_map::RandomState::new().build_hasher().finish())
-}
-
-/// The run id of a line of a ledger: the same on every machine (FNV-1a).
-fn id_of(line: &str) -> String {
-    let h = line.trim().bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
-    letters(h ^ (h >> 32))
-}
-
 fn names(text: &str, id: &str) -> bool {
     text.split(|c: char| !c.is_ascii_alphanumeric()).any(|w| w == id)
-}
-
-/// One line of a ledger of the delegate skill (@route/runs-import).
-fn imported(line: &str) -> std::result::Result<Run, String> {
-    let v: Value = serde_json::from_str(line).map_err(|e| e.to_string())?;
-    let text = |k: &str| v[k].as_str().map(str::trim).filter(|t| !t.is_empty());
-    let at = text("at").and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok()).ok_or("`at` is not a time")?.timestamp();
-    let tier = text("tier").filter(|t| TIERS.contains(t)).ok_or("`tier` is not haiku, sonnet or opus")?;
-    let answer = match tier {
-        "opus" => "judgment",
-        "haiku" => "mechanical",
-        _ => "settled",
-    };
-    let kind = match text("kind").unwrap_or("run") {
-        "unfold" | "prototype" | "tool" => "build",
-        "spec-review" => "review",
-        "spec-reword" => "write",
-        "study" | "search" => "research",
-        k if KINDS.iter().any(|(n, _)| *n == k) => k,
-        _ => "run",
-    };
-    Ok(Run {
-        id: id_of(line),
-        at,
-        session: None,
-        kind: kind.into(),
-        answer: answer.into(),
-        tier: tier.into(),
-        model: None,
-        runner: if text("runner") == Some(AGY) { AGY } else { AGENT }.into(),
-        pool: text("pool").filter(|p| *p != "none").map(str::to_string),
-        tokens: v["tokens"].as_i64().or_else(|| text("tokens")?.parse().ok()),
-        outcome: text("outcome").filter(|o| OUTCOMES.contains(o)).map(str::to_string),
-        asked: false,
-    })
 }
 
 impl<S: Store> Service<S> {
@@ -273,19 +222,9 @@ impl<S: Store> Service<S> {
         self.store().runs()?.into_iter().find(|r| r.id == id.trim()).ok_or_else(|| Error::invalid(format!("no run has the id '{id}' (dwa runs --json lists them)")))
     }
 
-    /// The session of the orchestrator that is the agent session `agent`: its active one, or
-    /// for an agent dwa does not know the one that has the focus.
-    fn session_routing(&self, agent: Option<&str>) -> Result<Option<Id>> {
-        let own = agent.map(|a| self.store().sessions_of(a)).transpose()?.unwrap_or_default();
-        if own.is_empty() {
-            return Ok(self.store().focus()?.map(|f| f.session));
-        }
-        Ok(own.into_iter().rfind(Session::is_active).map(|s| s.id))
-    }
-
     /// Records `run` for the orchestrator `agent`, with an id of its own.
     fn routed(&self, mut run: Run, agent: Option<&str>) -> Result<Routed> {
-        run.session = self.session_routing(agent)?;
+        run.by = agent.map(str::to_string);
         let runs = self.runs()?;
         while run.id.is_empty() || runs.iter().any(|r| r.run.id == run.id) {
             run.id = random_id();
@@ -293,7 +232,7 @@ impl<S: Store> Service<S> {
         let asks = |v: &RunView| {
             let r = &v.run;
             let back = v.finished() || r.runner == AGY && !v.agents.is_empty();
-            r.session == run.session && r.outcome.is_none() && r.answer != "mechanical" && !r.asked && back
+            r.by == run.by && r.outcome.is_none() && r.answer != "mechanical" && !r.asked && back
         };
         let unjudged: Vec<Run> = runs.into_iter().filter(asks).map(|v| v.run).collect();
         for r in &unjudged {
@@ -305,7 +244,7 @@ impl<S: Store> Service<S> {
 
     /// `dwa route` for a task given away: `tiers` holds the runners of each tier, low to high.
     pub fn route(&self, answer: &str, kind: &str, agent: Option<&str>, tiers: &[Vec<Runner>; 3], left: &dyn Fn(&str) -> f64) -> Result<Routed> {
-        self.hook(|| {
+        self.store().atomically(|| {
             let runs = self.runs()?;
             let alike = runs.iter().filter(|v| v.run.kind == kind && v.run.answer == answer);
             let tier = tier(answer, alike.filter_map(RunView::outcome));
@@ -324,13 +263,13 @@ impl<S: Store> Service<S> {
         })
     }
 
-    /// `dwa route warm` (@route/route-warm); `None` when too little is left of the pool.
+    /// `dwa route warm`: the agent of the run `id` goes on; `None` when too little is left of the pool.
     pub fn route_warm(&self, id: &str, kind: &str, agent: Option<&str>, left: &dyn Fn(&str) -> f64) -> Result<Option<Routed>> {
         let old = self.run_of(id)?;
         if old.pool.as_deref().map_or(UNKNOWN, left) < LEAST {
             return Ok(None);
         }
-        self.hook(|| {
+        self.store().atomically(|| {
             let run = Run { id: String::new(), at: self.now(), kind: kind.into(), answer: "warm".into(), tokens: None, outcome: None, asked: false, ..old.clone() };
             let new = self.routed(run, agent)?;
             // An agent of the Agent tool goes on without a start; one of `agy` starts again.
@@ -342,19 +281,18 @@ impl<S: Store> Service<S> {
         })
     }
 
-    /// Whether the agents about to start in the agent session `agent` may, and if so records
-    /// them (@route/start-routed, @route/run-agents); `by` is the subagent that starts them, by
+    /// Whether the agents about to start under `agent` may, and if so records
+    /// them; `by` is the subagent that starts them, by
     /// its id and the start it came from. If not, the latest run that holds, if one does.
     pub fn admit(&self, agent: &str, by: Option<(&str, Option<&str>)>, starts: &[AgentStart]) -> Result<std::result::Result<(), Option<Run>>> {
-        self.hook(|| {
-            let session = self.session_routing(Some(agent))?;
+        self.store().atomically(|| {
             let now = self.now();
             let runs = self.runs()?;
             let holds: Vec<&RunView> = runs
                 .iter()
                 .filter(|v| {
                     let last = v.agents.iter().map(|a| a.started_at).fold(v.run.at, Ts::max);
-                    v.run.session == session && now - last <= HOLDS
+                    v.run.by.as_deref() == Some(agent) && now - last <= HOLDS
                 })
                 .collect();
             let of = by.and_then(|(id, start)| {
@@ -388,9 +326,9 @@ impl<S: Store> Service<S> {
     }
 
     /// The agent `agent`, which the start `start` began, finished, with `tokens` in its
-    /// transcript, all told (@route/run-measure).
+    /// transcript, all told: those counted with an earlier run it was started for are taken off.
     pub fn measure(&self, agent: &str, start: Option<&str>, model: Option<String>, tokens: Option<i64>) -> Result<()> {
-        self.hook(|| {
+        self.store().atomically(|| {
             let is = |a: &RunAgent| a.agent.as_deref() == Some(agent) || start == Some(a.start.as_str());
             let mut of: Vec<RunAgent> = self.runs()?.into_iter().flat_map(|v| v.agents).filter(is).collect();
             let Some(last) = of.pop() else { return Ok(()) };
@@ -400,10 +338,10 @@ impl<S: Store> Service<S> {
         })
     }
 
-    /// `dwa outcome` (@route/outcome-set)
+    /// `dwa outcome`
     pub fn set_outcome(&self, id: &str, outcome: &str, tokens: Option<i64>) -> Result<Run> {
         let outcome = one_of(outcome, &OUTCOMES, "an outcome")?;
-        self.hook(|| {
+        self.store().atomically(|| {
             let run = self.run_of(id)?;
             if tokens.is_some() && run.runner != AGY {
                 return Err(Error::invalid(format!("--tokens is for a run of agy: those of run {} are measured", run.id)));
@@ -414,35 +352,13 @@ impl<S: Store> Service<S> {
         })
     }
 
-    /// `dwa runs import` (@route/runs-import): how many it added, and of how many.
-    pub fn import_runs(&self, ledger: &str) -> Result<(usize, usize)> {
-        let mut runs = Vec::new();
-        for (i, line) in ledger.lines().enumerate().filter(|(_, l)| !l.trim().is_empty()) {
-            runs.push(imported(line).map_err(|e| Error::invalid(format!("line {}: {e}", i + 1)))?);
-        }
-        self.hook(|| {
-            let mut known: Vec<String> = self.store().runs()?.into_iter().map(|r| r.id).collect();
-            let mut added = 0;
-            for run in &runs {
-                if known.contains(&run.id) {
-                    continue;
-                }
-                known.push(run.id.clone());
-                self.store().put_run(run)?;
-                self.store().put_run_agent(&RunAgent { id: run.id.clone(), run: run.id.clone(), start: run.id.clone(), started_at: run.at, ..RunAgent::default() })?;
-                added += 1;
-            }
-            Ok((added, runs.len()))
-        })
-    }
-
-    /// @route/runs-list
+    /// `dwa runs --json`
     pub fn runs_json(&self) -> Result<Value> {
         let one = |v: &RunView| {
             json!({
                 "id": v.run.id,
                 "at": rfc3339(self.clock(), v.run.at),
-                "session": v.run.session,
+                "by": v.run.by,
                 "kind": v.run.kind,
                 "answer": v.run.answer,
                 "tier": v.run.tier,
@@ -457,7 +373,7 @@ impl<S: Store> Service<S> {
         Ok(self.runs()?.iter().map(one).collect())
     }
 
-    /// @route/runs-list, for people: a line for each kind of task and tier.
+    /// `dwa runs`, for people: a line for each kind of task and tier.
     pub fn runs_summary(&self) -> Result<Vec<String>> {
         let mut by: BTreeMap<(usize, usize), Vec<RunView>> = BTreeMap::new();
         for v in self.runs()? {
@@ -542,6 +458,5 @@ mod tests {
         let id = random_id();
         assert!(id.len() == 8 && id != random_id());
         assert!(names(&format!("[{id}] fix it"), &id) && !names(&format!("x{id}"), &id));
-        assert_eq!(id_of(" {\"a\":1}\n"), id_of("{\"a\":1}"));
     }
 }

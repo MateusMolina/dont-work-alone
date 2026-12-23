@@ -1,5 +1,4 @@
-//! `dwa setup`: what makes the agents of this machine run `dwa hook` (spec/setup.medl,
-//! @setup/setup-machine). What it writes comes out of this program, so the two agree.
+//! `dwa setup`: what makes the agents of this machine run `dwa hook`. What it writes comes out of this program, so the two agree.
 
 use crate::{mux, paths, sync, update};
 use anyhow::{anyhow, bail, Context, Result};
@@ -56,7 +55,7 @@ enum Now {
     OldPlugin(String),
 }
 
-/// The connection of one agent kind (@setup/connection).
+/// The connection of one agent kind.
 struct Connection {
     kind: &'static str,
     now: Now,
@@ -98,7 +97,7 @@ fn claude_dir() -> Option<PathBuf> {
     mux::env_nonempty("CLAUDE_CONFIG_DIR").map(PathBuf::from).or_else(|| Some(home()?.join(".claude")))
 }
 
-/// The hooks of the plugin in `claude/`, run by `program` and by no shell (@setup/setup-program).
+/// The hooks of the plugin in `claude/`, run by `program` and by no shell.
 fn claude_files(dir: &Path, program: &str) -> Result<Vec<(PathBuf, String)>> {
     let mut plugin: Value = serde_json::from_str(PLUGIN)?;
     plugin["version"] = env!("CARGO_PKG_VERSION").into();
@@ -115,7 +114,6 @@ fn claude_files(dir: &Path, program: &str) -> Result<Vec<(PathBuf, String)>> {
 }
 
 /// The command that removes the plugin `dwa` of a marketplace, when it is installed
-/// (@setup/setup-old-plugin).
 fn old_plugin(dir: &Path) -> Result<Option<String>> {
     let file = dir.join("plugins").join("installed_plugins.json");
     let Some(text) = read(&file)?.filter(|t| !t.trim().is_empty()) else { return Ok(None) };
@@ -301,7 +299,7 @@ fn put(c: &Connection) -> Result<()> {
     c.files.iter().try_for_each(|(f, text)| write(f, text.as_bytes()))
 }
 
-/// Writes again each connection that is there (@setup/update-after); what fails is left for
+/// Writes again each connection that is there; what fails is left for
 /// `dwa setup --check` to say.
 pub fn refresh() -> Result<()> {
     for (_, c) in connections()? {
@@ -366,7 +364,7 @@ pub fn command(s: Setup) -> Result<()> {
         println!("agents you open from now on report to dwa");
     }
     if !sync::enabled(&paths::location()?) {
-        println!("to share your sessions between machines: `dwa sync init <url>`, with a private git repository");
+        println!("to share all of it between machines: `dwa sync init <url>`, with a private git repository");
     }
     if failed > 0 {
         bail!("not every agent is connected");
@@ -374,7 +372,7 @@ pub fn command(s: Setup) -> Result<()> {
     Ok(())
 }
 
-/// @setup/setup-status
+/// `dwa setup --check`
 fn check() -> Result<()> {
     let mut wrong = false;
     for (kind, c) in connections()? {
@@ -409,7 +407,7 @@ fn check() -> Result<()> {
     Ok(())
 }
 
-/// @setup/setup-remove
+/// `dwa setup --remove`
 fn remove() -> Result<()> {
     let mut failed = false;
     let mut of = |kind: &str, done: Result<Vec<PathBuf>>| match done {

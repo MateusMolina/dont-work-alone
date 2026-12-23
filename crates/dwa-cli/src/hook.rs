@@ -1,5 +1,5 @@
-//! `dwa hook <event>`: what Claude Code's hooks run (spec/agent.medl). It reports to dwa what
-//! the agent does, and prints what the agent is told, which Claude Code puts in its context.
+//! `dwa hook <event>`: what the hooks of Claude Code and agy run. It tells dwa what the agent
+//! does, and refuses the start of an agent without a route. An agent is told nothing else.
 //!
 //! It runs on every tool call, and the agent waits for it: it reaches no network, and a report
 //! that changes nothing only reads.
@@ -8,7 +8,7 @@ use crate::{mux, place, programs, route};
 use anyhow::Result;
 use dwa_core::model::{AgentState, Program};
 use dwa_core::service::{keys, Report};
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::io::{IsTerminal, Read, Write};
 
 /// The agent kind and the event, when this process is `dwa hook [--agent <kind>] <event>`; not
@@ -27,33 +27,22 @@ pub fn event() -> Option<(String, String)> {
     (!matches!(event.as_str(), "--help" | "-h")).then_some((agent, event))
 }
 
-/// @agent/agent-hook-quiet, @agent/agy-output: whatever fails, a panic included, it says
-/// nothing on standard error and succeeds.
+/// Whatever fails, a panic included, it says nothing on standard error and succeeds.
 pub fn run(agent: &str, event: &str) {
     std::panic::set_hook(Box::new(|_| {}));
     mux::wait_at_most(std::time::Duration::from_secs(1));
-    let told = std::panic::catch_unwind(|| match agent {
-        keys::CLAUDE => handle(event),
-        keys::AGY => of_agy(event),
-        _ => Ok(Vec::new()),
+    let done = std::panic::catch_unwind(|| match (agent, event) {
+        (keys::CLAUDE, _) => of_claude(event),
+        (keys::AGY, "title") => of_agy_title().map(|()| None),
+        (keys::AGY, _) => of_agy(event).map(|()| None),
+        _ => Ok(None),
     });
-    let mut told = told.ok().and_then(Result::ok).unwrap_or_default();
-    if agent == keys::AGY && event != "title" {
-        told = vec![for_agy(&told).to_string()];
+    let said = done.ok().and_then(Result::ok).flatten();
+    // agy reads an object from each hook but that of its title.
+    let empty = (agent == keys::AGY && event != "title").then(|| "{}".to_string());
+    if let Some(line) = said.or(empty) {
+        let _ = writeln!(std::io::stdout(), "{line}");
     }
-    let mut out = std::io::stdout();
-    for line in told {
-        let _ = writeln!(out, "{line}");
-    }
-}
-
-/// What `agy` reads from a hook: steps to put before its next call of the model.
-fn for_agy(told: &[String]) -> Value {
-    if told.is_empty() {
-        return json!({});
-    }
-    let steps: Vec<Value> = told.iter().map(|t| json!({"systemMessage": {"systemMessage": t}})).collect();
-    json!({"injectSteps": steps})
 }
 
 /// Whether `agy` was started with these arguments to answer one prompt and end.
@@ -72,100 +61,73 @@ fn headless(args: &[String]) -> bool {
     false
 }
 
-/// A short digest, so that what the person writes is kept nowhere.
-fn digest(text: &str) -> String {
-    let h = text.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
-    format!("{h:016x}")
-}
-
-/// The hooks of `agy` (@agent/agy), and its `title` command (@agent/agy-waiting).
-fn of_agy(event: &str) -> Result<Vec<String>> {
-    if event == "title" {
-        return of_agy_title();
-    }
+/// The hooks of `agy`. It runs them alike whether the person opened it or a program did, so only
+/// how it was started tells the two apart; and it has none for its end (see `programs`), nor for
+/// a permission it waits for (see `of_agy_title`).
+fn of_agy(event: &str) -> Result<()> {
     if !matches!(event, "SessionStart" | "PreInvocation" | "Stop") || std::io::stdin().is_terminal() {
-        return Ok(Vec::new());
+        return Ok(());
     }
     let input = input()?;
     let text = |key: &str| input[key].as_str().map(str::trim).filter(|v| !v.is_empty());
-    let Some(id) = text("conversationId") else { return Ok(Vec::new()) };
-    // @agent/agy-orchestrator
+    let Some(id) = text("conversationId") else { return Ok(()) };
     let program = programs::above(keys::AGY);
     if text("rootConversationId").is_some_and(|root| root != id) || program.as_ref().is_some_and(|p| headless(&p.args)) {
-        return Ok(Vec::new());
+        return Ok(());
     }
     let svc = programs::open()?;
-    let was = svc.programs()?;
-    // @agent/agy-prompt
-    let before = was.iter().find(|p| p.agent == id);
-    let mut prompt = before.map(|p| p.prompt.clone()).unwrap_or_default();
-    let mut prompted = false;
-    if event == "PreInvocation" {
-        let now = digest(input["lastUserInput"].as_str().unwrap_or_default());
-        prompted = now != prompt || svc.agent(id)?.is_none_or(|a| !matches!(a.state, AgentState::Working | AgentState::Waiting));
-        prompt = now;
-    }
-    // @agent/agy-closed
     if let Some(p) = &program {
-        for other in was.iter().filter(|o| o.agent != id && (o.pid, o.started) == (p.pid, p.started)) {
+        // Another conversation in the same program: the one before is over.
+        for other in svc.programs()?.iter().filter(|o| o.agent != id && (o.pid, o.started) == (p.pid, p.started)) {
             programs::close(&svc, other, crate::sidebar::watched())?;
         }
         let in_pane = mux::env_nonempty("TMUX_PANE").is_some();
-        svc.put_program(&Program { agent: id.into(), pid: p.pid, started: p.started, prompt, seen_at: svc.now(), in_pane })?;
+        svc.put_program(&Program { agent: id.into(), pid: p.pid, started: p.started, seen_at: svc.now(), in_pane })?;
     }
-    // @agent/agy-report
-    let (state, open) = match event {
+    let (state, opens) = match event {
         "SessionStart" => (AgentState::Done, true),
         "PreInvocation" => (AgentState::Working, true),
         _ if input["fullyIdle"] == true => (AgentState::Done, false),
-        _ => return Ok(Vec::new()),
+        _ => return Ok(()),
     };
-    let open = if open && svc.session_of(id)?.is_none() { Some(place::opening(text("cwd").map(str::to_string))?) } else { None };
-    let told = svc.report(Report { agent: id, kind: keys::AGY, state, open, prompt: prompted })?;
+    let open = if opens { place::opening_of(&svc, id, text("cwd").map(str::to_string))? } else { None };
+    svc.report(Report { agent: id, kind: keys::AGY, state, open })?;
     mux::mark_current_pane(id, false);
     if event == "SessionStart" {
         started();
     }
-    Ok(told)
+    Ok(())
 }
 
-/// @agent/agy-waiting: `dwa hook --agent agy title` reports `waiting` and back again.
-fn of_agy_title() -> Result<Vec<String>> {
+/// The command that makes the title of agy's terminal, which stays as it is while that prints
+/// nothing: only it is told that agy waits for a permission.
+fn of_agy_title() -> Result<()> {
     if std::io::stdin().is_terminal() {
-        return Ok(Vec::new());
+        return Ok(());
     }
     let input = input()?;
-    let Some(id) = input["conversation_id"].as_str().map(str::trim).filter(|v| !v.is_empty()) else {
-        return Ok(Vec::new());
-    };
+    let Some(id) = input["conversation_id"].as_str().map(str::trim).filter(|v| !v.is_empty()) else { return Ok(()) };
     let svc = programs::open()?;
-    let Some(agent) = svc.agent(id)? else {
-        return Ok(Vec::new());
-    };
+    let Some(agent) = svc.agent(id)? else { return Ok(()) };
     let pending = input["tool_confirmation_pending"] == true;
-    let next = match agent.state {
+    let state = match agent.state {
         AgentState::Working if pending => AgentState::Waiting,
-        AgentState::Waiting if !pending => {
-            if input["agent_state"].as_str() == Some("idle") {
-                AgentState::Done
-            } else {
-                AgentState::Working
-            }
-        }
-        _ => return Ok(Vec::new()),
+        AgentState::Waiting if !pending && input["agent_state"].as_str() == Some("idle") => AgentState::Done,
+        AgentState::Waiting if !pending => AgentState::Working,
+        _ => return Ok(()),
     };
-    svc.report(Report { agent: id, kind: keys::AGY, state: next, open: None, prompt: false })?;
-    Ok(Vec::new())
+    svc.report(Report { agent: id, kind: keys::AGY, state, open: None })?;
+    Ok(())
 }
 
-/// An agent session starts (@sidebar/sidebar-auto, @setup/update-auto).
+/// An agent opens: the sidebar comes along, and a new release is looked for.
 fn started() {
     crate::sidebar::auto();
     crate::update::look(crate::update::Why::Day);
 }
 
-/// @agent/agent-orchestrator: whether the person opened this agent in a terminal, not a
-/// program that runs it.
+/// Whether the person opened this agent in a terminal, not a program that runs it: one that a
+/// program runs is part of the work of whoever started it.
 fn opened_by_the_person() -> bool {
     std::env::var_os("CLAUDE_CODE_ENTRYPOINT").is_none_or(|v| v == "cli")
 }
@@ -176,39 +138,32 @@ fn input() -> Result<Value> {
     Ok(serde_json::from_str(&input)?)
 }
 
-fn handle(event: &str) -> Result<Vec<String>> {
-    if matches!(event, "PreToolUse" | "SubagentStop") {
-        if !opened_by_the_person() || std::io::stdin().is_terminal() {
-            return Ok(Vec::new());
-        }
-        let input = input()?;
-        if event == "PreToolUse" {
-            return Ok(route::before_tool(&input)?.into_iter().collect());
-        }
-        return route::agent_stopped(&input).map(|_| Vec::new());
+/// The hooks of Claude Code: what to print, if anything.
+fn of_claude(event: &str) -> Result<Option<String>> {
+    if !opened_by_the_person() || std::io::stdin().is_terminal() {
+        return Ok(None);
     }
-    // @agent/agent-report: the state, and whether it opens a session.
-    let (state, open) = match event {
+    // The state, and whether it may be new.
+    let (state, opens) = match event {
+        "PreToolUse" => return route::before_tool(&input()?),
+        "SubagentStop" => return route::agent_stopped(&input()?).map(|()| None),
         "SessionStart" => (AgentState::Done, true),
         "UserPromptSubmit" => (AgentState::Working, true),
         "PostToolUse" => (AgentState::Working, false),
         "PermissionRequest" => (AgentState::Waiting, false),
         "Stop" => (AgentState::Done, false),
         "SessionEnd" => (AgentState::Closed, false),
-        _ => return Ok(Vec::new()),
+        _ => return Ok(None),
     };
-    if !opened_by_the_person() || std::io::stdin().is_terminal() {
-        return Ok(Vec::new());
-    }
     let input = input()?;
     let text = |key: &str| input[key].as_str().map(str::trim).filter(|v| !v.is_empty());
-    let Some(id) = text("session_id") else { return Ok(Vec::new()) };
+    let Some(id) = text("session_id") else { return Ok(None) };
 
-    // @agent/agent-clear: clearing goes on with the same work, under a new id.
-    let cleared = std::env::var_os("TMUX_PANE").is_some_and(|v| !v.is_empty())
+    // Clearing goes on with the same work, under a new id.
+    let cleared = mux::env_nonempty("TMUX_PANE").is_some()
         && matches!((event, text("source"), text("reason")), ("SessionStart", Some("clear"), _) | ("SessionEnd", _, Some("clear")));
     if cleared && state == AgentState::Closed {
-        return Ok(Vec::new());
+        return Ok(None);
     }
 
     let svc = programs::open()?;
@@ -217,18 +172,17 @@ fn handle(event: &str) -> Result<Vec<String>> {
             svc.cleared(&old, id)?;
         }
     }
-    let prompt = event == "UserPromptSubmit";
     // A tool call mostly finds the agent working already; its pane has been marked since.
     if event == "PostToolUse" && svc.agent(id)?.is_none_or(|a| a.state == state) {
-        return Ok(Vec::new());
+        return Ok(None);
     }
-    let open = if open && svc.session_of(id)?.is_none() { Some(place::opening(text("cwd").map(str::to_string))?) } else { None };
-    let told = svc.report(Report { agent: id, kind: keys::CLAUDE, state, open, prompt })?;
+    let open = if opens { place::opening_of(&svc, id, text("cwd").map(str::to_string))? } else { None };
+    svc.report(Report { agent: id, kind: keys::CLAUDE, state, open })?;
     mux::mark_current_pane(id, state == AgentState::Closed);
     if event == "SessionStart" {
         started();
     }
-    Ok(told)
+    Ok(None)
 }
 
 #[cfg(test)]

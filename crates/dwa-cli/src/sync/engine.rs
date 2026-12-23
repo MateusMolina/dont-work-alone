@@ -1,16 +1,14 @@
-//! The sync engine (spec/sync.medl): a git mirror of the database next to the live one.
+//! The sync engine: a git mirror of the database next to the live one.
 //!
 //! The mirror (`<data>/.sync`) is a clone of the user's repo holding consistent snapshots of
 //! `dwa.db`. Git never touches the live database. `refs/dwa/base` is the commit whose data
-//! this machine last brought in or sent: the base of the merge (@sync/base).
+//! this machine last brought in or sent: the base of the merge.
 //!
-//! A sync (@sync/sync): fetch; when the remote's data differs from the base's, merge the
+//! A sync: fetch; when the remote's data differs from the base's, merge the
 //! remote's edits into the live database (`merge`) and take the remote as the base; then,
 //! when the live data differs from the base, snapshot it in a commit on top of the remote and
 //! push it, without force. A push the remote refuses because it moved means fetching and
 //! merging again; a commit that didn't get out is made again by the next sync.
-//!
-//! No machine holds the data: the `lease` file earlier versions kept is removed.
 
 use super::merge::{self, Report};
 use super::{db, git::Git, lock};
@@ -23,11 +21,9 @@ use std::time::Duration;
 pub const BRANCH: &str = "main";
 const REMOTE: &str = "refs/remotes/origin/main";
 const BASE: &str = "refs/dwa/base";
-/// What earlier versions named the machine with dwa open in; removed when found.
-const OLD_LEASE: &str = "lease";
 /// Network calls: long enough for a slow push of a big database...
 const NETWORK: Duration = Duration::from_secs(60);
-/// ...and for a command about to write (@sync/sync-before-write), short: offline, it goes on.
+/// ...and for a command about to write short: offline, it goes on.
 const QUICK: Duration = Duration::from_secs(8);
 
 #[derive(Clone, Debug, PartialEq)]
@@ -45,11 +41,11 @@ pub enum Outcome {
     /// The remote couldn't be reached (or refused the push); git's reason.
     Offline(String),
     /// The remote's edits came in, and this machine's stay here: an older dwa could not read
-    /// them (@sync/sync-unreleased).
+    /// them.
     Held { merged: Option<Report> },
 }
 
-/// Why changes stay on this machine (@sync/sync-unreleased).
+/// Why changes stay on this machine.
 pub const HELD: &str = "changes here are not sent: this dwa was built from source, and those of a release could not \
                         read its format (`dwa sync --new-format` sends them)";
 
@@ -93,7 +89,7 @@ impl Syncer {
         self
     }
 
-    /// Lets it send a format newer than the remote's, when `yes` (@sync/sync-unreleased).
+    /// Lets it send a format newer than the remote's, when `yes`.
     pub fn new_format(mut self, yes: bool) -> Syncer {
         self.new_format = yes;
         self
@@ -185,11 +181,6 @@ impl Syncer {
             .collect())
     }
 
-    fn has_old_lease(&self, commit: Option<&str>) -> Result<bool> {
-        let Some(c) = commit else { return Ok(false) };
-        Ok(self.git.exec(&["cat-file", "-e", &format!("{c}:{OLD_LEASE}")], Duration::from_secs(30))?.ok)
-    }
-
     pub fn commit_info(&self, sha: &str) -> Result<Commit> {
         let out = self.git.run(&["log", "-1", "--format=%ct%x09%s", sha])?;
         let (at, subject) = out.split_once('\t').unwrap_or((out.as_str(), ""));
@@ -242,7 +233,7 @@ impl Syncer {
         Ok(!self.differing(self.base()?.as_deref())?.is_empty())
     }
 
-    /// Merges `remote`'s data into the live databases, against `base`'s (@sync/merge).
+    /// Merges `remote`'s data into the live databases, against `base`'s.
     fn merge_from(&self, remote: &str, base: Option<&str>) -> Result<Report> {
         let (theirs, ours) = (self.blobs(Some(remote))?, self.blobs(base)?);
         let mut report = Report::default();
@@ -264,7 +255,7 @@ impl Syncer {
     }
 
     /// A commit on top of `parent` (the remote head, or nothing for an empty remote) with
-    /// snapshots of `files`, and without the old lease file. None if that changes nothing.
+    /// snapshots of `files`. None if that changes nothing.
     fn commit_on(&self, parent: Option<&str>, files: &[&'static str], what: &str) -> Result<Option<String>> {
         match parent {
             Some(p) => {
@@ -281,7 +272,6 @@ impl Syncer {
         for name in files {
             db::snapshot(self.live(name), &self.mirror.join(name))?;
         }
-        let _ = std::fs::remove_file(self.mirror.join(OLD_LEASE));
         self.git.run(&["add", "-A", "."])?;
         if self.git.exec(&["diff", "--cached", "--quiet"], Duration::from_secs(30))?.ok {
             return Ok(None);
@@ -292,11 +282,9 @@ impl Syncer {
         Ok(Some(self.git.run(&["rev-parse", "HEAD"])?))
     }
 
-    /// One sync (@sync/sync): bring the remote's edits in, then send this machine's data.
+    /// One sync: bring the remote's edits in, then send this machine's data.
     pub fn sync(&self) -> Result<Outcome> {
         let _op = lock::exclusive(&self.op_lock())?;
-        // A conflict recorded by an earlier version: a merge settles it now.
-        let _ = std::fs::remove_file(self.meta("dwa-conflict"));
         let mut merged: Option<Report> = None;
         for _ in 0..3 {
             if let Err(e) = self.fetch() {
@@ -314,14 +302,13 @@ impl Syncer {
                 self.set_base(r)?;
             }
             let changed = self.differing(remote.as_deref())?;
-            if changed.is_empty() && !self.has_old_lease(remote.as_deref())? {
+            if changed.is_empty() {
                 return Ok(Outcome::Synced { pushed: false, merged });
             }
-            if !changed.is_empty() && self.held(remote.as_deref())? {
+            if self.held(remote.as_deref())? {
                 return Ok(Outcome::Held { merged });
             }
-            let what = if changed.is_empty() { "sync" } else { "changes" };
-            let Some(sha) = self.commit_on(remote.as_deref(), &changed, what)? else {
+            let Some(sha) = self.commit_on(remote.as_deref(), &changed, "changes")? else {
                 return Ok(Outcome::Synced { pushed: false, merged });
             };
             match self.push() {
@@ -398,13 +385,13 @@ impl Syncer {
         Ok(backups)
     }
 
-    /// Whether the remote holds a database, and whether that has a session.
+    /// Whether the remote holds a database, and whether that has a record.
     pub fn remote_data(&self) -> Result<(bool, bool)> {
         let Some(sha) = self.blobs(self.remote()?.as_deref())?.get("dwa.db").cloned() else { return Ok((false, false)) };
         let tmp = self.blob_file(&sha, "dwa-remote-check.db")?;
-        let sessions = db::has_rows(&tmp, "session");
+        let records = db::has_records(&tmp);
         remove_db(&tmp);
-        Ok((true, sessions?))
+        Ok((true, records?))
     }
 
     pub fn status(&self) -> Result<Status> {
@@ -452,9 +439,10 @@ mod tests {
             Connection::open(self.db()).unwrap().execute_batch(sql).unwrap();
         }
 
-        pub fn goals(&self) -> Vec<String> {
+        /// The records it has, by table and id.
+        pub fn holds(&self) -> Vec<String> {
             let c = Connection::open(self.db()).unwrap();
-            let mut st = c.prepare("SELECT id || ' ' || goal FROM session ORDER BY id").unwrap();
+            let mut st = c.prepare("SELECT 'agent ' || id AS what FROM agent UNION SELECT 'stretch ' || id FROM stretch ORDER BY what").unwrap();
             st.query_map([], |r| r.get(0)).unwrap().map(|r| r.unwrap()).collect()
         }
     }
@@ -486,86 +474,68 @@ mod tests {
         }
     }
 
-    const S: &str = "INSERT INTO session (goal, started_at) VALUES";
+    /// A stretch of the clock on machine `m`, from minute `from` to minute `to`.
+    fn time(m: &str, from: i64, to: i64) -> String {
+        format!("INSERT INTO stretch VALUES ('{m}{from}', '{m}', 'shop', NULL, NULL, {}, {}, {});", from * 60, to * 60, to * 60)
+    }
 
-    #[test]
-    fn writes_on_two_machines_merge_without_a_conflict() {
-        let (root, remote) = setup("merge");
+    fn two(name: &str) -> (PathBuf, PathBuf, Machine, Machine) {
+        let (root, remote) = setup(name);
         let a = machine(&root, &remote, "laptop");
-        a.sql(&format!("{S} ('one', 100);"));
+        a.sql(&time("laptop", 0, 10));
         pushed(a.s.sync().unwrap());
         let b = machine(&root, &remote, "desktop");
         b.s.take_remote("x").unwrap();
+        (root, remote, a, b)
+    }
 
-        // The laptop works and pushes; the desktop, not synced since, records an agent state.
-        a.sql("UPDATE session SET result = 'done', ended_at = 200;");
+    #[test]
+    fn writes_on_two_machines_merge_without_a_conflict() {
+        let (root, _, a, b) = two("merge");
+        a.sql(&time("laptop", 20, 30));
         pushed(a.s.sync().unwrap());
-        b.sql("INSERT INTO agent_session (id, kind, state, since, machine) VALUES ('x', 'claude', 'waiting', 250, 'desktop');");
-        let report = pushed(b.s.sync().unwrap()).expect("the laptop's edit came in");
-        assert_eq!((report.applied, report.clashes), (1, 0));
-        assert_eq!(a.s.sync().unwrap(), Outcome::Synced { pushed: false, merged: Some(Report { applied: 1, ..Report::default() }) });
+        b.sql("INSERT INTO agent (id, kind, machine, state, since, opened_at) VALUES ('x', 'claude', 'desktop', 'waiting', 250, 250);");
+        let report = pushed(b.s.sync().unwrap()).expect("the laptop's came in");
+        assert_eq!(report, Report { applied: 1, clashes: 0 });
+        assert_eq!(a.s.sync().unwrap(), Outcome::Synced { pushed: false, merged: Some(Report { applied: 1, clashes: 0 }) });
         for m in [&a, &b] {
-            let c = Connection::open(m.db()).unwrap();
-            let (result, agents): (String, i64) =
-                c.query_row("SELECT (SELECT result FROM session), (SELECT count(*) FROM agent_session)", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
-            assert_eq!((result.as_str(), agents), ("done", 1), "{}", m.s.machine);
+            assert_eq!(m.holds(), ["agent x", "stretch laptop0", "stretch laptop20"], "{}", m.s.machine);
         }
         assert!(!a.s.local_changed().unwrap() && !b.s.local_changed().unwrap());
         let _ = std::fs::remove_dir_all(root);
     }
 
+    /// r-sync: the laptop is offline for an hour of work, and there is half an hour on the desktop.
     #[test]
-    fn sessions_started_on_both_keep_the_repos_ids() {
-        let (root, remote) = setup("ids");
-        let a = machine(&root, &remote, "laptop");
-        a.sql(&format!("{S} ('one', 100);"));
-        pushed(a.s.sync().unwrap());
-        let b = machine(&root, &remote, "desktop");
-        b.s.take_remote("x").unwrap();
-        a.sql(&format!("UPDATE session SET ended_at = 150; {S} ('laptop two', 200);"));
-        pushed(a.s.sync().unwrap());
-        b.sql(&format!("{S} ('desktop two', 300);"));
-        let report = pushed(b.s.sync().unwrap()).unwrap();
-        assert_eq!(report.moved, [(2, 3)]);
-        assert_eq!(b.goals(), ["1 one", "2 laptop two", "3 desktop two"]);
-        a.s.sync().unwrap();
-        assert_eq!(a.goals(), b.goals());
-        let _ = std::fs::remove_dir_all(root);
-    }
-
-    #[test]
-    fn offline_changes_go_out_with_the_next_sync() {
-        let (root, remote) = setup("offline");
-        let a = machine(&root, &remote, "laptop");
-        a.sql(&format!("{S} ('one', 100);"));
-        pushed(a.s.sync().unwrap());
+    fn r_sync_offline_time_adds_up() {
+        let (root, remote, a, b) = two("offline");
         let gone = root.join("gone.git");
         std::fs::rename(&remote, &gone).unwrap();
-        a.sql(&format!("{S} ('two', 200);"));
+        a.sql(&time("laptop", 60, 120));
         assert!(matches!(a.s.sync().unwrap(), Outcome::Offline(_)));
         assert!(a.s.local_changed().unwrap());
         std::fs::rename(&gone, &remote).unwrap();
+        b.sql(&time("desktop", 130, 160));
+        pushed(b.s.sync().unwrap());
         pushed(a.s.sync().unwrap());
-        assert!(!a.s.local_changed().unwrap());
+        b.s.sync().unwrap();
+        for m in [&a, &b] {
+            assert_eq!(m.holds(), ["stretch desktop130", "stretch laptop0", "stretch laptop60"]);
+        }
         let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
-    fn the_old_lease_and_conflict_are_dropped() {
-        let (root, remote) = setup("lease");
-        let a = machine(&root, &remote, "laptop");
-        a.sql(&format!("{S} ('one', 100);"));
-        pushed(a.s.sync().unwrap());
-        // As an earlier version left it: a lease in the repo, a conflict recorded here.
-        std::fs::write(a.s.mirror.join(OLD_LEASE), "machine = laptop\nsince = 1\n").unwrap();
-        a.s.git.run(&["add", OLD_LEASE]).unwrap();
-        a.s.git.run(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "laptop: opened dwa"]).unwrap();
-        a.s.git.run(&["push", "-q", "origin", "HEAD:main"]).unwrap();
-        std::fs::write(a.s.meta("dwa-conflict"), "remote = x\n").unwrap();
-        pushed(a.s.sync().unwrap());
-        let r = a.s.remote().unwrap();
-        assert!(!a.s.has_old_lease(r.as_deref()).unwrap());
-        assert!(!a.s.meta("dwa-conflict").exists());
+    fn a_new_format_goes_out_only_when_asked() {
+        let (root, _, a, b) = two("held");
+        // As a dwa of a later release leaves it: the desktop is ahead of what the repo holds.
+        a.sql("PRAGMA user_version = 8;");
+        a.s.commit_on(a.s.remote().unwrap().as_deref(), &["dwa.db"], "older").unwrap();
+        assert!(a.s.push().unwrap());
+        b.sql(&time("desktop", 20, 30));
+        assert!(matches!(b.s.sync().unwrap(), Outcome::Held { .. }));
+        let b = Machine { s: b.s.new_format(true), dir: b.dir };
+        pushed(b.s.sync().unwrap());
         let _ = std::fs::remove_dir_all(root);
     }
 }

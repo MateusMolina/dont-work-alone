@@ -1,19 +1,11 @@
-//! Where a session works: its folder, its folder project and its git branch
-//! (@project/start-folder, @project/start-project, @project/start-branch,
-//! @project/project-name).
+//! Where an agent works or a window is: its folder, its repository and its git branch.
 
 use anyhow::{bail, Context, Result};
+use crate::Svc;
+use dwa_core::model::{AgentState, Home};
 use dwa_core::service::Opening;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-
-/// What a command that starts a session resolved for its folder, project and branch.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Place {
-    pub folder: Option<String>,
-    pub project: Option<String>,
-    pub branch: Option<String>,
-}
 
 fn git(dir: &Path, args: &[&str]) -> Option<String> {
     let out = Command::new("git").arg("-C").arg(dir).args(args).output().ok()?;
@@ -37,8 +29,7 @@ fn clean(p: PathBuf) -> String {
     s
 }
 
-/// An existing folder as an absolute path, resolved relative to the working directory
-/// (@project/start-folder).
+/// An existing folder as an absolute path, resolved relative to the working directory.
 pub fn existing_folder(given: &str) -> Result<PathBuf> {
     if given.trim().is_empty() {
         bail!("folder '' does not exist");
@@ -62,10 +53,9 @@ pub fn cwd_string() -> Result<String> {
     Ok(clean(cwd()?))
 }
 
-/// The project of the innermost git repository holding `dir`: named after its remote
-/// `origin`, or after its root folder when it has none. `None` outside any repository
-/// (@project/folder-project, @project/project-name).
-pub fn project_of(dir: &Path) -> Option<String> {
+/// The name of the innermost git repository holding `dir`: named after its remote
+/// `origin`, or after its root folder when it has none. `None` outside any repository.
+pub fn repository_of(dir: &Path) -> Option<String> {
     let root = git(dir, &["rev-parse", "--show-toplevel"])?;
     let root = Path::new(&root);
     if let Some(name) = git(root, &["config", "--get", "remote.origin.url"]).and_then(|u| dwa_core::project::name_from_url(&u)) {
@@ -74,40 +64,30 @@ pub fn project_of(dir: &Path) -> Option<String> {
     root.file_name().map(|n| n.to_string_lossy().into_owned())
 }
 
-/// The git branch checked out in `dir`, or `None` outside a git repository or on detached HEAD
-/// (@project/start-branch).
+/// The git branch checked out in `dir`, or `None` outside a git repository or on detached HEAD.
 pub fn branch_of(dir: &Path) -> Option<String> {
     git(dir, &["symbolic-ref", "--short", "-q", "HEAD"])
 }
 
-/// The project of the working directory.
-pub fn current_project() -> Option<String> {
-    project_of(&std::env::current_dir().ok()?)
-}
-
-/// The project given, or without one (or an empty one) the working directory's
-/// (@project/project-domain-set, @project/project-show).
-pub fn given_or_current_project(given: Option<String>) -> Option<String> {
-    given.filter(|p| !p.trim().is_empty()).or_else(current_project)
-}
-
-/// Resolves the folder, project and branch for a session that starts: `folder` (which must
-/// exist) or the working directory, `project` or that folder's, and that folder's branch.
-pub fn resolve(folder: Option<String>, project: Option<String>) -> Result<Place> {
+/// Where an agent is that reports from `folder`, or from the working directory.
+fn opening(folder: Option<String>) -> Result<Opening> {
     let path = match folder {
         Some(f) => existing_folder(&f)?,
         None => cwd()?,
     };
-    let project = project.filter(|p| !p.trim().is_empty()).or_else(|| project_of(&path));
-    let branch = branch_of(&path);
-    Ok(Place { folder: Some(clean(path)), project, branch })
+    Ok(Opening { repository: repository_of(&path), branch: branch_of(&path), folder: Some(clean(path)), machine: crate::sync::machine() })
 }
 
-/// For the session an agent's report starts, in `folder` or the working directory
-/// (@workspace/agent-open).
-pub fn opening(folder: Option<String>) -> Result<Opening> {
-    let at = resolve(folder, None)?;
-    Ok(Opening { folder: at.folder, project: at.project, branch: at.branch, machine: Some(crate::sync::machine()) })
+/// The same, when the agent `id` opens with its report: dwa does not know it, or as closed.
+pub fn opening_of(svc: &Svc, id: &str, folder: Option<String>) -> Result<Option<Opening>> {
+    let there = svc.agent(id)?.is_some_and(|a| a.state != AgentState::Closed);
+    if there { Ok(None) } else { opening(folder).map(Some) }
+}
+
+/// What the time in a window belongs to whose folder is `folder`.
+pub fn home(folder: &str) -> Home {
+    let path = existing_folder(folder).unwrap_or_else(|_| folder.into());
+    Home::of(repository_of(&path), Some(clean(path)))
 }
 
 #[cfg(test)]

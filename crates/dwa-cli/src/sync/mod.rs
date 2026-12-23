@@ -1,7 +1,6 @@
 //! Sync through a git repo you bring (`dwa sync init <url>`, with your credentials already set
-//! up for it): spec/sync.medl. `engine` syncs, `merge` merges. Here: where the mirror lives,
-//! which machine this is, the syncs around a command that writes,
-//! and the `dwa sync` commands.
+//! up for it): r-sync. `engine` syncs, `merge` merges. Here: where the mirror lives, which
+//! machine this is, the syncs around a command that writes, and the `dwa sync` commands.
 //!
 //! No machine holds the data: each works on its own copy and merges the others' edits in, so
 //! nothing waits on dwa being closed, or reachable, on another machine.
@@ -25,15 +24,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
-/// This machine's name (@sync/machine-name), kept in the config file (`dwa.conf`).
+/// This machine's name, kept in the config file (`dwa.conf`).
 pub const MACHINE_KEY: &str = "machine";
 
 #[derive(Subcommand)]
 pub enum SyncCmd {
-    /// Start syncing through a git repo you can already push to (make it private: your reports go there)
+    /// Start syncing through a git repo you can already push to (make it private: your time and runs go there)
     Init {
         url: String,
-        /// When both this machine and the repo have sessions: `local` or `remote`
+        /// When both this machine and the repo have records: `local` or `remote`
         #[arg(long, value_parser = parse_keep)]
         keep: Option<Keep>,
     },
@@ -69,7 +68,7 @@ fn syncer(loc: &Location) -> Syncer {
 }
 
 /// Passes on what a sync gave; when the repo holds the state of a newer dwa, looks for that dwa
-/// (@setup/update-auto).
+///.
 fn newer<T>(done: Result<T>) -> Result<T> {
     if done.as_ref().is_err_and(|e| e.downcast_ref::<merge::Newer>().is_some()) {
         update::look(update::Why::Newer);
@@ -77,7 +76,7 @@ fn newer<T>(done: Result<T>) -> Result<T> {
     done
 }
 
-/// `machine` in the config file, else the host name up to its first dot (@sync/machine-name-default).
+/// `machine` in the config file, else the host name up to its first dot.
 pub fn machine() -> String {
     paths::config_file()
         .and_then(|f| paths::read_value(&f, MACHINE_KEY))
@@ -120,11 +119,9 @@ fn stamp() -> String {
     chrono::Local::now().format("%Y%m%d-%H%M%S").to_string()
 }
 
-/// What a merge did that the person should know: sessions that got another id, values of the
-/// other machine's that lost, sessions or units ended because two were open.
+/// What a merge did that the person should know: values of the other machine's that lost.
 fn notes(r: &Report) -> Vec<String> {
-    let mut out: Vec<String> =
-        r.moved.iter().map(|(old, new)| format!("session {old} is session {new} now: another machine gave {old} to a session first")).collect();
+    let mut out = Vec::new();
     if r.clashes > 0 {
         out.push(format!(
             "{} value{} changed here and on another machine: kept this machine's (the other's is in the repo's history)",
@@ -132,22 +129,19 @@ fn notes(r: &Report) -> Vec<String> {
             if r.clashes == 1 { "" } else { "s" }
         ));
     }
-    if r.ended > 0 {
-        out.push("a session had the focus, or a unit or a pause was open, on each of two machines: the earlier one ended when the later one started".into());
-    }
     out
 }
 
 // ------------------------------------------------------------------ beside the sidebar
 
 /// A change here is looked for this often, and goes out at once: within 15 s with the sync
-/// itself (@sidebar/sidebar-syncs).
+/// itself.
 const LOCAL_EVERY: Duration = Duration::from_secs(8);
 /// ...and the repo's this often: at least once a minute, the sync itself included.
 const REMOTE_EVERY: Duration = Duration::from_secs(50);
 
-/// Syncs in a thread of its own until it is dropped, so that no key waits for it
-/// (@sidebar/sidebar-syncs). One sidebar pane of all has it.
+/// Syncs in a thread of its own until it is dropped, so that nothing waits for it.
+/// What counts (`sidebar::track`) has it.
 pub struct Live {
     stop: Arc<AtomicBool>,
     /// What the last merges did that the person should know, or why syncing fails.
@@ -183,8 +177,8 @@ fn work(loc: &Location, stop: &AtomicBool, said: &Mutex<Option<String>>) {
     // When the database was last written: whether it is worth reading.
     let wal = loc.db.with_extension("db-wal");
     let written = || [&loc.db, &wal].map(|p| std::fs::metadata(p).and_then(|m| m.modified()).ok());
-    // What it held then but for agent states, which change too often to be sent each time.
-    let holds = || db::hash_but_agent_states(&loc.db).ok().flatten();
+    // What it held then but for what changes too often to be sent each time.
+    let holds = || db::hash_but_moments(&loc.db).ok().flatten();
     let (mut seen, mut held, mut trouble) = (None, None, None);
     let (mut looked, mut synced) = (Instant::now(), None::<SystemTime>);
     while !stop.load(Ordering::Relaxed) {
@@ -225,9 +219,8 @@ fn work(loc: &Location, stop: &AtomicBool, said: &Mutex<Option<String>>) {
 
 // ------------------------------------------------------------------ around a command
 
-/// Before a command that may write: bring in the remote's edits, when it answers quickly
-/// (@sync/sync-before-write); offline, the command goes on with this machine's data
-/// (@sync/sync-offline).
+/// Before a command that may write: bring in the remote's edits, when it answers
+/// quickly; offline, the command goes on with this machine's data.
 pub fn before_write(loc: &Location) {
     if !enabled(loc) {
         return;
@@ -244,7 +237,7 @@ pub fn before_write(loc: &Location) {
 }
 
 /// After a command that wrote: sync in the background, so the command doesn't wait on the
-/// network (@sync/sync-after-write). With `DWA_HOME` set (the conformance corpus), in line.
+/// network. With `DWA_HOME` set, as in a test, in line.
 pub fn after_write(loc: &Location) {
     if !enabled(loc) {
         return;
@@ -308,7 +301,7 @@ fn need(loc: &Location) -> Result<Syncer> {
     Ok(syncer(loc))
 }
 
-/// @sync/sync-init, @sync/sync-init-both, @sync/sync-init-fail
+/// It leaves the state and any sync repository as they were when it fails.
 fn init(loc: &Location, url: &str, keep: Option<Keep>, new_format: bool) -> Result<()> {
     loc.check()?;
     if matches!(loc.source, Source::Default | Source::Home) {
@@ -325,11 +318,11 @@ fn init(loc: &Location, url: &str, keep: Option<Keep>, new_format: bool) -> Resu
     git::clone(url, &m)?;
     let done = (|| -> Result<()> {
         let s = syncer(loc).new_format(new_format || update::released());
-        let local = db::has_rows(&loc.db, "session")?;
-        let (remote_state, remote_sessions) = s.remote_data()?;
-        match (local, remote_state, remote_sessions, keep) {
+        let local = db::has_records(&loc.db)?;
+        let (remote_state, remote_records) = s.remote_data()?;
+        match (local, remote_state, remote_records, keep) {
             (true, _, true, None) => bail!(
-                "both this machine and {url} have sessions. Pick one:\n  \
+                "both this machine and {url} have records. Pick one:\n  \
                  dwa sync init {url} --keep remote   replaces this machine's data (backed up first)\n  \
                  dwa sync init {url} --keep local    makes this machine's data the latest (the repo's stays in its history)"
             ),
@@ -360,14 +353,13 @@ fn init(loc: &Location, url: &str, keep: Option<Keep>, new_format: bool) -> Resu
         "{}",
         dim(&format!(
             "syncing as {} (`dwa config set machine <name>` to change it). dwa brings the repo's changes in \
-             before it writes and sends its own after; keep the repo private: your reports and logs are in it",
+             before it writes and sends its own after; keep the repo private: your time and runs are in it",
             machine()
         ))
     );
     Ok(())
 }
 
-/// @sync/sync-now
 fn sync_now(loc: &Location, new_format: bool) -> Result<()> {
     let s = need(loc)?.new_format(new_format || update::released());
     match newer(s.sync())? {
@@ -397,7 +389,6 @@ fn sync_now(loc: &Location, new_format: bool) -> Result<()> {
     Ok(())
 }
 
-/// @sync/sync-status
 fn status(loc: &Location) -> Result<()> {
     let s = need(loc)?;
     let st = s.status()?;
@@ -420,7 +411,6 @@ fn status(loc: &Location) -> Result<()> {
     Ok(())
 }
 
-/// @sync/sync-off
 fn off(loc: &Location) -> Result<()> {
     let s = need(loc)?;
     match s.sync() {
@@ -441,11 +431,7 @@ mod tests {
 
     #[test]
     fn notes_say_what_a_merge_did() {
-        let r = Report { applied: 3, clashes: 2, moved: vec![(4, 6)], ended: 1 };
-        let n = notes(&r);
-        assert_eq!(n.len(), 3);
-        assert!(n[0].contains("session 4 is session 6 now"));
-        assert!(n[1].starts_with("2 values"));
-        assert!(notes(&Report { applied: 5, ..Report::default() }).is_empty());
+        assert!(notes(&Report { applied: 3, clashes: 2 })[0].starts_with("2 values"));
+        assert!(notes(&Report { applied: 5, clashes: 0 }).is_empty());
     }
 }

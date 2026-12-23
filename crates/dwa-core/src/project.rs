@@ -1,6 +1,6 @@
-//! Names of projects (@project/project-name).
+//! Names of repositories.
 
-/// The project name for a remote URL: its last two path segments joined by `/`, without a
+/// The name of the repository with that remote URL: its last two path segments joined by `/`, without a
 /// `.git` suffix, for HTTPS, SSH and `host:path` URLs alike. `None` when it has no path.
 pub fn name_from_url(url: &str) -> Option<String> {
     let url = url.trim().replace('\\', "/");

@@ -1,10 +1,11 @@
 //! The time and the runs of the last days, weeks or months.
 
-use crate::model::*;
+use crate::model::Home;
 use crate::route::{self, RunView, KINDS, TIERS};
 use crate::service::Service;
 use crate::store::Store;
 use crate::time::{Day, Ts};
+use crate::timeline::{parts, within};
 use crate::Result;
 use chrono::{Datelike, Days, Months, NaiveDate};
 use std::collections::BTreeMap;
@@ -32,8 +33,8 @@ impl Every {
 pub struct Stats {
     /// The first day of each period, the present one last.
     pub periods: Vec<NaiveDate>,
-    /// The sessions with focus in them, and the seconds of it in each.
-    pub time: Vec<(Session, Vec<i64>)>,
+    /// The seconds of each home in each.
+    pub time: BTreeMap<Home, Vec<i64>>,
     /// The seconds of a full circle.
     pub full: i64,
     pub kinds: Vec<Kind>,
@@ -85,21 +86,14 @@ impl<S: Store> Service<S> {
         let starts: Vec<Ts> = periods.iter().map(|d| Day::on(self.clock(), *d, hour).start).collect();
         let now = self.now();
 
-        let mut by: BTreeMap<Id, Vec<i64>> = BTreeMap::new();
-        let t = self.timeline(starts[0], now)?;
-        // A unit is of the day it started on, as in the sidebar.
-        for u in t.units.iter().filter(|u| u.started_at >= starts[0]) {
-            let at = starts.partition_point(|s| *s <= u.started_at) - 1;
-            for (id, secs) in t.shares(u) {
-                by.entry(id).or_insert_with(|| vec![0; starts.len()])[at] += secs;
+        let mut by: BTreeMap<Home, Vec<i64>> = BTreeMap::new();
+        for (s, parts) in parts(&self.store().stretches_since(starts[0])?, now) {
+            let of = by.entry(s.home.clone()).or_insert_with(|| vec![0; starts.len()]);
+            for (i, from) in starts.iter().enumerate() {
+                of[i] += within(&parts, *from, starts.get(i + 1).copied().unwrap_or(now));
             }
         }
-        let mut time = Vec::new();
-        for (id, secs) in by {
-            if let Some(s) = self.store().session(id)?.filter(|_| secs.iter().any(|s| *s > 0)) {
-                time.push((s, secs));
-            }
-        }
+        by.retain(|_, secs| secs.iter().any(|s| *s > 0));
 
         let runs = self.runs()?;
         let (mut kinds, mut models) = (BTreeMap::new(), BTreeMap::new());
@@ -121,7 +115,7 @@ impl<S: Store> Service<S> {
         let kinds = kinds.collect();
         let mut models: Vec<(String, Tally)> = models.into_iter().map(|(m, t)| (m.to_string(), t)).collect();
         models.sort_by_key(|(_, t)| std::cmp::Reverse(t.runs));
-        Ok(Stats { periods, time, full: (self.due_minutes()? * 60).max(60), kinds, models })
+        Ok(Stats { periods, time: by, full: self.full()?, kinds, models })
     }
 }
 

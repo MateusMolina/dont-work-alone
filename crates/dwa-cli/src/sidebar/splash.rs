@@ -1,9 +1,9 @@
 //! The screen of a break: a popup of tmux over the whole terminal, until the person goes on.
 
-use super::{app, tmux, view};
+use super::{tmux, view};
 use crate::{programs, Svc};
 use anyhow::Result;
-use dwa_core::service::StatusView;
+use dwa_core::service::Status;
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEventKind};
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
@@ -40,13 +40,12 @@ pub fn run() -> Result<()> {
 
 pub fn show(svc: &Svc, renewed: &str, terminal: &mut ratatui::DefaultTerminal) -> Result<()> {
     let (mut last, mut still) = (Instant::now(), false);
+    let machine = crate::sync::machine();
     let mut failed = String::new();
     loop {
-        svc.look()?;
-        let status = svc.status();
-        svc.look_away();
-        let st = status?;
-        if st.brk.is_none() || tmux::renewed() != renewed {
+        let st = svc.status()?;
+        let Some(rest) = &st.rest else { return Ok(()) };
+        if tmux::renewed() != renewed {
             return Ok(());
         }
         terminal.draw(|f| draw(f, &st, &failed))?;
@@ -64,10 +63,10 @@ pub fn show(svc: &Svc, renewed: &str, terminal: &mut ratatui::DefaultTerminal) -
         }
         let did = match k.code {
             // Any key in tmux ends an overdue one.
-            _ if st.brk.is_some_and(|b| b.over) => app::go_on(svc, &st, None),
-            KeyCode::Char('+' | '=') => svc.extend("5").map(|_| ()),
-            KeyCode::Char('-') => svc.extend("-5").map(|_| ()),
-            KeyCode::Char(' ') => app::go_on(svc, &st, None),
+            _ if rest.overdue() => svc.space(&machine),
+            KeyCode::Char('+' | '=') => svc.extend(5),
+            KeyCode::Char('-') => svc.extend(-5),
+            KeyCode::Char(' ') => svc.space(&machine),
             KeyCode::Esc => return Ok(()),
             _ => Ok(()),
         };
@@ -85,17 +84,18 @@ fn large(secs: i64, over: bool) -> Vec<String> {
     (0..5).map(row).collect()
 }
 
-fn draw(f: &mut Frame, st: &StatusView, failed: &str) {
-    let Some(b) = st.brk else { return };
-    let color = if b.over { Color::Yellow } else { Color::Green };
+fn draw(f: &mut Frame, st: &Status, failed: &str) {
+    let Some(b) = &st.rest else { return };
+    let over = b.overdue();
+    let color = if over { Color::Yellow } else { Color::Green };
     let bold = Style::new().fg(color).add_modifier(Modifier::BOLD);
     let dim = Style::new().fg(Color::DarkGray);
-    let mut lines = vec![Line::styled(if b.over { "The break is over" } else { "Break" }, bold), Line::raw("")];
-    let secs = if b.over { b.over_for } else { b.meant - b.length };
-    lines.extend(large(secs.max(0), b.over).into_iter().map(|l| Line::styled(l, Style::new().fg(color))));
-    let under = if b.over { format!("over the {} min", b.meant / 60) } else { format!("left of {} min", b.meant / 60) };
+    let mut lines = vec![Line::styled(if over { "The break is over" } else { "Break" }, bold), Line::raw("")];
+    let secs = (b.meant - b.length).abs();
+    lines.extend(large(secs, over).into_iter().map(|l| Line::styled(l, Style::new().fg(color))));
+    let under = if over { format!("over the {} min", b.meant / 60) } else { format!("left of {} min", b.meant / 60) };
     lines.extend([Line::raw(""), Line::styled(under, dim), Line::raw(""), Line::from(view::day_circles(st, Style::new())), Line::raw("")]);
-    lines.push(Line::styled(if b.over { "any key  go on" } else { "+ -  5 min more, less   ·   Space  go on   ·   Esc  hide this" }, dim));
+    lines.push(Line::styled(if over { "any key  go on" } else { "+ -  5 min more, less   ·   Space  go on   ·   Esc  hide this" }, dim));
     lines.push(Line::styled(failed.to_string(), Style::new().fg(Color::Red)));
     let area = f.area();
     let height = (lines.len() as u16).min(area.height);

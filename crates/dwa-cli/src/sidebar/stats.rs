@@ -1,7 +1,7 @@
 //! The stats: a popup of tmux with the time in each repository and what came of the runs, over
-//! the last days, weeks or months.
+//! the last days, weeks or months (r-stats).
 
-use super::view::{self, cut, hours, DIM};
+use super::view::{cut, hours, DIM};
 use super::{splash, tmux};
 use crate::{programs, Svc};
 use anyhow::Result;
@@ -12,7 +12,6 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use ratatui::Frame;
-use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 const EVERY: [(Every, &str); 3] = [(Every::Day, "days"), (Every::Week, "weeks"), (Every::Month, "months")];
@@ -42,10 +41,7 @@ fn show(svc: &Svc, renewed: &str, terminal: &mut ratatui::DefaultTerminal) -> Re
         }
         let n = fitting(terminal.size()?.width as usize);
         if had.as_ref().is_none_or(|(_, t, m, at)| (*t, *m) != (tab, n) || at.elapsed() >= FRESH) {
-            svc.look()?;
-            let read = svc.stats(EVERY[tab].0, n as u32).and_then(|s| Ok((s, svc.status()?.brk.is_some())));
-            svc.look_away();
-            let (stats, rests) = read?;
+            let (stats, rests) = (svc.stats(EVERY[tab].0, n as u32)?, svc.status()?.rest.is_some());
             // tmux shows one popup at a time: that of a break that begins now takes the place of this.
             if rests && resting == Some(false) {
                 let end = splash::show(svc, renewed, terminal);
@@ -119,20 +115,15 @@ fn time(s: &Stats, every: Every) -> Vec<Line<'static>> {
     });
     let title = if every == Every::Week { "Time, week from" } else { "Time" };
     let mut lines = vec![row(title, BOLD, head.chain([Span::styled("all", DIM)]))];
-    let mut by: BTreeMap<view::Home, Vec<i64>> = BTreeMap::new();
-    for (session, secs) in &s.time {
-        let sums = by.entry(view::home(session)).or_insert_with(|| vec![0; secs.len()]);
-        sums.iter_mut().zip(secs).for_each(|(sum, secs)| *sum += secs);
-    }
     let cell = |secs: i64, style| if secs < 60 { Span::styled("·", DIM) } else { Span::styled(hours(secs), style) };
     let cells = |secs: &[i64], style: Style| {
         let all = cell(secs.iter().sum(), style);
         secs.iter().map(|s| cell(*s, style)).chain([all]).collect::<Vec<_>>()
     };
-    let mut homes: Vec<_> = by.iter().collect();
+    let mut homes: Vec<_> = s.time.iter().collect();
     homes.sort_by_key(|(_, secs)| std::cmp::Reverse(secs.iter().sum::<i64>()));
-    lines.extend(homes.iter().map(|(home, secs)| row(&home.name(), Style::new(), cells(secs, Style::new()))));
-    let sums: Vec<i64> = (0..=last).map(|i| by.values().map(|secs| secs[i]).sum()).collect();
+    lines.extend(homes.iter().map(|(home, secs)| row(home.name(), Style::new(), cells(secs, Style::new()))));
+    let sums: Vec<i64> = (0..=last).map(|i| s.time.values().map(|secs| secs[i]).sum()).collect();
     lines.push(row("all", BOLD, cells(&sums, BOLD)));
     // Of a day, as the sidebar counts them: what is left over is not carried to the next.
     if every == Every::Day {
@@ -207,8 +198,8 @@ fn routing(s: &Stats) -> Vec<Line<'static>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dwa_core::model::{Run, Span as Focus, Unit};
-    use dwa_core::service::{Service, Start};
+    use dwa_core::model::{Home, Run, Stretch};
+    use dwa_core::service::Service;
     use dwa_core::store::Store;
     use dwa_core::time::FixedClock;
     use dwa_store::SqliteStore;
@@ -229,21 +220,13 @@ mod tests {
         let clock = FixedClock::parse("2026-12-23T12:00:00Z").unwrap();
         let svc: Svc = Service::new(SqliteStore::open_in_memory().unwrap(), Box::new(clock));
         let now = svc.now();
-        let web = svc.start(Start { folder: Some("/x/web".into()), ..Start::default() }).unwrap().id;
-        let api = svc.start(Start { folder: Some("/x/api".into()), ..Start::default() }).unwrap().id;
-        // Only what is put here.
         let store = svc.store();
-        for s in store.spans_between(0, now + 1).unwrap() {
-            store.remove_span(s.id).unwrap();
-        }
-        for u in store.units_between(0, now + 1).unwrap() {
-            store.remove_unit(u.id).unwrap();
-        }
+        let (web, api) = ("web", "api");
         // At 1 in the night, which is still the day before; two days, nine days and a month ago.
-        let put = |id: i64, session, at: i64, minutes: i64| {
-            let (started_at, ended_at) = (now + at, Some(now + at + minutes * 60));
-            store.put_span(&Focus { id, session, started_at, ended_at, day_done: false }).unwrap();
-            store.put_unit(&Unit { id, started_at, ended_at, extension: 0, break_extension: 0, alerted: false }).unwrap();
+        let put = |id: i64, name: &str, at: i64, minutes: i64| {
+            let (started_at, ended_at) = (now + at, now + at + minutes * 60);
+            let home = Home::Repository(format!("me/{name}"));
+            store.put_stretch(&Stretch { id: id.to_string(), machine: "m".into(), home, agent: None, started_at, ended_at: Some(ended_at), seen_at: ended_at }).unwrap();
         };
         put(1, api, -30 * 86400, 60);
         put(2, web, -9 * 86400, 30);

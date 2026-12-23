@@ -1,6 +1,6 @@
 # The models `dwa route` gives work to: for each tier, its runners, in order of preference
-# within one pool. Yours to edit. Models change every few months: `dwa models` lists what agy
-# offers that is not named here, and what is named here and gone.
+# within one pool. Yours to edit. Models change every few months: `dwa route` says when agy
+# offers one that is not named here, or no longer one that is.
 #
 #   runner  "agent" (the Agent tool of Claude Code) or "agy"
 #   model   as that program is given it

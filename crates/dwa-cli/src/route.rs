@@ -1,10 +1,9 @@
-//! `dwa route` and what goes with it (spec/route.medl): the models file, what is left of each
+//! `dwa route` and what goes with it (r-route, r-runs): the models file, what is left of each
 //! pool, the starts a hook lets through, and what a transcript says an agent used.
 
 use crate::shell::{self, Word};
 use crate::{cmd, paths, programs, Svc};
 use anyhow::{anyhow, bail, Context, Result};
-use clap::Subcommand;
 use dwa_core::route::{self, AgentStart, Asked, Routed, Runner, AGENT, AGY, UNKNOWN};
 use dwa_core::time::rfc3339;
 use serde_json::{json, Value};
@@ -14,28 +13,20 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-/// The file with what is left of the Claude plan, kept in this machine's config file
-/// (@route/route-quota).
+/// Names the file with what is left of the Claude plan, in this machine's config file.
 pub const CLAUDE_STATUS_KEY: &str = "claude-status";
 /// How old it may be, in seconds.
 const STATUS_HOLDS: i64 = 30 * 60;
 /// How long `agy` may take to say what is left, or which models it has.
-const AGY_USAGE: Duration = Duration::from_secs(6);
-const AGY_MODELS: Duration = Duration::from_secs(20);
-/// Thousands of tokens to read above which another agent reads first (@route/route-reading).
+const AGY_WAITS: Duration = Duration::from_secs(6);
+/// Thousands of tokens to read above which another agent reads first.
 const MUCH: u64 = 150;
-
-#[derive(Subcommand)]
-pub enum RunsCmd {
-    /// Add a run for each line of a ledger of the delegate skill; one added before stays as it is
-    Import { file: PathBuf },
-}
 
 // ------------------------------------------------------------------ the models file
 
 const DEFAULT_MODELS: &str = include_str!("models.toml");
 
-/// @route/models-file
+/// Which runners make a tier: the person's to edit, for models change every few months.
 struct Models {
     /// Low to high.
     tiers: [Vec<Runner>; 3],
@@ -47,7 +38,7 @@ fn models_file() -> Result<PathBuf> {
     Ok(paths::config_file()?.with_file_name("models.toml"))
 }
 
-/// The models file, written first when there is none (@route/models-default).
+/// The models file, written first when there is none.
 fn models() -> Result<Models> {
     let file = models_file()?;
     let text = match std::fs::read_to_string(&file) {
@@ -95,34 +86,18 @@ fn family(model: &str) -> &str {
     ["-low", "-medium", "-high", "-xhigh"].iter().find_map(|e| model.strip_suffix(e)).unwrap_or(model)
 }
 
-/// `dwa models` (@route/route-models)
-pub fn list_models() -> Result<()> {
-    let m = models()?;
-    let out = match ask(AGY, &["models"], AGY_MODELS) {
-        Answer::Said(out) => out,
-        Answer::Absent => bail!("agy is not on this machine: only the models of the Agent tool are routed to"),
-        Answer::Nothing => bail!("agy does not say which models it offers"),
-    };
+/// In what the models file differs from what `agy` offers, so that the person can bring it up to
+/// date; nothing when `agy` does not say.
+fn outdated(m: &Models) -> Vec<String> {
+    let Answer::Said(out) = ask(AGY, &["models"], AGY_WAITS) else { return Vec::new() };
     let offered: BTreeSet<&str> = out.lines().filter_map(|l| l.split_once('\t')).map(|(m, _)| family(m.trim())).filter(|m| !m.is_empty() && !m.contains(' ')).collect();
     if offered.is_empty() {
-        bail!("agy does not say which models it offers");
+        return Vec::new();
     }
-    let routed: BTreeSet<&str> = m.tiers.iter().flatten().filter(|r| r.program == AGY).map(|r| family(&r.model)).collect();
-    let unrouted: BTreeSet<&str> = m.unrouted.iter().map(|m| family(m)).collect();
-    let named: BTreeSet<&str> = routed.union(&unrouted).copied().collect();
-    let file = models_file()?;
-    for new in offered.difference(&named) {
-        println!("offered by agy, not named: {new}");
-    }
-    for gone in named.difference(&offered) {
-        println!("named, no longer offered by agy: {gone}");
-    }
-    if offered == named {
-        println!("{} names what agy offers, and nothing else", file.display());
-    } else {
-        println!("edit {}", file.display());
-    }
-    Ok(())
+    let routed = m.tiers.iter().flatten().filter(|r| r.program == AGY).map(|r| r.model.as_str());
+    let named: BTreeSet<&str> = routed.chain(m.unrouted.iter().map(String::as_str)).map(family).collect();
+    let new = offered.difference(&named).map(|m| format!("agy offers {m}, which it does not name"));
+    new.chain(named.difference(&offered).map(|m| format!("agy no longer offers {m}"))).collect()
 }
 
 // ------------------------------------------------------------------ what is left
@@ -226,7 +201,7 @@ fn agy_left(usage: &Value) -> (Left, Left) {
 }
 
 /// The file the status of the Claude plan is in: the one set, or the one the person's status
-/// line writes, which dwa leaves alone when it must stay in `DWA_HOME` (@dwa/test-home).
+/// line writes, which dwa leaves alone when it must stay in `DWA_HOME`.
 fn status_file() -> Result<Option<PathBuf>> {
     if let Some(f) = paths::read_value(&paths::config_file()?, CLAUDE_STATUS_KEY)? {
         return Ok(Some(PathBuf::from(f)));
@@ -253,7 +228,7 @@ pub fn status_config(c: cmd::ConfigCmd) -> Result<()> {
     Ok(())
 }
 
-/// @route/route-quota
+/// What is left of each pool; what is not known, or too old, counts as half.
 fn quota(now: i64) -> Quota {
     let claude = || -> Option<Left> {
         let file = status_file().ok()??;
@@ -263,7 +238,7 @@ fn quota(now: i64) -> Quota {
         }
         Some(claude_left(&serde_json::from_str(&std::fs::read_to_string(&file).ok()?).ok()?))
     };
-    let (agy_claude, agy_gemini) = match ask(AGY, &["usage", "--json"], AGY_USAGE) {
+    let (agy_claude, agy_gemini) = match ask(AGY, &["usage", "--json"], AGY_WAITS) {
         Answer::Said(out) => serde_json::from_str(&out).map_or((Left::Unknown, Left::Unknown), |v| agy_left(&v)),
         Answer::Nothing => (Left::Unknown, Left::Unknown),
         Answer::Absent => (Left::Absent, Left::Absent),
@@ -274,7 +249,7 @@ fn quota(now: i64) -> Quota {
 
 // ------------------------------------------------------------------ dwa route
 
-/// @route/brief-advice
+/// How to give a task away.
 const BRIEF: &str = "brief: say what to do and why, by reference or excerpt; the files to touch, and where; the check that tells done from not;
        and to report in under 200 words. A computation of more than a few minutes is to be handed back as a command to run.";
 const BRIEF_AGY: &str = "       agy has failed when its `response` is empty or it lists `denied_actions`, whatever its `status` says.";
@@ -293,7 +268,12 @@ pub fn route(svc: &Svc, t: Task) -> Result<()> {
         ("warm", Some(id)) => Some(svc.run_of(id)?),
         _ => None,
     };
-    let quota = quota(svc.now());
+    let (now, models) = (svc.now(), models()?);
+    // Both ask `agy`, and take their time.
+    let (quota, outdated) = std::thread::scope(|s| {
+        let outdated = s.spawn(|| outdated(&models));
+        (quota(now), outdated.join().unwrap_or_default())
+    });
     let left = |pool: &str| quota.of(pool);
     let agent = cmd::own_agent(svc)?;
     let done = match (answer.as_str(), &old) {
@@ -308,12 +288,15 @@ pub fn route(svc: &Svc, t: Task) -> Result<()> {
             }
             routed
         }
-        _ => Some(svc.route(&answer, &kind, agent.as_deref(), &models()?.tiers, &left)?),
+        _ => Some(svc.route(&answer, &kind, agent.as_deref(), &models.tiers, &left)?),
     };
     if let Some(r) = done {
         show(svc, &r, t.reading, old.map(|o| o.id));
     }
     println!("left: {quota}");
+    if !outdated.is_empty() {
+        println!("tell the person: the models file {} is out of date: {}", models_file()?.display(), outdated.join("; "));
+    }
     Ok(())
 }
 
@@ -400,7 +383,7 @@ fn agy_start(args: &[Word]) -> Option<(Asked, bool)> {
     prompt.then_some((model, continues))
 }
 
-/// The agents the tool call in `input` starts (@route/agent-start), those of a type that needs
+/// The agents the tool call in `input` starts, those of a type that needs
 /// no route left out.
 fn starts(input: &Value) -> Result<Vec<AgentStart>> {
     let tool = &input["tool_input"];
@@ -443,7 +426,7 @@ fn starts(input: &Value) -> Result<Vec<AgentStart>> {
     }
 }
 
-/// `dwa hook PreToolUse`: what to print, to refuse the call (@route/start-routed).
+/// `dwa hook PreToolUse`: what to print, to refuse the call.
 pub fn before_tool(input: &Value) -> Result<Option<String>> {
     let starts = starts(input)?;
     let Some(session) = input["session_id"].as_str().filter(|_| !starts.is_empty()) else { return Ok(None) };
@@ -482,7 +465,7 @@ fn started_by(transcript: &Path) -> Option<String> {
     beside(transcript)["toolUseId"].as_str().map(str::to_string)
 }
 
-/// `dwa hook SubagentStop` (@route/run-measure)
+/// `dwa hook SubagentStop`
 pub fn agent_stopped(input: &Value) -> Result<()> {
     let Some(agent) = input["agent_id"].as_str().filter(|a| !a.is_empty()) else { return Ok(()) };
     let transcript = input["agent_transcript_path"].as_str().map(Path::new);

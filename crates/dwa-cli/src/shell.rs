@@ -1,4 +1,4 @@
-//! The programs a shell command runs (@route/start-program). It reads the command as a POSIX
+//! The programs a shell command runs. It reads the command as a POSIX
 //! shell would, far enough to tell a program from a word that only mentions it: quotes,
 //! here-documents, lists and pipes, substitutions, and programs that run another. What it
 //! cannot tell, such as a program named by a variable, it leaves out.

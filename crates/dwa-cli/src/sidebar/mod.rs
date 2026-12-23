@@ -1,7 +1,5 @@
-//! The sidebar (spec/sidebar.medl): a narrow pane at the left of the windows of tmux.
-//!
-//! No daemon: each pane reads the state itself, and what must be done once however many panes
-//! there are, the alert, the sync and the icons, is done by the one that holds a lock.
+//! The sidebar: a narrow pane at the left of the windows of tmux. Each pane reads the state
+//! itself and draws it; what is done once, however many panes there are or none, `track` does.
 
 mod app;
 mod away;
@@ -14,13 +12,13 @@ mod track;
 mod view;
 
 use crate::mux::env_nonempty;
-use crate::place::{self, Place};
+use crate::place;
 use crate::sync::lock;
-use crate::{cmd, programs, update, Svc};
+use crate::{cmd, programs, running, update, Svc};
 use anyhow::{bail, Result};
 use app::{App, Then};
 use clap::Subcommand;
-use dwa_core::model::{AgentState, Id};
+use dwa_core::model::{AgentState, Home};
 use dwa_core::service::Report;
 use ratatui::crossterm::event::{self, Event, KeyEventKind};
 use ratatui::DefaultTerminal;
@@ -28,8 +26,7 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant, SystemTime};
 use tmux::Snapshot;
 
-/// A pane that is seen reads the state this often, and one that is not, or tmux, less: within
-/// the 5 seconds of @dwa/state-live and @sidebar/sidebar-alone.
+/// A pane that is seen reads the state this often, and one that is not, or tmux, less.
 const TICK: Duration = Duration::from_secs(1);
 const SLOW: Duration = Duration::from_secs(4);
 const TURN: Duration = Duration::from_millis(120);
@@ -75,7 +72,7 @@ pub fn in_tmux() -> bool {
     env_nonempty("TMUX").is_some()
 }
 
-/// @sidebar/sidebar-toggle
+/// `dwa` alone, in tmux.
 pub fn toggle() -> Result<()> {
     if tmux::shown()? {
         tmux::hide()
@@ -84,7 +81,7 @@ pub fn toggle() -> Result<()> {
     }
 }
 
-/// @sidebar/sidebar-auto: the agent does not wait for it. Without `TMUX`, tmux would pick a
+/// Shows it when an agent opens, unless it was hidden: the agent does not wait for it. Without `TMUX`, tmux would pick a
 /// server that is not that of the pane.
 pub fn auto() {
     if in_tmux() && env_nonempty("TMUX_PANE").is_some() {
@@ -92,7 +89,7 @@ pub fn auto() {
     }
 }
 
-/// Whether a sidebar is shown on this machine: a pane of it does what one does for all.
+/// Whether something counts on this machine: it notices at once when an agent ends.
 pub fn watched() -> bool {
     let Ok(files) = tmux::dir().and_then(|d| Ok(std::fs::read_dir(d)?)) else { return false };
     files.flatten().any(|f| f.file_name().to_string_lossy().starts_with("lead-") && lock::try_exclusive(&f.path()).is_none())
@@ -129,8 +126,7 @@ fn run() {
     ratatui::restore();
 }
 
-/// Has every pane of the sidebar make way for the program that is now in its place
-/// (@setup/update-after).
+/// Has every pane of the sidebar make way for the program that is now in its place.
 pub fn renew() -> Result<()> {
     std::fs::write(tmux::dir()?.join("renewed"), format!("{} {}", update::VERSION, std::process::id()))?;
     Ok(())
@@ -167,7 +163,7 @@ fn me() -> String {
     env_nonempty("TMUX_PANE").unwrap_or_default()
 }
 
-/// Whether this pane has nothing left to be there for: no other pane (@sidebar/sidebar-alone),
+/// Whether this pane has nothing left to be there for: no other pane,
 /// or a sidebar hidden while its window was zoomed.
 fn over(s: &Snapshot) -> bool {
     if s.alone(&me()) {
@@ -190,13 +186,7 @@ struct Pane {
     nudge: Option<SystemTime>,
     renewed: String,
     /// Where the folders of the windows belong, as git told.
-    places: HashMap<String, Place>,
-}
-
-/// Where a folder belongs: to its repository, or to itself.
-fn belongs(folder: &str) -> Place {
-    let itself = || Place { folder: Some(folder.to_string()), project: None, branch: None };
-    place::resolve(Some(folder.to_string()), None).unwrap_or_else(|_| itself())
+    places: HashMap<String, Home>,
 }
 
 impl Pane {
@@ -277,7 +267,7 @@ impl Pane {
                 let me = me();
                 self.app.at(s.pane(&me).is_some_and(|p| p.active), s.mark_beside(&me));
                 let places = &mut self.places;
-                self.app.windows = s.windows(&me, |folder| places.entry(folder.to_string()).or_insert_with(|| belongs(folder)).clone());
+                self.app.windows = s.windows(&me, |folder| places.entry(folder.to_string()).or_insert_with(|| place::home(folder)).clone());
                 self.app.elsewhere = s.elsewhere(&me);
                 self.app.window = s.pane(&me).map(|p| p.window.clone());
                 self.snapshot = s;
@@ -287,31 +277,18 @@ impl Pane {
         true
     }
 
-    /// Ends session `id` and the program of its agent, which leaves the shell it was started from.
-    fn close(&mut self, id: Id) -> Result<String> {
-        let session = self.svc.session(id)?;
-        let name = view::name(&session);
-        let agent = match &session.agent_session {
-            Some(a) => self.svc.agent(a)?,
-            None => None,
-        };
-        let Some(agent) = agent else {
-            let other = self.app.status().iter().flat_map(|st| view::sessions(st)).map(|(s, _)| s.id).find(|o| *o != id);
-            if let (Some(other), true) = (other, self.svc.focus()?.is_some_and(|f| f.session.id == id)) {
-                self.svc.focus_on(other)?;
-            }
-            self.svc.end(Some(id), None, Some(String::new()), false, false)?;
-            return Ok(name);
-        };
-        if let Some(m) = agent.machine.as_deref().filter(|m| *m != crate::sync::machine()) {
-            bail!("its agent runs on {m}: close it there");
+    /// Ends the program of the agent `id`, which leaves the shell it was started from.
+    fn close(&mut self, id: &str) -> Result<String> {
+        let Some(agent) = self.svc.agent(id)? else { bail!("it is gone") };
+        if agent.machine != crate::sync::machine() {
+            bail!("it runs on {}: close it there", agent.machine);
         }
-        let ended = tmux::end_agent(&agent.id, &agent.kind)?;
-        if !ended && agent.state != AgentState::Closed {
+        let name = agent.home().name().to_string();
+        // One that crashed did not say so.
+        if !tmux::end_agent(&agent.id, &agent.kind)? && running::find(&agent.id).is_some() {
             bail!("no pane here runs the agent of {name}: close it where it runs");
         }
-        let closed = Report { agent: &agent.id, kind: &agent.kind, state: AgentState::Closed, open: None, prompt: false };
-        self.svc.report(closed)?;
+        self.svc.report(Report { agent: &agent.id, kind: &agent.kind, state: AgentState::Closed, open: None })?;
         crate::mux::unmark(&agent.id);
         Ok(name)
     }
@@ -335,8 +312,7 @@ impl Pane {
                 }
             }
             Then::Close(id) => {
-                let closed = self.close(id);
-                self.svc.look_away();
+                let closed = self.close(&id);
                 match closed {
                     Ok(name) => self.app.say(format!("closed {name}"), false),
                     Err(e) => self.app.say(format!("{e:#}"), true),
@@ -348,12 +324,11 @@ impl Pane {
                 Err(e) => self.app.say(format!("{e:#}"), true),
             },
             Then::Go(id) => {
-                match cmd::go(&self.svc, Some(id)) {
+                match cmd::go(&self.svc, &id) {
                     // The next time this window is looked at, its own pane is the active one.
                     Ok(_) => tmux::leave(&me()),
                     Err(e) => self.app.say(format!("{e:#}"), true),
                 }
-                self.svc.look_away();
             }
             // Not by this process, which ends with its pane.
             Then::Hide => {

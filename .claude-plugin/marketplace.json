@@ -8,7 +8,7 @@
     {
       "name": "dwa",
       "source": "./claude",
-      "description": "Your work sessions in dwa from Claude Code: a session starts as soon as you open an agent, and Claude is told only when it has something to do."
+      "description": "Your agents in dwa from Claude Code: it reports what each one does, and asks dwa who does the work it gives away."
     }
   ]
 }
