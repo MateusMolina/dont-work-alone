@@ -272,6 +272,7 @@ impl Pane {
             Ok(s) => {
                 let me = me();
                 self.app.at(s.pane(&me).is_some_and(|p| p.active), s.mark_beside(&me));
+                self.app.windows = s.windows(&me);
                 let here = s.pane(&me).filter(|p| p.seen).and_then(|_| s.mark_beside(&me)).map(str::to_string);
                 self.snapshot = s;
                 if here != self.here {
@@ -311,7 +312,7 @@ impl Pane {
             None => None,
         };
         let Some(agent) = agent else {
-            let other = self.app.status().iter().flat_map(|st| view::tiles(st)).map(|(s, _)| s.id).find(|o| *o != id);
+            let other = self.app.status().iter().flat_map(|st| view::sessions(st)).map(|(s, _)| s.id).find(|o| *o != id);
             if let (Some(other), true) = (other, self.svc.focus()?.is_some_and(|f| f.session.id == id)) {
                 self.svc.focus_on(other)?;
             }
@@ -354,7 +355,7 @@ impl Pane {
                 self.app.read(&self.svc)?;
                 notify::alert("Time for a break", "A circle is full");
             }
-            let brk = self.app.status().filter(|st| !view::tiles(st).is_empty()).and_then(|st| st.brk).map(|b| b.after.id);
+            let brk = self.app.status().filter(|st| !view::sessions(st).is_empty()).and_then(|st| st.brk).map(|b| b.after.id);
             if brk != lead.splash.0 {
                 lead.splash = (brk, Vec::new());
             }

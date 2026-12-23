@@ -13,7 +13,7 @@ use super::layout;
 use crate::mux::{env_nonempty, self_command_path, tmux, MARK};
 use crate::sync::lock::{self, Lock};
 use anyhow::{Context, Result};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 
 /// The width of the sidebar, and of the narrowest window that has one.
@@ -380,6 +380,8 @@ pub fn leave(me: &str) {
 pub struct Pane {
     pub id: String,
     pub window: String,
+    /// The tmux sessions its window is in, and its number in each.
+    pub numbers: Vec<(String, u32)>,
     /// Whether a client shows its window.
     pub seen: bool,
     /// Whether it is the active one of its window, or was before that one.
@@ -421,6 +423,13 @@ impl Snapshot {
         marked.min_by_key(|p| (!p.active, !p.last)).map(|p| p.mark.as_str())
     }
 
+    /// The agent sessions in the tmux session of the pane `id`, and the number of their window.
+    pub fn windows(&self, id: &str) -> HashMap<String, u32> {
+        let Some((own, _)) = self.pane(id).and_then(|p| p.numbers.first()) else { return HashMap::new() };
+        let marked = self.panes.iter().filter(|p| !p.mark.is_empty());
+        marked.filter_map(|p| Some((p.mark.clone(), p.numbers.iter().find(|(s, _)| s == own)?.1))).collect()
+    }
+
     pub fn attached(&self) -> bool {
         self.panes.iter().any(|p| p.attached)
     }
@@ -429,7 +438,7 @@ impl Snapshot {
 /// Reads it in one call of tmux.
 pub fn snapshot() -> Result<Snapshot> {
     let format = format!(
-        "#{{pane_id}}\t#{{window_id}}\t#{{window_active}}\t#{{?pane_active,active,#{{?pane_last,last,}}}}\t#{{session_attached}}\t#{{{PANE}}}\t#{{window_zoomed_flag}}\t#{{{MARK}}}\t#{{{ICON}}}\t#{{?#{{==:#{{pane_title}},#{{host}}}},,#{{pane_title}}}}"
+        "#{{pane_id}}\t#{{window_id}}\t#{{session_id}} #{{window_index}}\t#{{window_active}}\t#{{?pane_active,active,#{{?pane_last,last,}}}}\t#{{session_attached}}\t#{{{PANE}}}\t#{{window_zoomed_flag}}\t#{{{MARK}}}\t#{{{ICON}}}\t#{{?#{{==:#{{pane_title}},#{{host}}}},,#{{pane_title}}}}"
     );
     let key = format!("prefix #{{?{BOUND},#{{prefix}},}}");
     let out = tmux(&["show-options", "-sqv", STATE, ";", "display-message", "-p", &key, ";", "list-panes", "-a", "-F", &format])?;
@@ -439,8 +448,8 @@ pub fn snapshot() -> Result<Snapshot> {
 fn parse_snapshot(out: &str) -> Snapshot {
     let mut s = Snapshot::default();
     for line in out.lines() {
-        let f: Vec<&str> = line.splitn(10, '\t').collect();
-        let [id, window, current, turn, clients, sidebar, zoomed, mark, icon, title] = f[..] else {
+        let f: Vec<&str> = line.splitn(11, '\t').collect();
+        let [id, window, number, current, turn, clients, sidebar, zoomed, mark, icon, title] = f[..] else {
             s.shown |= line == "shown";
             if let Some(key) = line.strip_prefix("prefix ") {
                 s.prefix = key.trim().to_string();
@@ -449,15 +458,18 @@ fn parse_snapshot(out: &str) -> Snapshot {
         };
         let attached = !matches!(clients, "" | "0");
         let seen = attached && current == "1";
+        let number = number.split_once(' ').and_then(|(s, n)| Some((s.to_string(), n.parse().ok()?)));
         // A window linked into several sessions is listed in each.
         if let Some(p) = s.panes.iter_mut().find(|p| p.id == id) {
             p.seen |= seen;
             p.attached |= attached;
+            p.numbers.extend(number);
             continue;
         }
         s.panes.push(Pane {
             id: id.into(),
             window: window.into(),
+            numbers: number.into_iter().collect(),
             seen,
             active: turn == "active",
             last: turn == "last",
@@ -671,16 +683,18 @@ mod tests {
 
     #[test]
     fn a_snapshot_joins_a_window_shown_in_two_sessions() {
-        let row = |id: &str, window: &str, current: u8, clients: u8, sidebar: &str| {
-            format!("{id}\t{window}\t{current}\tactive\t{clients}\t{sidebar}\t0\tm-{id}\t\ta\ttitle")
+        let row = |id: &str, window: &str, number: &str, current: u8, clients: u8, sidebar: &str| {
+            format!("{id}\t{window}\t{number}\t{current}\tactive\t{clients}\t{sidebar}\t0\tm-{id}\t\ta\ttitle")
         };
-        let s = parse_snapshot(&["shown".into(), "prefix C-b".into(), row("%1", "@1", 1, 0, ""), row("%1", "@1", 0, 1, ""), row("%2", "@2", 1, 1, "1")].join("\n"));
+        let s = parse_snapshot(&["shown".into(), "prefix C-b".into(), row("%1", "@1", "$0 4", 1, 0, ""), row("%1", "@1", "$1 7", 0, 1, ""), row("%2", "@2", "$1 2", 1, 1, "1"), row("%3", "@3", "$2 0", 1, 0, "")].join("\n"));
         assert_eq!(s.prefix, "C-b");
         assert!(s.shown && s.attached() && s.alone("%2") && !s.alone("%1"));
         let p = s.pane("%1").unwrap();
         assert!(!p.seen && p.attached && !p.sidebar);
         assert_eq!((p.mark.as_str(), p.title.as_str()), ("m-%1", "a\ttitle"));
         assert!(s.pane("%2").unwrap().seen);
+        let of = |id, mark: &str| s.windows(id).get(mark).copied();
+        assert_eq!((of("%2", "m-%1"), of("%1", "m-%1"), of("%2", "m-%3")), (Some(7), Some(4), None), "as its own tmux session numbers it");
         assert!(!parse_snapshot("hidden").shown);
     }
 }

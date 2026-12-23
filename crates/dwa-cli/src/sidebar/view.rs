@@ -47,6 +47,8 @@ pub struct View<'a> {
     pub machine: &'a str,
     /// The titles of the panes with a mark, by their agent session.
     pub titles: HashMap<&'a str, &'a str>,
+    /// The numbers of the windows of the agent sessions.
+    pub windows: Option<&'a HashMap<String, u32>>,
     /// The session that has the bar.
     pub here: Option<Id>,
     /// Counts up while a spinner turns.
@@ -79,12 +81,24 @@ fn icon_style(state: Option<AgentState>) -> Style {
     }
 }
 
-/// The sessions that have a tile, those of one repository together; the repositories, and the
-/// sessions in each, in the order they started, whichever has the focus: a tile stays where it is.
-pub fn tiles(st: &StatusView) -> Vec<(&Session, Option<&AgentSession>)> {
+/// The sessions that have a tile, in the order they started.
+pub fn sessions(st: &StatusView) -> Vec<(&Session, Option<&AgentSession>)> {
     let focus = st.focus.iter().map(|f| (&f.session, f.agent.as_ref()));
     let mut all: Vec<_> = focus.chain(st.background.iter().map(|b| (&b.session, b.agent.as_ref()))).collect();
     all.sort_by_key(|(s, _)| (s.started_at, s.id));
+    all
+}
+
+/// The number of the window of an agent session.
+fn number(agent: Option<&AgentSession>, windows: &HashMap<String, u32>) -> Option<u32> {
+    windows.get(&agent?.id).copied()
+}
+
+/// The sessions as their tiles stand: by the numbers of their windows, those without one last,
+/// but the ones of a repository together, where the first of them is.
+pub fn tiles<'a>(st: &'a StatusView, windows: &HashMap<String, u32>) -> Vec<(&'a Session, Option<&'a AgentSession>)> {
+    let mut all = sessions(st);
+    all.sort_by_key(|(_, a)| number(*a, windows).unwrap_or(u32::MAX));
     let mut groups: Vec<Vec<(&Session, Option<&AgentSession>)>> = Vec::new();
     for t in all {
         match groups.iter_mut().find(|g| same_place(g[0].0, t.0)) {
@@ -232,8 +246,12 @@ fn fold(spans: Vec<Span<'static>>, width: usize) -> Vec<Vec<Span<'static>>> {
 }
 
 fn draw_tiles(f: &mut Frame, area: Rect, v: &View, st: &StatusView) {
-    let tiles = tiles(st);
+    let none = HashMap::new();
+    let windows = v.windows.unwrap_or(&none);
+    let tiles = tiles(st, windows);
     let width = area.width as usize;
+    // As wide as the widest number, and nothing without any.
+    let wide = tiles.iter().filter_map(|(_, a)| number(*a, windows)).map(|n| n.to_string().len() + 1).max().unwrap_or(0);
     let focused = st.focus.as_ref().map(|f| f.session.id);
     let mut lines: Vec<Line> = Vec::new();
     // Where the lines of the selected tile end: they are always in view.
@@ -243,7 +261,8 @@ fn draw_tiles(f: &mut Frame, area: Rect, v: &View, st: &StatusView) {
             lines.push(Line::styled(format!("  {}", "─".repeat(width.saturating_sub(4))), DIM));
             lines.extend(place(st, s, width));
         }
-        lines.extend(tile(v, s, *agent, focused == Some(s.id), width));
+        let number = number(*agent, windows).map(|n| n.to_string()).unwrap_or_default();
+        lines.extend(tile(v, s, *agent, focused == Some(s.id), &format!("{number:<wide$}"), width));
         if v.here == Some(s.id) {
             reach = lines.len();
         }
@@ -258,7 +277,7 @@ fn draw_tiles(f: &mut Frame, area: Rect, v: &View, st: &StatusView) {
 /// The name of the repository or folder of `s`, and the circles of all focus there today, that
 /// of closed sessions too: beside the name, or below it when they do not fit.
 fn place(st: &StatusView, s: &Session, width: usize) -> Vec<Line<'static>> {
-    let there = tiles(st).into_iter().map(|(s, _)| s).chain(&st.closed).filter(|o| same_place(s, o));
+    let there = sessions(st).into_iter().map(|(s, _)| s).chain(&st.closed).filter(|o| same_place(s, o));
     let ids: BTreeSet<Id> = there.map(|s| s.id).collect();
     let secs: i64 = ids.iter().filter_map(|id| st.focused.get(id)).sum();
     let circles = if secs >= 60 { circles(secs, st.full, 0, Style::new()) } else { Vec::new() };
@@ -277,7 +296,7 @@ fn place(st: &StatusView, s: &Session, width: usize) -> Vec<Line<'static>> {
 }
 
 /// @sidebar/tile-lines
-fn tile(v: &View, s: &Session, agent: Option<&AgentSession>, focused: bool, width: usize) -> Vec<Line<'static>> {
+fn tile(v: &View, s: &Session, agent: Option<&AgentSession>, focused: bool, number: &str, width: usize) -> Vec<Line<'static>> {
     let state = agent.map(|a| a.state);
     let icon = match state {
         Some(AgentState::Working) => SPINNER[v.turn % SPINNER.len()],
@@ -286,7 +305,7 @@ fn tile(v: &View, s: &Session, agent: Option<&AgentSession>, focused: bool, widt
     let quiet = matches!(state, Some(AgentState::Done | AgentState::Closed)) && !focused;
     let text = if quiet { DIM } else { Style::new() };
 
-    let room = width.saturating_sub(5);
+    let room = width.saturating_sub(5 + number.len());
     let title = agent.and_then(|a| v.titles.get(a.id.as_str())).copied().filter(|t| !t.trim().is_empty());
     // One without a title goes by its branch.
     let title = title.or(s.branch.as_deref()).map_or_else(|| format!("session {}", s.id), str::to_string);
@@ -311,11 +330,15 @@ fn tile(v: &View, s: &Session, agent: Option<&AgentSession>, focused: bool, widt
     }
 
     let mut lines = vec![Line::from(vec![
-        Span::raw(" "),
+        Span::styled(format!(" {number}"), DIM),
         Span::styled(format!("{icon} "), icon_style(state)),
         first,
     ])];
-    lines.extend(below.into_iter().map(indented));
+    let by = " ".repeat(number.len());
+    lines.extend(below.into_iter().map(|mut l| {
+        l.insert(0, Span::raw(by.clone()));
+        indented(l)
+    }));
     if v.here == Some(s.id) {
         for l in &mut lines {
             let rest = width.saturating_sub(l.width());
@@ -508,7 +531,7 @@ mod tests {
         let mut st = status(0);
         let of = |id, project, at| SessionView { session: Session { started_at: at, branch: Some(format!("b{id}")), ..session(id, project, None) }, agent: None };
         st.background = vec![of(2, Some("x/web"), 1), of(3, Some("Me/dont-work-alone"), 2), of(4, Some("y/web"), 3), of(5, None, 4), of(6, None, 5)];
-        let ids: Vec<Id> = tiles(&st).iter().map(|(s, _)| s.id).collect();
+        let ids: Vec<Id> = tiles(&st, &HashMap::new()).iter().map(|(s, _)| s.id).collect();
         assert_eq!(ids, [1, 3, 2, 4, 5, 6]);
         let l = lines(&view(&st), 22);
         assert_eq!(l[3..5], [" dont-work-alone", " ⠋ session 1"]);
@@ -525,6 +548,21 @@ mod tests {
         assert_eq!(l[4..9], [" dont-work-alone  ●●○", " ⠋ session 1", "   30m today", " · b3", "  ──────────────────────────"]);
         st.focused.insert(1, 10 * 2700);
         assert_eq!(lines(&view(&st), 24)[5..7], [" dont-work-alone", "   ●●●●●●●●●●●●"], "no room beside it");
+    }
+
+    #[test]
+    fn the_tiles_stand_as_the_windows() {
+        let mut st = status(0);
+        let own = Some("Me/dont-work-alone");
+        let of = |id, project, a: &str| SessionView { session: session(id, project, None), agent: agent(a, AgentState::Done, 1) };
+        st.background = vec![of(2, Some("x/web"), "b"), of(3, own, "c"), of(4, Some("x/gone"), "d"), of(5, Some("x/web"), "e")];
+        let windows = HashMap::from([("a".into(), 12), ("b".into(), 3), ("c".into(), 1), ("e".into(), 2)]);
+        let ids: Vec<Id> = tiles(&st, &windows).iter().map(|(s, _)| s.id).collect();
+        assert_eq!(ids, [3, 1, 5, 2, 4], "without a window last");
+        st.focused = [(1, 600)].into();
+        let l = lines(&View { windows: Some(&windows), ..view(&st) }, 24);
+        assert_eq!(l[3..8], ["  ──────────────────────────", " dont-work-alone  ○", " 1  ✓ session 3", " 12 ⠋ session 1", "      10m today"]);
+        assert_eq!(l[13..15], [" gone", "    ✓ session 4"]);
     }
 
     #[test]
@@ -547,7 +585,7 @@ mod tests {
         assert_eq!(clock(&st), "   18:20 / 45");
         st.focus.as_mut().unwrap().running = None;
         st.brk = Some(rest(200));
-        assert_eq!((clock(&st).as_str(), tiles(&st).len()), ("   break 03:20 / 5", 2));
+        assert_eq!((clock(&st).as_str(), sessions(&st).len()), ("   break 03:20 / 5", 2));
     }
 
     #[test]

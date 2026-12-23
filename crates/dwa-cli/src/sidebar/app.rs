@@ -9,6 +9,7 @@ use dwa_core::model::{AgentState, Id};
 use dwa_core::service::StatusView;
 use dwa_core::time::Ts;
 use ratatui::crossterm::event::{KeyCode, KeyModifiers};
+use std::collections::HashMap;
 
 /// What is left to do in tmux after a key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -30,6 +31,8 @@ pub struct App {
     /// Whether the person is in this pane, and the agent session of its window.
     pub active: bool,
     beside: Option<String>,
+    /// The numbers of the windows of the agent sessions.
+    pub windows: HashMap<String, u32>,
     /// Where the arrows moved the bar, while the person is in this pane.
     moved: Option<Id>,
     /// The session `x` was pressed on while its agent was busy: once more closes it.
@@ -47,7 +50,7 @@ pub struct App {
 /// Ends the break: focus goes on, in the session that had it or else in `here`.
 pub fn go_on(svc: &Svc, st: &StatusView, here: Option<Id>) -> dwa_core::Result<()> {
     if st.focus.is_none() {
-        if let Some(id) = here.or_else(|| view::tiles(st).iter().map(|(s, _)| (s.started_at, s.id)).max().map(|(_, id)| id)) {
+        if let Some(id) = here.or_else(|| view::sessions(st).last().map(|(s, _)| s.id)) {
             svc.focus_on(id)?;
             if svc.focus()?.is_some_and(|f| f.running.is_some()) {
                 return Ok(());
@@ -59,7 +62,7 @@ pub fn go_on(svc: &Svc, st: &StatusView, here: Option<Id>) -> dwa_core::Result<(
 
 impl App {
     pub fn new(machine: String) -> App {
-        App { machine, status: None, now: 0, active: false, beside: None, moved: None, sure: None, ask: None, said: None, help: false, turn: 0, notice: None }
+        App { machine, status: None, now: 0, active: false, beside: None, windows: HashMap::new(), moved: None, sure: None, ask: None, said: None, help: false, turn: 0, notice: None }
     }
 
     pub fn status(&self) -> Option<&StatusView> {
@@ -87,12 +90,12 @@ impl App {
 
     /// The session that has the bar: that of the window, until an arrow moves it.
     fn bar(&self) -> Option<Id> {
-        let there = |id: &Id| self.status.iter().flat_map(view::tiles).any(|(s, _)| s.id == *id);
+        let there = |id: &Id| self.status.iter().flat_map(view::sessions).any(|(s, _)| s.id == *id);
         self.moved.filter(there).or_else(|| self.here())
     }
 
     fn step(&mut self, by: isize) {
-        let ids: Vec<Id> = self.status.iter().flat_map(view::tiles).map(|(s, _)| s.id).collect();
+        let ids: Vec<Id> = self.status.iter().flat_map(|st| view::tiles(st, &self.windows)).map(|(s, _)| s.id).collect();
         let at = self.bar().and_then(|id| ids.iter().position(|i| *i == id));
         // Without a bar the first arrow brings it in, at the end it points away from.
         let to = match at {
@@ -106,12 +109,12 @@ impl App {
     /// The session of the window this pane is in.
     fn here(&self) -> Option<Id> {
         let beside = self.beside.as_deref()?;
-        view::tiles(self.status.as_ref()?).iter().find(|(_, a)| a.is_some_and(|a| a.id == beside)).map(|(s, _)| s.id)
+        view::sessions(self.status.as_ref()?).iter().find(|(_, a)| a.is_some_and(|a| a.id == beside)).map(|(s, _)| s.id)
     }
 
     /// Whether a spinner turns.
     pub fn turns(&self) -> bool {
-        let working = |st: &StatusView| view::tiles(st).iter().any(|(_, a)| a.is_some_and(|a| a.state == AgentState::Working));
+        let working = |st: &StatusView| view::sessions(st).iter().any(|(_, a)| a.is_some_and(|a| a.state == AgentState::Working));
         !self.help && self.status.as_ref().is_some_and(working)
     }
 
@@ -125,6 +128,7 @@ impl App {
             now: self.now,
             machine: &self.machine,
             titles: s.panes.iter().filter(|p| !p.mark.is_empty()).map(|p| (p.mark.as_str(), p.title.as_str())).collect(),
+            windows: Some(&self.windows),
             here: self.bar(),
             turn: self.turn,
             asks: self.ask.as_ref().map(|answer| Question { prompt: "target for today", answer }),
@@ -169,7 +173,7 @@ impl App {
             KeyCode::Up => self.step(-1),
             KeyCode::Char('x') => {
                 let Some(id) = self.bar() else { return Then::Nothing };
-                let state = self.status.iter().flat_map(view::tiles).find(|(s, _)| s.id == id).and_then(|(_, a)| Some(a?.state));
+                let state = self.status.iter().flat_map(view::sessions).find(|(s, _)| s.id == id).and_then(|(_, a)| Some(a?.state));
                 let busy = match state {
                     Some(AgentState::Working) => "it is still working",
                     Some(AgentState::Waiting) => "it waits for you",
@@ -254,7 +258,7 @@ mod tests {
     #[test]
     fn the_arrows_move_the_bar_and_enter_goes_there() {
         let (svc, mut app) = new(&["a", "b"]);
-        let ids: Vec<Id> = view::tiles(app.status().unwrap()).iter().map(|(s, _)| s.id).collect();
+        let ids: Vec<Id> = view::tiles(app.status().unwrap(), &app.windows).iter().map(|(s, _)| s.id).collect();
         let key = |app: &mut App, code| app.key(&svc, code, KeyModifiers::NONE);
         app.at(true, Some("a"));
         assert_eq!(key(&mut app, KeyCode::Enter), Then::Go(ids[1]));
@@ -267,6 +271,13 @@ mod tests {
         assert_eq!(key(&mut app, KeyCode::Enter), Then::Go(ids[0]));
         app.at(false, Some("a"));
         assert_eq!(app.bar(), Some(ids[1]), "back at the window's when the person leaves");
+        // By the order of the windows.
+        app.windows = HashMap::from([("b".into(), 0), ("a".into(), 1)]);
+        app.at(true, Some("b"));
+        key(&mut app, KeyCode::Down);
+        assert_eq!(app.bar(), Some(ids[1]));
+        app.windows.clear();
+        app.at(false, None);
         // In a window without a session.
         app.at(true, None);
         assert_eq!(key(&mut app, KeyCode::Enter), Then::Nothing);
@@ -279,7 +290,7 @@ mod tests {
         let (svc, mut app) = new(&["a", "b"]);
         svc.report(Report { agent: "b", kind: "claude", state: AgentState::Working, open: None, prompt: false }).unwrap();
         app.read(&svc).unwrap();
-        let ids: Vec<Id> = view::tiles(app.status().unwrap()).iter().map(|(s, _)| s.id).collect();
+        let ids: Vec<Id> = view::tiles(app.status().unwrap(), &app.windows).iter().map(|(s, _)| s.id).collect();
         let key = |app: &mut App, code| app.key(&svc, code, KeyModifiers::NONE);
         app.at(true, Some("a"));
         assert_eq!(key(&mut app, KeyCode::Char('x')), Then::Close(ids[1]));
