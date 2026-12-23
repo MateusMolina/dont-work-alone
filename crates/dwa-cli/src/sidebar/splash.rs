@@ -38,7 +38,7 @@ pub fn run() -> Result<()> {
     end
 }
 
-fn show(svc: &Svc, renewed: &str, terminal: &mut ratatui::DefaultTerminal) -> Result<()> {
+pub fn show(svc: &Svc, renewed: &str, terminal: &mut ratatui::DefaultTerminal) -> Result<()> {
     let (mut last, mut still) = (Instant::now(), false);
     let mut failed = String::new();
     loop {

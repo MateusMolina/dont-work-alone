@@ -185,7 +185,14 @@ Known before, not collected here: the selection bar only while the sidebar is ac
 ## 25. A short name for session and window
 - **Said:** "any compact notation for session and window to show instead of just the window number?"
 - **Prototype:** tmux's own `session:window`. An agent in another tmux session has `other:0` where the others have their number, in place of the line "in other:0"; the session's name is cut to 8 columns. Windows of this tmux session keep the bare number, which is also the key after the prefix.
-- **Open:** whether Mateus wants the session's name on every window too.
+- **Settled:** "it reads well."
+
+## 26. Stats
+- **Said:** "Also add a stats (s) to show the work done by repo by day, week and month. also routing stats"
+- **Prototype:** `s` opens a popup: repositories against the last 7 days, and with `←` `→` weeks or months; for days also the full circles. Below, for the same stretch, the runs by kind of work and answer (ok, fixed, redone, unsaid, tokens, and the model the next goes to, by all runs until now), and by model. A break that begins takes its place, since tmux shows one popup at a time.
+- **Data:** nothing new is stored. Closed repositories are in it. A stretch is of the day it started on, as in the sidebar.
+- **Tooling:** `mock.sh history` adds made-up past weeks and runs; a fresh mock has them.
+- **Seen once, not explained:** after a reload of the copy in a break, its sidebar pane was blank with tmux's `[0/0]`; about ten further reloads did not bring it back.
 
 ## Handover from the orchestrating session (2026-12-23)
 It has wrapped up; the redesign stays here, with Mateus. This file is the list from now on, no longer the copy in its scratchpad. What it passed on:

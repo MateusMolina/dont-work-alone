@@ -105,7 +105,7 @@ impl RunView {
         self.run.runner != AGY && self.agents.iter().any(|a| a.ended_at.is_some()) && self.agents.iter().all(|a| a.ended_at.is_some() || a.continued)
     }
 
-    fn outcome(&self) -> Option<&str> {
+    pub fn outcome(&self) -> Option<&str> {
         let mechanical = self.run.answer == "mechanical" && self.finished();
         self.run.outcome.as_deref().or(mechanical.then_some("ok"))
     }
@@ -128,7 +128,7 @@ impl RunView {
     }
 
     /// The model its agents ran on, as last measured, or else the one it was routed to.
-    fn model(&self) -> Option<&str> {
+    pub fn model(&self) -> Option<&str> {
         let last = self.agents.iter().filter(|a| a.model.is_some()).max_by_key(|a| a.ended_at);
         last.and_then(|a| a.model.as_deref()).or(self.run.model.as_deref())
     }

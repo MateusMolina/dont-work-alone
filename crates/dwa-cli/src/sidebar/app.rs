@@ -24,6 +24,7 @@ pub enum Then {
     Close(Id),
     Leave,
     Hide,
+    Stats,
 }
 
 pub struct App {
@@ -223,6 +224,7 @@ impl App {
                 }
             }
             KeyCode::Char('?') => self.help = !help,
+            KeyCode::Char('s') => return Then::Stats,
             KeyCode::Char('t') => self.ask = Some(String::new()),
             KeyCode::Char(' ') => {
                 // By what there is now, not a second ago.
@@ -370,5 +372,6 @@ mod tests {
         assert!(app.help);
         assert_eq!(app.key(&svc, KeyCode::Esc, KeyModifiers::NONE), Then::Leave);
         assert_eq!(app.key(&svc, KeyCode::Char('q'), KeyModifiers::NONE), Then::Hide);
+        assert_eq!(app.key(&svc, KeyCode::Char('s'), KeyModifiers::NONE), Then::Stats);
     }
 }

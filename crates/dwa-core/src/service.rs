@@ -323,7 +323,7 @@ impl<S: Store> Service<S> {
         self.number(keys::MIN_UNIT_LENGTH).map(|m| i64::from(m) * 60)
     }
 
-    fn day_start(&self) -> Result<u32> {
+    pub(crate) fn day_start(&self) -> Result<u32> {
         self.number(keys::DAY_START).map(|h| h.min(23))
     }
 
@@ -1192,7 +1192,7 @@ impl<S: Store> Service<S> {
         s.agent_session.as_deref().map(|a| self.store.agent(a)).transpose().map(Option::flatten)
     }
 
-    fn timeline(&self, from: Ts, to: Ts) -> Result<Timeline> {
+    pub(crate) fn timeline(&self, from: Ts, to: Ts) -> Result<Timeline> {
         Timeline::load(&self.store, from, to, self.now(), self.min_unit_secs()?)
     }
 

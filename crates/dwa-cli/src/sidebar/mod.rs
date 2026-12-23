@@ -8,6 +8,7 @@ mod away;
 mod layout;
 pub mod notice;
 mod splash;
+mod stats;
 mod tmux;
 mod track;
 mod view;
@@ -46,6 +47,8 @@ pub enum SidebarCmd {
     Hide,
     /// The screen of a break
     Break,
+    /// The time and the runs of the last days, weeks or months
+    Stats,
     /// What counts, in the background
     Track,
 }
@@ -62,6 +65,7 @@ pub fn command(what: SidebarCmd) -> Result<()> {
         SidebarCmd::Auto => drop(tmux::show(true)),
         SidebarCmd::Hide => drop(tmux::hide()),
         SidebarCmd::Break => return splash::run(),
+        SidebarCmd::Stats => return stats::run(),
         SidebarCmd::Track => track::run(),
     }
     Ok(())
@@ -325,6 +329,11 @@ impl Pane {
             Then::Nothing => {}
             Then::Leave => tmux::leave(&me()),
             Then::Tell => tmux::nudge(),
+            Then::Stats => {
+                if let Err(e) = tmux::stats() {
+                    self.app.say(format!("{e:#}"), true);
+                }
+            }
             Then::Close(id) => {
                 let closed = self.close(id);
                 self.svc.look_away();

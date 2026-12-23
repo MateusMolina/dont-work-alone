@@ -90,6 +90,10 @@ Each rule has a case with its result, which a test checks.
     A @target reached is said and stops nothing.
     [:case] The target is 8: the day is done with the 8th circle, and the 9th fills, shows 9/8 and starts a break like any other.
 
+[:rule [#r-stats]]
+    `s` shows the time in each @repository over the last seven @day|pl, weeks or months, closed ones too, and what came of the @run|pl of that stretch: by kind of work, with the model the next one goes to, and by model.
+    [:case] Today is Wednesday, and you worked an hour in `shop-api` at 1 in the night: the hour stands under Tuesday, and in this week.
+
 ## The agents
 [#rules-agents]
 

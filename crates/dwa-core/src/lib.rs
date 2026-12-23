@@ -10,6 +10,7 @@ pub mod project;
 pub mod revert;
 pub mod route;
 pub mod service;
+pub mod stats;
 pub mod store;
 pub mod time;
 pub mod timeline;

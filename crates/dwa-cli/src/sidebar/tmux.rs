@@ -171,10 +171,20 @@ pub fn clients() -> Result<Vec<String>> {
     Ok(out.lines().filter_map(|l| l.strip_prefix("0\t")).map(str::to_string).collect())
 }
 
-/// Opens the screen of a break on `client`; tmux answers only once it is closed.
+/// Opens the screen of a break on `client`.
 pub fn splash(client: &str) -> Result<()> {
-    let args = ["display-popup", "-c", client, "-B", "-E", "-w", "100%", "-h", "100%", &command("break")].map(str::to_string);
+    popup(&["-c", client, "-B", "-w", "100%", "-h", "100%", &command("break")])
+}
+
+/// Opens the stats over the window this pane is in.
+pub fn stats() -> Result<()> {
+    popup(&["-T", " stats ", "-w", "100", "-h", "85%", &command("stats")])
+}
+
+/// tmux answers only once the popup is closed.
+fn popup(args: &[&str]) -> Result<()> {
     let mut child = std::process::Command::new("tmux")
+        .args(["display-popup", "-E"])
         .args(args)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())

@@ -15,17 +15,18 @@ use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 use std::collections::{BTreeMap, HashMap};
 
-const DIM: Style = Style::new().fg(Color::DarkGray);
+pub const DIM: Style = Style::new().fg(Color::DarkGray);
 const FOCUS: Color = Color::Cyan;
 const SELECTED: Color = Color::Indexed(236);
 const WARN: Style = Style::new().fg(Color::Black).bg(Color::Yellow).add_modifier(Modifier::BOLD);
 const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
-const KEYS: [(&str, &str); 9] = [
+const KEYS: [(&str, &str); 10] = [
     ("↑ ↓", "move the bar"),
     ("Enter", "go to that session"),
     ("x", "close that session"),
     ("Space", "break, and go on"),
+    ("s", "stats"),
     ("t", "today's target"),
     ("Esc", "back to your pane"),
     ("q", "hide the sidebar"),
@@ -144,7 +145,7 @@ impl Row<'_> {
 /// What tiles are grouped by, and their time is summed by: the repository, or without one the
 /// folder, or without either the session alone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-enum Home<'a> {
+pub enum Home<'a> {
     Project(&'a str),
     Folder(&'a str),
     Alone(Id),
@@ -156,14 +157,14 @@ impl<'a> Home<'a> {
     }
 
     /// The last segment of the project, or without one of the folder.
-    fn name(self) -> String {
+    pub fn name(self) -> String {
         let (Home::Project(of) | Home::Folder(of)) = self else { return "elsewhere".into() };
         let last = of.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next().unwrap_or("");
         if last.is_empty() { of.to_string() } else { last.to_string() }
     }
 }
 
-fn home(s: &Session) -> Home<'_> {
+pub fn home(s: &Session) -> Home<'_> {
     Home::of(s.project.as_deref(), s.folder.as_deref(), s.id)
 }
 
@@ -467,7 +468,7 @@ fn tile(v: &View, s: &Session, agent: Option<&AgentSession>, focused: bool, numb
 }
 
 /// `secs` as `48m` or `1h05`.
-fn hours(secs: i64) -> String {
+pub fn hours(secs: i64) -> String {
     let m = secs.max(0) / 60;
     if m < 60 { format!("{m}m") } else { format!("{}h{:02}", m / 60, m % 60) }
 }
@@ -486,7 +487,7 @@ fn columns(s: &str) -> usize {
 }
 
 /// `s` in `width` columns, ending in `…` when it does not fit.
-fn cut(s: &str, width: usize) -> String {
+pub fn cut(s: &str, width: usize) -> String {
     if columns(s) <= width {
         return s.to_string();
     }
@@ -781,7 +782,7 @@ mod tests {
         let v = View { said: Some(("no focus unit is running, so there is none to stop", true)), help: true, ..view(&st) };
         let l = lines(&v, 20);
         assert_eq!(l[5], " Space break, and go on");
-        assert_eq!(l[7], " Esc   back to your pane");
+        assert_eq!(l[8], " Esc   back to your pane");
         assert_eq!(l[17..], [" no focus unit is running, so", " there is none to stop", " ? keys"]);
     }
 
