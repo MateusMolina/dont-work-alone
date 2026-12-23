@@ -12,7 +12,7 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use ratatui::Frame;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 const DIM: Style = Style::new().fg(Color::DarkGray);
 const FOCUS: Color = Color::Cyan;
@@ -97,7 +97,7 @@ pub fn tiles(st: &StatusView) -> Vec<(&Session, Option<&AgentSession>)> {
 
 /// Whether two sessions are in one repository, or without one in one folder.
 fn same_place(a: &Session, b: &Session) -> bool {
-    match (&a.project, &b.project) {
+    a.id == b.id || match (&a.project, &b.project) {
         (Some(a), Some(b)) => a == b,
         (None, None) => a.folder.is_some() && a.folder == b.folder,
         _ => false,
@@ -241,7 +241,7 @@ fn draw_tiles(f: &mut Frame, area: Rect, v: &View, st: &StatusView) {
     for (i, (s, agent)) in tiles.iter().enumerate() {
         if i == 0 || !same_place(tiles[i - 1].0, s) {
             lines.push(Line::styled(format!("  {}", "─".repeat(width.saturating_sub(4))), DIM));
-            lines.push(Line::raw(format!(" {}", cut(&name(s), width.saturating_sub(3)))));
+            lines.extend(place(st, s, width));
         }
         lines.extend(tile(v, s, *agent, focused == Some(s.id), width));
         if v.here == Some(s.id) {
@@ -253,6 +253,27 @@ fn draw_tiles(f: &mut Frame, area: Rect, v: &View, st: &StatusView) {
     }
     let skip = reach.saturating_sub(area.height as usize) as u16;
     f.render_widget(Paragraph::new(lines).scroll((skip, 0)), area);
+}
+
+/// The name of the repository or folder of `s`, and the circles of all focus there today, that
+/// of closed sessions too: beside the name, or below it when they do not fit.
+fn place(st: &StatusView, s: &Session, width: usize) -> Vec<Line<'static>> {
+    let there = tiles(st).into_iter().map(|(s, _)| s).chain(&st.closed).filter(|o| same_place(s, o));
+    let ids: BTreeSet<Id> = there.map(|s| s.id).collect();
+    let secs: i64 = ids.iter().filter_map(|id| st.focused.get(id)).sum();
+    let circles = if secs >= 60 { circles(secs, st.full, 0, Style::new()) } else { Vec::new() };
+    let taken: usize = circles.iter().map(Span::width).sum();
+    let name = name(s);
+    if columns(&name) + 2 + taken <= width.saturating_sub(3) {
+        let mut line = vec![Span::raw(format!(" {name}  "))];
+        line.extend(circles);
+        return vec![Line::from(line)];
+    }
+    let mut lines = vec![Line::raw(format!(" {}", cut(&name, width.saturating_sub(3))))];
+    if !circles.is_empty() {
+        lines.extend(fold(circles, width.saturating_sub(5).max(1)).into_iter().map(indented));
+    }
+    lines
 }
 
 /// @sidebar/tile-lines
@@ -278,14 +299,8 @@ fn tile(v: &View, s: &Session, agent: Option<&AgentSession>, focused: bool, widt
     let mut title = title.into_iter().map(|l| Span::styled(l, bold));
     let first = title.next().unwrap_or_default();
     let mut below: Vec<Vec<Span>> = title.map(|l| vec![l]).collect();
-    let had = v.status.and_then(|st| Some((st.focused.get(&s.id).copied()?, st.full)));
-    if let Some((secs, full)) = had.filter(|(secs, _)| focused || *secs >= 60) {
-        // Not in grey with the rest of a quiet one: a grey circle is a half one.
-        let mut line = circles(secs, full, 0, Style::new());
-        if focused {
-            line.push(Span::raw(format!("  {} today", hours(secs))));
-        }
-        below.extend(fold(line, room.max(1)));
+    if let Some(secs) = v.status.filter(|_| focused).and_then(|st| st.focused.get(&s.id)) {
+        below.push(vec![Span::raw(format!("{} today", hours(*secs)))]);
     }
     if state == Some(AgentState::Waiting) {
         let since = agent.map_or(0, |a| (v.now - a.since).max(0));
@@ -433,6 +448,7 @@ mod tests {
             brk: None,
             background: vec![SessionView { session: session(2, None, None), agent: agent("b", AgentState::Waiting, 6) }],
             focused: (count > 0).then_some((1, i64::from(count) * 2700 + 18 * 60 + 20)).into_iter().collect(),
+            closed: Vec::new(),
             full: 2700,
             break_due: false,
             day: DayView { target: 8, count },
@@ -463,19 +479,18 @@ mod tests {
         st.focused = [(1, 48 * 60), (2, 65 * 60)].into();
         let v = View { titles: HashMap::from([("a", "all three tasks done."), ("b", "Fix the parser")]), turn: 2, ..view(&st) };
         assert_eq!(
-            lines(&v, 15),
+            lines(&v, 14),
             [
                 "   23:00 / 45",
                 "   ●●●○○○○○  2/8",
                 "   1h53 in 2 sessions",
                 "  ──────────────────────────",
-                " dont-work-alone",
+                " dont-work-alone  ●○",
                 " ⠹ all three tasks done.",
-                "   ●○  48m today",
+                "   48m today",
                 "  ──────────────────────────",
-                " notes",
+                " notes  ●○",
                 " ? Fix the parser",
-                "   ●○",
                 "   waiting for you · 6m",
                 "  ──────────────────────────",
                 "",
@@ -501,6 +516,15 @@ mod tests {
         assert_eq!(l[7..9], [" web", " · b2"]);
         assert_eq!(l[10..12], [" web", " · b4"], "of another owner");
         assert_eq!(l[13..16], [" notes", " · b5", " · b6"]);
+
+        // The circles are those of the repository, with the time of a session that is over.
+        let own = Some("Me/dont-work-alone");
+        st.closed = vec![session(7, own, None), session(8, Some("z/gone"), None)];
+        st.focused = [(1, 30 * 60), (3, 30 * 60), (7, 40 * 60), (8, 3600)].into();
+        let l = lines(&view(&st), 24);
+        assert_eq!(l[4..9], [" dont-work-alone  ●●○", " ⠋ session 1", "   30m today", " · b3", "  ──────────────────────────"]);
+        st.focused.insert(1, 10 * 2700);
+        assert_eq!(lines(&view(&st), 24)[5..7], [" dont-work-alone", "   ●●●●●●●●●●●●"], "no room beside it");
     }
 
     #[test]

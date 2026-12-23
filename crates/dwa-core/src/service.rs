@@ -198,6 +198,8 @@ pub struct StatusView {
     pub background: Vec<SessionView>,
     /// The seconds of the units of today, the running one too, that belong to each session.
     pub focused: BTreeMap<Id, i64>,
+    /// Those of them that are over.
+    pub closed: Vec<Session>,
     /// The seconds of focus that fill a circle, for the day and for each session.
     pub full: i64,
     /// Whether a circle got full since the latest break.
@@ -1329,12 +1331,17 @@ impl<S: Store> Service<S> {
     pub fn status(&self) -> Result<StatusView> {
         let (focused, before) = self.focused_today()?;
         let full = (self.due_minutes()? * 60).max(60);
+        let mut closed = Vec::new();
+        for id in focused.keys() {
+            closed.extend(self.store.session(*id)?.filter(|s| s.ended_at.is_some()));
+        }
         let break_due = focused.values().sum::<i64>() / full > before / full;
         Ok(StatusView {
             focus: self.focus()?,
             brk: self.current_break()?,
             background: self.background()?,
             focused,
+            closed,
             full,
             break_due,
             day: self.day_view(&self.today()?)?,
