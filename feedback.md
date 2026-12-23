@@ -172,7 +172,9 @@ Known before, not collected here: the selection bar only while the sidebar is ac
 - **Predictions, 2026-12-23:** case 1 (r-focus) as meant, once "the window I have the focus" was cleared up: `notes`. Case 2 (r-start): "it depends, did I open tmux?", so the rule had a gap.
 - **Settled by choosing among options:** time in another app goes to the window looked at last; opening tmux, or the first thing done in it on a day, starts the clock, no longer the first prompt; a break ends by Space, or by the first prompt after its meant length; hiding the sidebar goes on counting, against the recommendation.
 - **Follows:** the clock, the focus and the breaks can no longer depend on a pane of the sidebar, which does them in the prototype.
-- **Open:** the other cases; private use of the machine in the evening, with tmux still open, counts until Space or the 5 minutes without input, a video even longer.
+- **Then given as options, all settled:** as recommended for circles, order, a closed repository, target, routing, runs and sync. Not as meant: a break runs on as overdue with a `+` until any key in tmux, in place of a prompt (4); the first 5 minutes of an absence count, so nothing is back-dated (6); ssh is a window like any other, "Am I overthinking this?" (7). So the dwa inside another tmux goes (20, 22), and private use in the evening counts no more once a break has begun.
+- **For the experiment:** the free answers to cases 1 and 2 found a gap in a rule (when a day starts). With options and the recommended one first, the rest shows what Mateus prefers, not what they would have predicted.
+- **Results:** now in `model/model.medl` beside each rule; `answers.md` is gone (f52b5aa has it).
 
 ## Handover from the orchestrating session (2026-12-23)
 It has wrapped up; the redesign stays here, with Mateus. This file is the list from now on, no longer the copy in its scratchpad. What it passed on:

@@ -2,7 +2,7 @@
 
 dwa shows a person who works with several agents at once where their attention goes, when to rest, and which agent needs them.
 This page is all of it that they need to know: the words, the rules, and what they cannot see.
-Each rule has a case whose result is left open, to be predicted. What was meant is in `answers.md`.
+Each rule has a case with its result, which a test checks.
 
 ## Words
 [#words]
@@ -26,7 +26,7 @@ Each rule has a case whose result is left open, to be predicted. What was meant 
     45 minutes on the @clock, a setting. Shown `●` when full, a grey `●` from the half, `○` before.
 
 [:def [#break]] Break
-    Rest, meant to last 10 minutes, a setting. The @clock stands still.
+    Rest, meant to last 10 minutes, a setting, and overdue after that. The @clock stands still.
 
 [:def [#day]] Day
     From 4 in the morning, a setting, to the next. Each starts with no time.
@@ -45,71 +45,72 @@ Each rule has a case whose result is left open, to be predicted. What was meant 
 
 [:rule [#r-focus]]
     The time on the @clock goes to the @repository of the @window that has the @focus, whichever @agent works meanwhile. In another app, such as a browser, it still goes to the @window looked at last.
-    [:case] An agent works in `shop-api` for 20 minutes. You are in a shell in `notes` for 5 of them, then read in the browser for 15. Who gets how much?
+    [:case] An agent works in `shop-api` for 20 minutes. You are in a shell in `notes` for 5 of them, then read in the browser for 15: `notes` gets 20 minutes, `shop-api` none.
 
 [:rule [#r-start]]
     The first thing the person does in tmux on a @day starts the @clock: opening it, going to a @window or typing.
-    [:case] You sit down at 9:00, read what the agents did last night, and write the first prompt at 9:20. What does the clock say at 9:30?
+    [:case] You open tmux at 9:00, read, and write the first prompt at 9:20: at 9:30 the clock says 30.
 
 [:rule [#r-circle]]
     A @circle fills however its time is split. The @day has the circles of all its time, a @repository those of its own.
-    [:case] 30 minutes in `shop-api`, then 30 in `shop-web`. Which circles do the day and each repository show?
+    [:case] 30 minutes in `shop-api`, then 30 in `shop-web`: the day shows `●○`, each repository a grey `●`, and the break came 15 minutes into `shop-web`.
 
 [:rule [#r-break]]
-    A full @circle starts a @break, and so does Space. The @clock then goes on where it stood, however long the @break was.
-    [:case] You press Space at minute 40 and have lunch for an hour. How long after lunch does the next break start by itself?
+    A full @circle starts a @break, and so does Space. After it the @clock goes on where it stood, however long the @break was.
+    [:case] You press Space at minute 40 and have lunch for an hour: the next break starts by itself 5 minutes after it.
 
 [:rule [#r-break-end]]
-    Space ends a @break. Once it has lasted as long as meant, the next prompt does so too.
-    [:case] A break starts at 10:00. You hide its screen and write a prompt at 10:05 and another at 10:20. When does the clock run again?
+    Space ends a @break. Once it is overdue, which is shown with a `+`, any key in tmux ends it too; other apps do not.
+    [:case] A break starts at 10:00. You type in tmux at 10:05, watch a film from 10:10, and type in tmux at 12:00: the clock runs from 12:00.
 
 [:rule [#r-away]]
-    Without any input to the machine for 5 minutes the @clock stands still, counted from the last input, and the next input starts it again. A locked screen or sleep stops it at once. While an app keeps the display on, as for a video, no input is needed.
-    [:case] At minute 20 you read on paper for 4 minutes, scroll, and then leave for half an hour without locking. What does the clock say when you are back?
+    After 5 minutes without any input to the machine the @clock stands still, and the next input starts it again. A locked screen or sleep stops it at once. While an app keeps the display on, as for a video, no input is needed.
+    [:case] At minute 20 you read on paper for 4 minutes, scroll, and leave for half an hour without locking: the clock says 29 when you are back.
 
 [:rule [#r-one-clock]]
-    There is one @clock, on the machine whose keyboard the person uses. A dwa seen inside another tmux, as over ssh, only tells it the @repository.
-    [:case] You are in an ssh window for 15 minutes, in `shop-web` on the server, where a tmux with dwa runs. Which sidebar shows the clock, and who gets the time?
+    Of machines that sync, the one used last has the @clock. A @window with ssh is a @window like any other.
+    [:case] You type ssh in a shell in `shop-web` and work on the server for 15 minutes: `shop-web` gets them, whatever is done there.
 
 [:rule [#r-hidden]]
     Hiding the @sidebar changes only what is seen: the @clock and the @break|pl go on. Without tmux nothing counts.
-    [:case] You hide the sidebar at minute 10, work on for half an hour, and show it again. What does the clock say?
+    [:case] You hide the sidebar at minute 10, work on for half an hour, and show it again: the clock says 40.
 
 ## The sidebar
 [#rules-sidebar]
 
 [:rule [#r-windows]]
     The @sidebar lists every @window of its tmux session, with its number, in their order, but those of one @repository together where the first of them is. Of other tmux sessions and synced machines it lists only the @agent|pl, and where they are.
-    [:case] Windows: 0 `shop-api`, 1 `shop-web`, 2 `notes`, 3 `shop-api`. In which order are they listed?
+    [:case] Windows 0 `shop-api`, 1 `shop-web`, 2 `notes`, 3 `shop-api` are listed as 0, 3, 1, 2.
 
 [:rule [#r-close]]
-    An @agent leaves the @sidebar when it closes; its time stays with its @repository. `x` closes one, and asks for a second `x` while it is busy; it closes nothing else.
-    [:case] The only agent of `handbook` closes after 50 minutes of focus, and its shell stays open. What does the sidebar still show of `handbook`? And when you close the shell too?
+    An @agent leaves the @sidebar when it closes, and a @repository with its last @window; the time stays in that of the @day. `x` closes an @agent, a busy one only at the second `x`, and nothing else.
+    [:case] The only agent of `handbook` closes after 50 minutes of focus: `handbook` keeps its circles and a grey line for the shell, until that is closed too.
 
 [:rule [#r-target]]
     A @target reached is said and stops nothing.
-    [:case] The target is 8. You fill the 8th circle and go on after the break. What happens at the 9th?
+    [:case] The target is 8: the day is done with the 8th circle, and the 9th fills, shows 9/8 and starts a break like any other.
 
 ## The agents
 [#rules-agents]
 
 [:rule [#r-route]]
-    An @agent that gives work away asks dwa first, which says whether to, and to which model, by the kind of the work, what similar @run|pl came to, and what is left of each quota. An @agent started without asking is refused.
-    [:case] The last ten fixes of one sort were all fine at the first try. What changes for the next one?
+    An @agent that gives work away asks dwa first, which says whether to, and to which model, by the kind of the work, what similar @run|pl came to, and what is left of each quota. An @agent started without asking is refused. After ten good results in a row the next is a model cheaper, after a bad one it goes back.
+    [:case] Ten tasks of one kind that Opus did were all fine: the next goes to Sonnet.
 
 [:rule [#r-runs]]
-    Every @run is recorded, with what came of it, which the @agent says, and is never removed. dwa asks the person for nothing: no goal, no result, no task.
-    [:case] You close an agent after it gave away three pieces of work. What is left of them, and what does dwa ask you?
+    Every @run is recorded, with what came of it as far as its @agent says, and is never removed. dwa asks the person for nothing: no goal, no result, no task.
+    [:case] You close an agent after it gave away three pieces of work and judged two: all three stay, one without an outcome, and dwa asks nothing.
 
 [:rule [#r-sync]]
     Machines that sync share all of it, over a private git repository, and lose nothing that either added. Where both changed the same thing, the machine that syncs keeps its own.
-    [:case] The laptop is offline all morning while you work an hour on it, and half an hour on the desktop. What does the day say once both have synced?
+    [:case] The laptop is offline all morning while you work an hour on it, and half an hour on the desktop: once both have synced, the day says 1h30 on both.
 
 ## What you cannot see
 [#unseen]
 
 - **Stored:** the times each window had the focus, the sessions of the agents, breaks and away times, and the runs with model, tokens and outcome. Of what you write only the latest prompt to an agy, on this machine and while it runs, to notice a new one.
-- **Can be lost:** what is typed at the moment a break starts. The time spent in a tmux without dwa from which a server is reached.
-- **Off by a little:** a `cd`, a moved window or a change over ssh shows after about 4 seconds; another machine, after about a minute.
-- **Not tried yet:** real ssh, a real sleep of the machine, `x` on a real Claude Code or agy.
+- **Can be lost:** what is typed at the moment a break starts.
+- **Not known:** what agents on a server do that is reached over ssh.
+- **Off by a little:** a `cd` or a moved window shows after about 4 seconds; another machine, after about a minute.
+- **Not tried yet:** a real sleep of the machine, `x` on a real Claude Code or agy.
 - **Only on macOS:** noticing that you are away. In psmux on Windows the sidebar draws nothing.
