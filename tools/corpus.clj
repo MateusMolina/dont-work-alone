@@ -2,6 +2,8 @@
   "The conformance corpus runner: runs every case of test/corpus/**/cases.edn against the
   `dwa` command (DWA_BIN, else target/debug/dwa).
 
+  No case reaches the programs dwa asks about the person's own quota (`agy`): they are off PATH.
+
   A case file holds
     {:repos {\"notes\" {:origin \"https://github.com/alice/notes.git\"}  ; a git repository (branch: main, or :branch / :detached)
              \"bare\"  {}                                            ; one without a remote
@@ -19,6 +21,11 @@
     :env    more environment, such as {\"DWA_NOW\" \"garbage\"}; what an agent or a multiplexer
             sets in its own (`outer` below) is never passed on
     :stdin  what it reads on standard input: a string, or a map, given as JSON (default: nothing)
+    :files  files to write first: from a path below the case's root to what it holds; one that
+            starts with \"#!\" can be run, and `bin` is the first folder of PATH, so that
+            {\"bin/agy\" \"#!/bin/sh\\n...\"} stands in for a program
+    :keep   names for what its standard output holds, each with a regular expression whose
+            group is it: {\"id\" \"run (\\\\w+)\"}; the following steps have it for {id}, in any string
     :home   which state: a name, `main` unless given (each name is its own folder)
     :exit   :ok (default) or :fail (any non-zero status)
     :json   the exact JSON its standard output must hold
@@ -43,6 +50,14 @@
 (def ^:private outer
   "Variables of the environment the runner itself may run in, which would change what dwa does."
   ["TMUX" "TMUX_PANE" "CLAUDE_CODE_SESSION_ID" "CLAUDE_CODE_ENTRYPOINT"])
+
+(defn- path-without
+  "PATH without the folders that hold `program`, and with `first` before them."
+  [program first]
+  (->> (str/split (or (System/getenv "PATH") "") (re-pattern (java.util.regex.Pattern/quote fs/path-separator)))
+       (remove #(or (str/blank? %) (fs/exists? (fs/path % program)) (fs/exists? (fs/path % (str program ".exe")))))
+       (cons (str first))
+       (str/join fs/path-separator)))
 
 (defn sh
   "Runs `cmd` (a vector) in `dir` with `env` added and `stdin` (a string or nil) on its
@@ -94,6 +109,16 @@
        v))
    x))
 
+(defn- expand-kept [kept x]
+  (walk/postwalk (fn [v] (if (string? v) (reduce (fn [s [k t]] (str/replace s (str "{" k "}") t)) v kept) v)) x))
+
+(defn- write-files [root files]
+  (doseq [[rel text] files
+          :let [f (fs/path root rel)]]
+    (fs/create-dirs (fs/parent f))
+    (spit (str f) text)
+    (when (str/starts-with? text "#!") (.setExecutable (fs/file f) true))))
+
 (defn- contains-json? [actual expected]
   (cond
     (and (map? expected) (map? actual))
@@ -126,13 +151,15 @@
   (let [root (fs/real-path (fs/create-temp-dir {:prefix "dwa-corpus-"}))]
     (try
       (make-folders root repos)
-      (loop [[step & more] steps, i 1, at nil, fails []]
+      (loop [[step & more] steps, i 1, at nil, kept {}, fails []]
         (if-not step
           fails
-          (let [step (expand-root root step)
+          (let [step (expand-kept kept (expand-root root step))
+                _ (write-files root (:files step))
                 at (or (:at step) at)
                 home (str (fs/path root (str "home-" (or (:home step) "main"))))
                 env (merge {"DWA_HOME" home
+                            "PATH" (path-without "agy" (fs/path root "bin"))
                             "GIT_CEILING_DIRECTORIES" (str root)}
                            (when at {"DWA_NOW" at})
                            (:env step))
@@ -140,8 +167,9 @@
                       (do (fs/move (fs/path root from) (fs/path root to)) {:exit 0 :out "" :err ""})
                       (sh (fs/path root (or (:in step) "_")) env (into [(bin)] (:run step))
                           (let [in (:stdin step)] (if (map? in) (json/generate-string in) in))))
-                errs (check-step step res)]
-            (recur more (inc i) at
+                found (for [[k re] (:keep step)] [k (second (re-find (re-pattern re) (:out res)))])
+                errs (into (check-step step res) (for [[k v] found :when (nil? v)] (str "nothing to keep as " k ": " (str/trim (:out res)))))]
+            (recur more (inc i) at (into kept (filter second) found)
                    (into fails (map #(str group "/" name " step " i " (dwa " (str/join " " (:run step)) "): " %) errs))))))
       (finally (fs/delete-tree root {:force true})))))
 
