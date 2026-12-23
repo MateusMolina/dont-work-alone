@@ -277,7 +277,7 @@ fn quota(now: i64) -> Quota {
 /// @route/brief-advice
 const BRIEF: &str = "brief: say what to do and why, by reference or excerpt; the files to touch, and where; the check that tells done from not;
        and to report in under 200 words. A computation of more than a few minutes is to be handed back as a command to run.";
-const BRIEF_AGY: &str = "       agy refuses a folder it was never trusted in, such as a new worktree;\n       it has failed when its `response` is empty or it lists `denied_actions`, whatever its `status` says.";
+const BRIEF_AGY: &str = "       agy has failed when its `response` is empty or it lists `denied_actions`, whatever its `status` says.";
 
 pub struct Task {
     pub answer: Option<String>,

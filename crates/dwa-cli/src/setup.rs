@@ -412,9 +412,9 @@ fn check() -> Result<()> {
 /// @setup/setup-remove
 fn remove() -> Result<()> {
     let mut failed = false;
-    let mut of = |kind: &str, done: Result<Option<PathBuf>>| match done {
-        Ok(Some(at)) => println!("{kind}: removed from {}", at.display()),
-        Ok(None) => println!("{kind}: not connected"),
+    let mut of = |kind: &str, done: Result<Vec<PathBuf>>| match done {
+        Ok(from) if from.is_empty() => println!("{kind}: not connected"),
+        Ok(from) => from.iter().for_each(|at| println!("{kind}: removed from {}", at.display())),
         Err(e) => {
             failed = true;
             eprintln!("{kind}: {e:#}");
@@ -428,13 +428,13 @@ fn remove() -> Result<()> {
     Ok(())
 }
 
-fn remove_claude() -> Result<Option<PathBuf>> {
-    let Some(dir) = claude_dir() else { return Ok(None) };
+fn remove_claude() -> Result<Vec<PathBuf>> {
+    let Some(dir) = claude_dir() else { return Ok(Vec::new()) };
     let folder = dir.join("skills").join(NAME);
     let files = claude_files(&dir, "")?;
     let plugin: Option<Value> = read(&files[0].0)?.and_then(|t| serde_json::from_str(&t).ok());
     if plugin.is_none_or(|p| p["name"] != NAME) {
-        return Ok(None);
+        return Ok(Vec::new());
     }
     for (f, _) in &files {
         match std::fs::remove_file(f) {
@@ -445,26 +445,24 @@ fn remove_claude() -> Result<Option<PathBuf>> {
         let _ = f.parent().map(std::fs::remove_dir);
     }
     let _ = std::fs::remove_dir(&folder);
-    Ok(Some(folder))
+    Ok(vec![folder])
 }
 
-fn remove_agy() -> Result<Option<PathBuf>> {
-    let Some(hooks_file) = agy_dir().map(|d| d.join("hooks.json")) else { return Ok(None) };
+fn remove_agy() -> Result<Vec<PathBuf>> {
+    let Some(hooks_file) = agy_dir().map(|d| d.join("hooks.json")) else { return Ok(Vec::new()) };
     let hooks_held = Entries::read(&hooks_file)?;
     let settings_file = agy_settings_file().context("no home folder")?;
     let settings_held = Entries::read(&settings_file)?;
-    let had_hooks = hooks_held.ours(NAME).is_some();
-    let had_title = settings_held.ours(TITLE).is_some_and(runs_dwa_hook);
-    if !had_hooks && !had_title {
-        return Ok(None);
-    }
-    if had_hooks {
+    let mut from = Vec::new();
+    if hooks_held.ours(NAME).is_some() {
         write(&hooks_file, hooks_held.text(NAME, None)?.as_bytes())?;
+        from.push(hooks_file);
     }
-    if had_title {
+    if settings_held.ours(TITLE).is_some_and(runs_dwa_hook) {
         write(&settings_file, settings_held.text(TITLE, None)?.as_bytes())?;
+        from.push(settings_file);
     }
-    Ok(Some(if had_hooks { hooks_file } else { settings_file }))
+    Ok(from)
 }
 
 #[cfg(test)]
