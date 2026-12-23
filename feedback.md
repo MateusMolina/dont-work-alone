@@ -116,6 +116,13 @@ Known before, not collected here: the selection bar only while the sidebar is ac
 - **Prototype:** a9cb3fe: the name of the repository once, its sessions below it, a line only between repositories. A session goes by the title of its pane, without one by its branch. Repositories, and the sessions in each, in the order they started; outside a repository the folder groups. Checked in a copy of the mock with a worktree; not yet judged by Mateus.
 - **For the specification:** the repository (project) of a session stays, though domains and the project commands go (5).
 
+## 17. The circles belong to the repository
+- **Said:** "how does grouping track time?", and "yes" to the proposal below.
+- **Found:** it did not: time is recorded per session, so two sessions of 30 min showed two half circles, and the time of a closed session was in no group.
+- **Settled:** the circles stand beside the name of the repository, for all its focus today, closed sessions included; a session has none of its own, only its time while it has the focus. It replaces the circles per session (10, 14). Time is still recorded per session.
+- **Prototype:** 16e608a; checked in a copy of the mock. Not yet judged by Mateus.
+- **Follows:** a repository whose sessions are all closed does not show, though its time is in the day's total. A session open but never looked at for a minute adds nothing visible.
+
 ## Handover from the orchestrating session (2026-12-23)
 It has wrapped up; the redesign stays here, with Mateus. This file is the list from now on, no longer the copy in its scratchpad. What it passed on:
 - `main` is at ac3817c (part 4, agy waiting, git access in worktrees); `ui/feedback` started from 740f0c7 and lacks it. Merged on 2026-12-23, with Mateus's yes.
@@ -125,4 +132,4 @@ It has wrapped up; the redesign stays here, with Mateus. This file is the list f
 - In psmux on Windows the sidebar draws nothing and squeezes the shell. Turning it off there was proposed to Mateus, not answered.
 
 ## Tooling
-`mock.sh reload` puts the program built last into the open mock, windows and data kept.
+`mock.sh reload` puts the program built last into the open mock, windows and data kept. `mock.sh group` adds a second session in shop-api, in a worktree; a fresh mock has it.
