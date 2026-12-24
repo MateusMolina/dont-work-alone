@@ -40,6 +40,7 @@ pub enum SidebarCmd {
     Run,
     /// Put it where it is missing, and take it away where it must not be
     Place,
+    Quit,
     /// Show it, as thin as it was made
     Auto,
     /// The screen of a break
@@ -59,6 +60,7 @@ pub fn command(what: SidebarCmd) -> Result<()> {
     match what {
         SidebarCmd::Run => run(),
         SidebarCmd::Place => drop(tmux::place()),
+        SidebarCmd::Quit => drop(tmux::quit()),
         SidebarCmd::Auto => drop(tmux::show(true)),
         SidebarCmd::Break => return splash::run(),
         SidebarCmd::Stats => return stats::run(),
@@ -348,6 +350,12 @@ impl Pane {
                     // The next time this window is looked at, its own pane is the active one.
                     Ok(_) => tmux::leave(&me()),
                     Err(e) => self.app.say(format!("{e:#}"), true),
+                }
+            }
+            // Not by this process, which ends with its pane.
+            Then::Quit => {
+                if let Err(e) = tmux::have_run("quit") {
+                    self.app.say(format!("{e:#}"), true);
                 }
             }
             // Thin, the person is back at work; wide, they came for something.

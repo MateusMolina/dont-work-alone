@@ -12,7 +12,7 @@ use crate::sync::Live;
 use crate::{notify, paths, programs, update, Svc};
 use anyhow::Result;
 use dwa_core::model::{AgentState, Home};
-use dwa_core::service::Looks;
+use dwa_core::service::{Looks, Report};
 use dwa_core::time::Ts;
 use std::collections::HashMap;
 use std::path::Path;
@@ -39,6 +39,8 @@ struct Tracker {
     /// When they were last asked for anew: a folder may become a repository, or move to another.
     placed: Instant,
     keys: Keys,
+    /// The agents in the panes of this server, which end with it.
+    marks: Vec<String>,
 }
 
 /// When something was last typed. tmux takes that a terminal gains or loses the focus for
@@ -81,7 +83,7 @@ fn has_clock(file: &Path, me: &str, active: Option<Ts>, alive: impl Fn(&str) -> 
 
 /// Starts it, when none runs for this tmux server.
 pub fn tend() {
-    if lock().is_some() {
+    if !tmux::off() && lock().is_some() {
         let _ = tmux::have_run("track");
     }
 }
@@ -117,6 +119,13 @@ pub fn run() {
                 if tracker.is_none() {
                     tracker = Tracker::open().ok();
                 }
+                // r-quit
+                if tmux::off() {
+                    if let Some(t) = &mut tracker {
+                        let _ = t.end();
+                    }
+                    return;
+                }
                 if let Some(t) = &mut tracker {
                     // Whatever failed, the next turn begins with the state as it is.
                     if t.turn(s).is_err() {
@@ -129,6 +138,7 @@ pub fn run() {
         // r-leave: the tmux server ended.
         if gone == 3 {
             if let Some(t) = &mut tracker {
+                let _ = t.close_all();
                 let _ = t.end();
             }
         }
@@ -141,11 +151,12 @@ pub fn run() {
 
 impl Tracker {
     fn open() -> Result<Tracker> {
-        Ok(Tracker { svc: programs::open()?, machine: crate::sync::machine(), away: Watch::default(), sync: None, splash: (None, Vec::new()), looked: None, places: HashMap::new(), placed: Instant::now(), keys: Keys::default() })
+        Ok(Tracker { svc: programs::open()?, machine: crate::sync::machine(), away: Watch::default(), sync: None, splash: (None, Vec::new()), looked: None, places: HashMap::new(), placed: Instant::now(), keys: Keys::default(), marks: Vec::new() })
     }
 
     fn turn(&mut self, s: Snapshot) -> Result<()> {
         programs::close_ended(&self.svc, true)?;
+        self.marks = s.panes.iter().filter(|p| !p.mark.is_empty()).map(|p| p.mark.clone()).collect();
         let looks = self.looks(&s)?;
         let rested = self.svc.status()?.rest.is_some();
         let alive = |server: &str| tmux::dir().is_ok_and(|d| lock::try_exclusive(&d.join(server)).is_none());
@@ -172,6 +183,16 @@ impl Tracker {
             notice::add(&said);
         }
         self.icons(&s)
+    }
+
+    /// The agents ended with the panes they were in, whether they could still say so or not.
+    fn close_all(&self) -> Result<()> {
+        for id in &self.marks {
+            if let Some(a) = self.svc.agent(id)?.filter(|a| a.state != AgentState::Closed) {
+                self.svc.report(Report { agent: &a.id, kind: &a.kind, state: AgentState::Closed, open: None })?;
+            }
+        }
+        Ok(())
     }
 
     /// Stops the clock, unless another tmux server has it, and sends what is left.

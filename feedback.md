@@ -8,7 +8,7 @@ Mock: `mock/mock.sh`, the real dwa with made-up data in `~/.cache/dwa-thin`, on 
 - **Found, counting that may be unwanted:** with a terminal still on tmux, any use of the machine counts, a film too (r-focus, r-away). It ends with the circle, whose break only a key in tmux ends: at most 45 minutes.
 - **Prototype:** f2c0be8: the counter outlives tmux by about 3 s, stops the clock and sends what is left; the same on detaching. Checked by the agent with a local sync repository: both ends of time arrive there. Not yet judged by the user.
 - **Rule proposed (r-leave):** The clock stops when no terminal shows tmux any more: detached, closed or ended. What is left to sync goes out then.
-- **Settled:** not yet
+- **Settled ("makes sense"):** the clock stops and the rest is sent on leaving. Counting up to the end of the circle while tmux stays open is fine.
 - **Open:** whether unwanted time in other apps needs more than Space or detaching. While detached nothing syncs by itself: what agents do then goes out at the next attach. Not tried: offline at that moment, shutting the machine down, closing a real terminal window. Whether a real agent says that it closes when tmux is killed. No tests yet.
 
 ## 2. dwa starts with tmux
@@ -17,13 +17,24 @@ Mock: `mock/mock.sh`, the real dwa with made-up data in `~/.cache/dwa-thin`, on 
 - **Prototype:** f2c0be8: that line in the configuration of the mock; `mock.sh new` opens a tmux without any agent. Checked by the agent.
 - **Rule proposed (r-start, extended):** dwa starts with tmux, agent or not.
 - **Replaces:** "dwa changes no file of tmux" (page, What you cannot see; README).
-- **Settled:** not yet
+- **Settled ("yes"):** and the line goes into the dotfiles of the user too (chezmoi, `dot_config/tmux/tmux.conf`). `dwa setup` must leave a configuration alone that has the line already.
 - **Open:** `dwa setup` would write the line (asking, as for the rest), and `--remove` take it away. Not built. Which file, when there are two.
 
 ## 3. Thin, not hidden; `a`
 - **Said:** "Hiding the side bar should just make it really thin (it is never really hidden and is still being able to be focused with Prefix a. Also why not use a as shortcut for hiding?"
-- **Prototype:** f2c0be8: 3 columns: the minutes in the circle, the full circles, each window by number with the icon of its agent. `a` in the sidebar makes it thin or wide, so prefix a, a. `q` is gone. Checked by the agent; not yet judged by the user.
+- **Prototype:** f2c0be8: 3 columns: the minutes in the circle, the full circles, each window by number with the icon of its agent. `a` in the sidebar makes it thin or wide, so prefix a, a. `q` is gone (until 4). Checked by the agent; not yet judged by the user.
 - **Chosen by the agent:** thin, `a` goes back to the pane; wide, it stays in the sidebar. `?` and `t` make it wide, as they need room. What a key says shows in the status line of tmux. A window under 100 columns, which had no sidebar, has the thin one. `dwa` alone does the same as `a`. The icons in the names of windows stay.
 - **Rule proposed (r-hidden, replaced):** `a` in the sidebar makes it thin, and wide again. It is always there, and the clock goes on.
-- **Settled:** not yet
-- **Open:** thin is forgotten when tmux ends. In a window under 100 columns `a`, `?` and `t` cannot widen it. News of the sync show only when wide. No way left to take the sidebar out of a running tmux. No tests of the drawing; README not changed.
+- **Settled ("Lgtm!"):** as in the mock.
+- **Open:** thin is forgotten when tmux ends. In a window under 100 columns `a`, `?` and `t` cannot widen it. News of the sync show only when wide. Taking it out of a running tmux: see 4. No tests of the drawing; README not changed.
+
+## 4. `q` quits
+- **Said:** "Also we can quit with q, isnt it?"
+- **Prototype:** `q` in the sidebar takes dwa out of this tmux server: no pane, hook, key or icon, the clock stops, what is left is sent, the counter ends. `dwa` brings it back, and so does a new tmux. An agent that opens, or the configuration loaded again, does not. Checked by the agent; not yet judged by the user.
+- **Rule proposed (r-quit):** `q` quits: nothing counts and nothing shows until `dwa`, or the next start of tmux.
+- **Open:** agents still ask dwa for a route while it is off. No tests.
+
+## 5. Other edge cases
+- **Said:** "Any other edge cases we can consider."
+- **Built in the mock, checked:** when tmux ends, the agents in its panes are recorded as closed. Offline when leaving: the change goes out at the next start.
+- **Proposed, not answered:** (a) ssh: with the line in the dotfiles dwa starts on every machine, so over ssh two of them count the same person and may take the clock from each other; a tmux reached over ssh should show and not count. Not tried. (b) sync goes on while tmux runs detached, so that another machine sees an agent that waits. (c) thin is remembered after tmux ends.

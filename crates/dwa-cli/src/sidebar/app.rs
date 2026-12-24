@@ -25,6 +25,7 @@ pub enum Then {
     /// End an agent.
     Close(String),
     Leave,
+    Quit,
     /// Make the sidebar thin, or wide again
     Thin,
     Stats,
@@ -174,6 +175,7 @@ impl App {
         let sure = self.sure.take();
         match code {
             KeyCode::Esc => return Then::Leave,
+            KeyCode::Char('q') => return Then::Quit,
             KeyCode::Char('a') => return Then::Thin,
             KeyCode::Down => self.step(1),
             KeyCode::Up => self.step(-1),

@@ -25,7 +25,7 @@ pub const WIDTH: u16 = 30;
 pub const THIN: u16 = 3;
 const NARROWEST: u16 = 100;
 
-/// An option of the server, `shown` or `thin`; none before the sidebar came.
+/// An option of the server, `shown`, `thin`, or `off` once the person quit; none before it came.
 const STATE: &str = "@dwa-sidebar";
 /// On its panes: that they are its, the layout of the window before it and right after, the
 /// last layout tried to give it its width, and how many other panes the window had.
@@ -34,6 +34,7 @@ const BEFORE: &str = "@dwa-sidebar-before";
 const AFTER: &str = "@dwa-sidebar-after";
 const TRIED: &str = "@dwa-sidebar-tried";
 const OTHERS: &str = "@dwa-sidebar-others";
+const OFF: &str = "off";
 /// On the panes of agents: the icon the name of their window shows.
 const ICON: &str = "@dwa-sidebar-icon";
 
@@ -199,13 +200,22 @@ fn state() -> Result<String> {
 }
 
 pub fn started() -> Result<bool> {
-    Ok(!state()?.is_empty())
+    Ok(!matches!(state()?.as_str(), "" | OFF))
+}
+
+/// Whether the person quit it on this tmux server.
+pub fn off() -> bool {
+    state().is_ok_and(|s| s == OFF)
 }
 
 /// Shows the sidebar; with `auto`, as thin as the person has made it.
 pub fn show(auto: bool) -> Result<()> {
     let _lock = locked()?;
-    let thin = auto && state()? == "thin";
+    let state = state()?;
+    if auto && state == OFF {
+        return Ok(());
+    }
+    let thin = auto && state == "thin";
     tmux(&["set-option", "-s", STATE, if thin { "thin" } else { "shown" }])?;
     let place = run_shell(&command("place"));
     for hook in HOOKS {
@@ -229,6 +239,47 @@ pub fn toggle() -> Result<bool> {
     Ok(thin)
 }
 
+/// Quits on this tmux server: leaves nothing of it there but that it is off, until `dwa` or a new
+/// server. What counts sees it, stops the clock and ends (r-quit). A window that is zoomed keeps
+/// its pane until it is no longer: the pane sees to that itself.
+pub fn quit() -> Result<()> {
+    let _lock = locked()?;
+    tmux(&["set-option", "-s", STATE, OFF])?;
+    // tmux lists the hooks of windows apart.
+    for scope in ["-g", "-gw"] {
+        for hook in our_hooks(&tmux(&["show-hooks", scope])?) {
+            tmux(&["set-hook", "-gu", &hook])?;
+        }
+    }
+    edit_formats(without_token)?;
+    if is_ours(&bound()?) {
+        tmux(&["unbind-key", "-T", "prefix", KEY])?;
+    }
+    tmux(&["set-option", "-su", BOUND])?;
+    for p in snapshot()?.panes.iter().filter(|p| !p.icon.is_empty()) {
+        set_icon(&p.id, "");
+    }
+    remove_all()?;
+    nudge();
+    message("dwa is off, and the clock stands still: `dwa` brings it back");
+    Ok(())
+}
+
+fn remove_all() -> Result<()> {
+    for w in windows()?.iter().filter(|w| !w.zoomed) {
+        for b in w.panes.iter().filter(|p| p.sidebar) {
+            let _ = remove(w, b);
+        }
+    }
+    Ok(())
+}
+
+/// Our hooks among those `show-hooks` prints.
+fn our_hooks(listed: &str) -> Vec<String> {
+    let ours = |(name, command): &(&str, &str)| name.ends_with(INDEX) && command.contains("sidebar place");
+    listed.lines().filter_map(|l| l.split_once(' ')).filter(ours).map(|(name, _)| name.to_string()).collect()
+}
+
 /// Says something on the terminals, where the pane is too thin for it.
 pub fn message(what: &str) {
     let _ = tmux(&["display-message", "-d", "4000", &what.replace('#', "##")]);
@@ -238,7 +289,9 @@ pub fn message(what: &str) {
 pub fn place() -> Result<()> {
     let _lock = locked()?;
     let state = state()?;
-    if !state.is_empty() {
+    if state == OFF {
+        remove_all()?;
+    } else if !state.is_empty() {
         place_all(state == "thin")?;
     }
     nudge();

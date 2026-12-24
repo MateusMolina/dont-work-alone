@@ -21,7 +21,7 @@ const SELECTED: Color = Color::Indexed(236);
 const WARN: Style = Style::new().fg(Color::Black).bg(Color::Yellow).add_modifier(Modifier::BOLD);
 const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
-const KEYS: [(&str, &str); 10] = [
+const KEYS: [(&str, &str); 11] = [
     ("↑ ↓", "move the bar"),
     ("Enter", "go to that window"),
     ("x", "close that agent"),
@@ -31,6 +31,7 @@ const KEYS: [(&str, &str); 10] = [
     ("t", "today's target"),
     ("Esc", "back to your pane"),
     ("a", "thin, or wide"),
+    ("q", "quit; dwa starts it"),
     ("?", "these keys"),
 ];
 
