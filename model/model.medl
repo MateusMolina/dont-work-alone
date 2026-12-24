@@ -95,9 +95,9 @@ Each rule has a case with its result, which a test checks.
     [:case] The agent in window 1 of `notes` gave work to three others, and you open a second one in window 2: `notes` shows 1, 2 and `+3 in the background`, until those finish.
 
 [:rule [#r-git]]
-    Below a @window stands where its folder is in git: `⌥` the branch, `↑` commits not pushed, `↓` those of the remote that are not here, and `/` its folder, if that is a worktree or the @repository is open in several. The symbols are magenta, but grey on the main branch, in the main folder, even with the remote. `g` hides it, and shows it again.
-    [:case] You commit twice in the worktree `api-login` on the branch `fix-login`, which was never pushed: it shows `⌥ fix-login ↑2` and below it `/ api-login`. A window on `main` with everything pushed shows `⌥ main`, all grey.
-    [:case] `alice/shop-web` is cloned in the folders `shop` and `web`, and `bob/shop-web` is another: the first two stand together under `alice/shop-web`, one with `/ shop` and one with `/ web`, and the third under `bob/shop-web`.
+    Below a @window stands where its folder is in git: `⌥` the branch, `↑` commits not pushed, `↓` those of the remote that are not here, and `□` its folder, if that is a worktree or the @repository is open in several. The symbols are magenta, but grey on the main branch, in the main folder, even with the remote. `g` hides it, and shows it again.
+    [:case] You commit twice in the worktree `api-login` on the branch `fix-login`, which was never pushed: it shows `⌥ fix-login ↑2` and below it `□ api-login`. A window on `main` with everything pushed shows `⌥ main`, all grey.
+    [:case] `alice/shop-web` is cloned in the folders `shop` and `web`, and `bob/shop-web` is another: the first two stand together under `alice/shop-web`, one with `□ shop` and one with `□ web`, and the third under `bob/shop-web`.
 
 [:rule [#r-close]]
     An @agent leaves the @sidebar when it closes, and a @repository with its last @window; the time stays in that of the @day. `x` closes an @agent, a busy one only at the second `x`, and nothing else.

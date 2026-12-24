@@ -51,7 +51,7 @@ pane to the left of every window at least 100 columns wide:
      48m today
  3   zsh                         a window without an agent
      ⌥ fix-parser ↑2             another branch, with 2 commits not pushed
-     / parser                    and the folder of its worktree
+     □ parser                    and the folder of its worktree
   ──────────────────────────
  notes  ●○
  2 ? Fix the links
@@ -71,7 +71,7 @@ show the same.
   A locked screen or sleep stops it at once. This is known on macOS only.
 - The git line is all grey on the main branch, in the main folder and even with the remote, and has magenta
   symbols otherwise: `⌥` the branch, `↑` commits not pushed, `↓` commits of the remote that are not here, as of the last
-  `git fetch` (dwa does not fetch), `/` the folder of a worktree, or of a repository open in several. Commits only: not changed files.
+  `git fetch` (dwa does not fetch), `□` the folder of a worktree, or of a repository open in several. Commits only: not changed files.
 - Hidden, it counts on. Without tmux nothing counts.
 
 The prefix key of tmux and `a` go to it from any pane, unless you use that key for something else.

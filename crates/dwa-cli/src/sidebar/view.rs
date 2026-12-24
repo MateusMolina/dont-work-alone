@@ -496,7 +496,7 @@ fn branch(c: &Checkout, folder: Option<&str>, width: usize) -> Vec<Vec<Span<'sta
     let name = cut(&c.branch, width.saturating_sub(2 + columns(&arrows)));
     let mut lines = vec![vec![sign("⌥ "), Span::styled(name, DIM), Span::raw(arrows)]];
     if let Some(folder) = folder {
-        lines.push(vec![sign("/ "), Span::styled(cut(folder, width.saturating_sub(2)), DIM)]);
+        lines.push(vec![sign("□ "), Span::styled(cut(folder, width.saturating_sub(2)), DIM)]);
     }
     lines
 }
@@ -712,7 +712,7 @@ mod tests {
         let titles = HashMap::from([("a", "Limits"), ("b", "Fix the login"), ("c", "Cart")]);
         let v = View { git: Some(git), titles, windows: &windows, ..view(&st) };
         let shown = [
-            " 0 ✓ Limits", "     ⌥ main", " 1 ✓ Fix the login", "     ⌥ fix-login ↑2", "     / api-login", " 2   zsh", "     ⌥ main ↑1", "   ✓ claude", "     ⌥ far-away", "     on desk",
+            " 0 ✓ Limits", "     ⌥ main", " 1 ✓ Fix the login", "     ⌥ fix-login ↑2", "     □ api-login", " 2   zsh", "     ⌥ main ↑1", "   ✓ claude", "     ⌥ far-away", "     on desk",
             RULE, " web", " 3 ✓ Cart", "     ⌥ feature/keep-t… ↑1 ↓3",
         ];
         assert_eq!(lines(&v, 24)[4..18], shown);
@@ -729,7 +729,7 @@ mod tests {
         let st = status(vec![], vec![]);
         let git = HashMap::from([("@0", &shop), ("@1", &web), ("@2", &bobs)]);
         let l = lines(&View { git: Some(git), windows: &windows, ..view(&st) }, 24);
-        let shown = [" alice/shop-web", " 0   zsh", "     ⌥ main", "     / shop", " 1   zsh", "     ⌥ main", "     / web", RULE, " bob/shop-web", " 2   zsh", "     ⌥ main", RULE, " notes"];
+        let shown = [" alice/shop-web", " 0   zsh", "     ⌥ main", "     □ shop", " 1   zsh", "     ⌥ main", "     □ web", RULE, " bob/shop-web", " 2   zsh", "     ⌥ main", RULE, " notes"];
         assert_eq!(l.iter().skip_while(|l| !l.contains("alice")).take(13).collect::<Vec<_>>(), shown.iter().collect::<Vec<_>>());
     }
 

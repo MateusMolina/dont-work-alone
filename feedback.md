@@ -95,3 +95,4 @@ Mock: `mock/mock.sh`, the real dwa with made-up data in `~/.cache/dwa-thin`, on 
 - **Said:** "I think the folder/worktree can be in a different line with a symbol on the left, as the branch"
 - **Found:** SF Mono, the font of Terminal, has of the likely symbols only `□` and `▸`; not `⌂`, `▤`, `◫`.
 - **Built:** `/ shop` below the branch, always. The symbol was chosen by the agent, not yet judged.
+- **Then said:** "or bring back the square, I think it was better." **Settled, built:** `□ shop`, on its own line.
