@@ -171,6 +171,22 @@ pub fn splash(client: &str) -> Result<()> {
     popup(&["-c", client, "-B", "-w", "100%", "-h", "100%", &command("break")])
 }
 
+/// Opens the screen of `q` on the terminal used last; `again` when the minutes asked for are over.
+pub fn goodbye(again: bool) -> Result<()> {
+    if off() {
+        return Ok(());
+    }
+    popup(&["-B", "-w", "100%", "-h", "100%", &command(if again { "bye --again" } else { "bye" })])
+}
+
+/// Presses `q` once more for the person, in 5 minutes. A shortcut: a second one is not told from the first.
+pub fn bye_later() -> Result<()> {
+    let secs = env_nonempty("DWA_MOCK_MORE").unwrap_or_else(|| "300".into());
+    tmux(&["run-shell", "-b", "-d", &secs, &command("goodbye --again").replace('#', "##")])?;
+    message("5 minutes more, then dwa asks again");
+    Ok(())
+}
+
 /// Opens the stats over the window this pane is in.
 pub fn stats() -> Result<()> {
     popup(&["-T", " stats ", "-w", "100", "-h", "85%", &command("stats")])

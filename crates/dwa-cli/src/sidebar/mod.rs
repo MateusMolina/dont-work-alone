@@ -3,6 +3,7 @@
 
 mod app;
 mod away;
+mod bye;
 mod git;
 mod layout;
 pub mod notice;
@@ -41,6 +42,16 @@ pub enum SidebarCmd {
     /// Put it where it is missing, and take it away where it must not be
     Place,
     Quit,
+    /// Open the screen of `q`
+    Goodbye {
+        #[arg(long)]
+        again: bool,
+    },
+    /// The screen of `q`
+    Bye {
+        #[arg(long)]
+        again: bool,
+    },
     /// Show it, as thin as it was made
     Auto,
     /// The screen of a break
@@ -61,6 +72,8 @@ pub fn command(what: SidebarCmd) -> Result<()> {
         SidebarCmd::Run => run(),
         SidebarCmd::Place => drop(tmux::place()),
         SidebarCmd::Quit => drop(tmux::quit()),
+        SidebarCmd::Goodbye { again } => drop(tmux::goodbye(again)),
+        SidebarCmd::Bye { again } => return bye::run(again),
         SidebarCmd::Auto => drop(tmux::show(true)),
         SidebarCmd::Break => return splash::run(),
         SidebarCmd::Stats => return stats::run(),
@@ -363,7 +376,7 @@ impl Pane {
             }
             // Not by this process, which ends with its pane.
             Then::Quit => {
-                if let Err(e) = tmux::have_run("quit") {
+                if let Err(e) = tmux::have_run("goodbye") {
                     self.app.say(format!("{e:#}"), true);
                 }
             }

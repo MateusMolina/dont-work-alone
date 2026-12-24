@@ -77,8 +77,18 @@ pub fn show(svc: &Svc, renewed: &str, terminal: &mut ratatui::DefaultTerminal) -
 /// `secs` as `mm:ss`, in large digits.
 fn large(secs: i64, over: bool) -> Vec<String> {
     let text = format!("{}{:02}:{:02}", if over { "+" } else { "" }, secs / 60, secs % 60);
+    glyphs(&text)
+}
+
+/// Digits, `+`, `:`, `h` and `m`, five lines high.
+pub fn glyphs(text: &str) -> Vec<String> {
     let row = |y: usize| {
-        let cell = |c: char| c.to_digit(10).map_or(if c == '+' { ["   ", " █ ", "███", " █ ", "   "][y] } else { [" ", "█", " ", "█", " "][y] }, |d| DIGITS[d as usize][y]);
+        let cell = |c: char| match c {
+            '+' => ["   ", " █ ", "███", " █ ", "   "][y],
+            'h' => ["█  ", "█  ", "███", "█ █", "█ █"][y],
+            'm' => ["     ", "     ", "█████", "█ █ █", "█ █ █"][y],
+            _ => c.to_digit(10).map_or([" ", "█", " ", "█", " "][y], |d| DIGITS[d as usize][y]),
+        };
         text.chars().map(cell).collect::<Vec<_>>().join(" ")
     };
     (0..5).map(row).collect()

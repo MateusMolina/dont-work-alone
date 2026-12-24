@@ -4,11 +4,12 @@
 #   mock.sh reload    put the latest build into the open mock
 #   mock.sh new       start tmux empty, as on a new day: one shell, no agent
 #   mock.sh names     add windows: shop-web cloned twice, and others of that name
+#   mock.sh calm      no agent waits for you;   mock.sh waits    one does
 #   mock.sh reset     start over;   mock.sh stop    close it
 # DWA_MOCK=<name> makes a second copy beside it.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd); repo=$(dirname "$here")
-name=${DWA_MOCK:-dwa-thin}
+name=${DWA_MOCK:-dwa-quit}
 root=${DWA_MOCK_ROOT:-$HOME/.cache/$name}
 export DWA="$root/bin/dwa" DWA_HOME="$root/home"
 export CLAUDE_CONFIG_DIR="$root/claude"
@@ -32,6 +33,7 @@ conf() {
 set -g default-terminal "tmux-256color"
 set -s focus-events on
 set -g status-right "MOCK"
+set-environment -g DWA_MOCK_MORE 20
 set-environment -g PATH "$root/bin:$PATH"
 run-shell -b '$DWA sidebar auto'
 C
@@ -75,7 +77,9 @@ case ${1:-open} in
              git -C "$d" -c user.name=Mock -c user.email=mock@example.com commit -q --allow-empty -m start; }
            t new-window -d -n "${d##*/}" -c "$d"
          done ;;
+  calm) "$DWA" agent working --id m2 ;;
+  waits) "$DWA" agent waiting --id m2 ;;
   reset) down; rm -rf "$root"; exec "$0" open ;;
   stop) down ;;
-  *) sed -n '2,9p' "$0"; exit 1 ;;
+  *) sed -n '2,10p' "$0"; exit 1 ;;
 esac
