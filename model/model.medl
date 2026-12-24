@@ -79,9 +79,9 @@ Each rule has a case with its result, which a test checks.
     [:case] At minute 30 you leave tmux open, watch a film for two hours in the browser and type in tmux: a break started at 35, your key ends it, and the day has no circle more.
 
 [:rule [#r-quit]]
-    `q` in the @sidebar quits in that tmux: there nothing shows and nothing counts until `dwa`, or until it starts anew. A screen shows the time of the @day, its @circle|pl and its @repository|pl, until a key. While an @agent on the machine waits for the person it asks first: `q` quits, `+` asks again in 5 minutes, Esc stays. Nothing else holds it up: not an @agent at work, not what git says.
-    [:case] You use one machine, press `q` at minute 10, work on for half an hour, open a new agent, and run `dwa`: the sidebar is back only then, and the clock says 10, as on every machine that syncs.
-    [:case] An agent in `shop-web` waits for you and one in `notes` works. You press `q`, then `+`, answer the first, and go on: 5 minutes later the screen comes by itself, dwa is off, and both agents work on.
+    `q` in the @sidebar quits in that tmux: there nothing shows and nothing counts until `dwa`, or until it starts anew. First a screen shows the time of the @day, its @circle|pl and its @repository|pl, and which @agent|pl on the machine wait for the person: only a second `q` quits, `+` brings the screen again in 5 minutes, and Esc stays.
+    [:case] You use one machine, press `q` twice at minute 10, work on for half an hour, open a new agent, and run `dwa`: the sidebar is back only then, and the clock says 10, as on every machine that syncs.
+    [:case] An agent in `shop-web` waits for you and one in `notes` works. You press `q`, then `+`, answer the first, and go on: 5 minutes later the screen comes by itself and names none. `q` quits, and both agents work on; Esc would have changed nothing.
 
 ## The sidebar
 [#rules-sidebar]
@@ -127,7 +127,7 @@ Each rule has a case with its result, which a test checks.
 [:rule [#r-sync]]
     Machines that sync share all of it, over a private git repository, as long as tmux runs, and lose nothing that either added. What could not be sent goes with the next start. Where both changed the same thing, that of the machine that syncs last holds on both. `↕` in the @sidebar, and on the screen of `q`, is grey when the last sync went well, white while one goes on, and yellow when it failed; `?` says when, or why.
     [:case] The laptop is offline all morning while you work an hour on it, and half an hour on the desktop: once both have synced, the day says 1h30 on both.
-    [:case] You press `q` with the network down: the screen says `not synced: offline`. With an expired login it says what git said.
+    [:case] You quit with the network down: the screen says `not synced: offline`. With an expired login it says what git said.
 
 ## What you cannot see
 [#unseen]

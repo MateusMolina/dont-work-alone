@@ -83,6 +83,14 @@ impl Server {
         all.lines().filter_map(|l| l.strip_prefix("1 ")).map(str::to_string).collect()
     }
 
+    /// `q` at the sidebar, and once more at its screen.
+    fn quit(&self) {
+        self.key("q");
+        self.until("the screen of q", || self.run(&self.outer(), &["capture-pane", "-p"]).contains("5 min more"));
+        assert!(!self.sidebar().is_empty(), "one q quits nothing");
+        self.run(&self.outer(), &["send-keys", "q"]);
+    }
+
     /// A key typed at the sidebar.
     fn key(&self, key: &str) {
         let all = self.tmux(&["list-panes", "-a", "-F", "#{@dwa-sidebar-pane} #{pane_id}"]);
@@ -196,6 +204,11 @@ fn r_quit_leaves_nothing_until_dwa() {
     s.attach();
     s.until("the clock runs", || s.runs());
     s.key("q");
+    s.until("the screen", || s.run(&s.outer(), &["capture-pane", "-p"]).contains("5 min more"));
+    s.run(&s.outer(), &["send-keys", "Escape"]);
+    s.until("Esc takes it back", || !s.run(&s.outer(), &["capture-pane", "-p"]).contains("5 min more"));
+    assert!(s.sidebar().len() == 1 && s.runs());
+    s.quit();
     s.until("no pane, and the clock stands still", || s.sidebar().is_empty() && !s.runs());
     assert!(!s.tmux(&["show-hooks", "-g"]).contains("dwa") && !s.tmux(&["show-hooks", "-gw"]).contains("dwa"));
     assert!(!s.tmux(&["list-keys"]).contains("dwa"));
@@ -208,7 +221,7 @@ fn r_quit_leaves_nothing_until_dwa() {
 }
 
 #[test]
-fn r_quit_asks_while_an_agent_waits() {
+fn r_quit_five_minutes_more_and_who_waits() {
     let Some(s) = Server::new("asks") else { return };
     s.start();
     s.until("the sidebar", || s.sidebar().len() == 1);
@@ -265,7 +278,7 @@ fn r_thin_stays_when_tmux_starts_anew() {
     s.key("a");
     s.until("thin", || s.sidebar() == ["3"]);
     assert!(s.runs(), "the clock goes on");
-    s.key("q");
+    s.quit();
     s.until("nothing", || s.sidebar().is_empty());
     s.inside(&[]);
     s.until("thin after quitting", || s.sidebar() == ["3"] && s.runs());

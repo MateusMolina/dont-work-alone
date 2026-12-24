@@ -94,9 +94,9 @@ There:
 | `Esc` | back to the pane you came from |
 | `a` | make it thin, or wide again |
 | `?` | the keys, and when it last synced, or why not |
-| `q` | the day on one screen, and quit |
+| `q` | the day on one screen; `q` again quits |
 
-While an agent waits for you, `q` asks first: `q` again quits, `+` asks again in 5 minutes, `Esc` stays.
+`q` first shows the day, and which agents wait for you: `q` again quits, `+` brings that screen again in 5 minutes, `Esc` stays.
 After `q` nothing of it is left on the tmux server, and nothing counts, until you run `dwa` or start tmux
 anew. If you load your tmux configuration again, it may drop what the sidebar set; the line of `dwa setup`
 in it sets it again.

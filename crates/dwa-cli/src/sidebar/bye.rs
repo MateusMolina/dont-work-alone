@@ -1,6 +1,6 @@
 //! What `q` shows: the day, counted up once more, and the agents that wait for the person.
-//! With none it quits at once, behind this screen; with one it asks first. Once dwa is off, the
-//! mark of the sync says whether the last one went well (r-quit, r-sync).
+//! Only a second `q` quits. Once dwa is off, the mark of the sync says whether the last one went
+//! well (r-quit, r-sync).
 
 use super::{splash, tmux, view};
 use crate::sync::seen::{self, Seen, Went};
@@ -83,7 +83,7 @@ fn read(svc: &Svc) -> Result<Bye> {
 }
 
 fn show(svc: &Svc, bye: &Bye, again: bool, terminal: &mut ratatui::DefaultTerminal) -> Result<End> {
-    let mut off = if bye.waiting.is_empty() { Some(quit()?) } else { None };
+    let mut off = None;
     let start = Instant::now();
     let (mut last, mut still) = (start, !again);
     let rests = || svc.status().is_ok_and(|st| st.rest.is_some());
@@ -176,7 +176,7 @@ fn draw(f: &mut Frame, bye: &Bye, asks: bool, sync: Option<&Seen>, risen: f64) {
     }
     lines.push(Line::raw(""));
 
-    if asks {
+    if asks && !bye.waiting.is_empty() {
         let n = bye.waiting.len();
         lines.push(Line::styled(if n == 1 { "An agent waits for you".into() } else { format!("{n} agents wait for you") }, Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD)));
         for a in bye.waiting.iter().take(NAMES) {
@@ -220,9 +220,9 @@ mod tests {
     use ratatui::backend::TestBackend;
     use ratatui::Terminal;
 
-    fn lines(bye: &Bye, sync: Option<&Seen>, risen: f64, height: u16) -> Vec<String> {
+    fn lines(bye: &Bye, asks: bool, sync: Option<&Seen>, risen: f64, height: u16) -> Vec<String> {
         let mut t = Terminal::new(TestBackend::new(100, height)).unwrap();
-        t.draw(|f| draw(f, bye, !bye.waiting.is_empty(), sync, risen)).unwrap();
+        t.draw(|f| draw(f, bye, asks, sync, risen)).unwrap();
         let b = t.backend().buffer();
         let line = |y| (0..100).map(|x| b[(x, y)].symbol()).collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ");
         (0..height).map(line).filter(|l| !l.is_empty()).collect()
@@ -243,18 +243,19 @@ mod tests {
     #[test]
     fn r_quit_shows_the_day_and_the_last_sync() {
         let well = Seen { went: Went::GoesOn, began: 0, well_at: 0, last: true };
-        let l = lines(&day(false), Some(&well), 1.0, 40);
+        let l = lines(&day(true), false, Some(&well), 1.0, 40);
         assert_eq!(l[0], "Thursday 24 December");
         assert_eq!(l[6..9], ["●●○ 2/3".to_string(), format!("api {} 1h00", "━".repeat(24)), format!("web {} 30m", "━".repeat(12))]);
         assert_eq!(l[9..], ["2 agents are at work, and go on", "↕ syncing", "dwa is off: `dwa` brings it back · any key"]);
-        assert_eq!(lines(&day(false), None, 0.0, 40)[6], "○○○ 0/3", "it counts up from nothing");
+        assert_eq!(lines(&day(false), true, None, 0.0, 40)[6], "○○○ 0/3", "it counts up from nothing");
     }
 
     #[test]
-    fn r_quit_asks_while_an_agent_waits() {
-        let l = lines(&day(true), None, 1.0, 40);
+    fn r_quit_asks_first_and_names_who_waits() {
+        assert_eq!(lines(&day(false), true, None, 1.0, 40)[9..], ["2 agents are at work, and go on", "q quit · + 5 min more · Esc stay"]);
+        let l = lines(&day(true), true, None, 1.0, 40);
         assert_eq!(l[9..11], ["An agent waits for you", "? web Choose a date picker"]);
         assert_eq!(l.last().unwrap(), "q quit · + 5 min more · Esc stay");
-        assert_eq!(lines(&day(true), None, 1.0, 8).last().unwrap(), "q quit · + 5 min more · Esc stay", "in a low terminal too");
+        assert_eq!(lines(&day(true), true, None, 1.0, 8).last().unwrap(), "q quit · + 5 min more · Esc stay", "in a low terminal too");
     }
 }
