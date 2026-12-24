@@ -102,3 +102,8 @@ Mock: `mock/mock.sh`, the real dwa with made-up data in `~/.cache/dwa-thin`, on 
 - **Not said, now said as the mock has it:** what a break looks like, one clock for several tmux servers, a break holds on all machines, `q` is for one tmux, the signs of the states, windows with several agents, grey and magenta, what a sync conflict ends in.
 - **Asked the user:** agents that wait in the background; whether a circle filled by a sync starts a break (it does in the mock).
 - **Left as settled:** back within the 10 minutes, Space ends the break; work only in another app after a break does not count; a repository that gets a remote is a new one.
+
+## 15. The two questions of 14
+- **Background. Said:** "if inputs are awaited from me, then yes it should be shown; otherwise, if the agent that delegated is the complete responsible for its lifecycle, then no." **Settled, built:** one that waits for the person has a line with `?` and no number; the others stay the number.
+- **Sync. Said:** "Isn't a circle just another way to say the time? I don't understand the issue." **Settled:** no rule of its own: the time of the day reached a full circle, so a break starts, wherever it was counted. As in the mock.
+- **Open:** Enter on such a line only says how to reach it (`claude agents`).

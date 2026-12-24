@@ -140,7 +140,7 @@ impl Row<'_> {
 /// last, but those of a repository together, where the first of them is.
 ///
 /// One of this `machine` that is in no window of tmux, such as a background session of Claude Code,
-/// has none: it is only counted, in `background`.
+/// has one only while it waits for the person; one that works is counted, in `background`.
 pub fn rows<'a>(st: &'a Status, windows: &'a [Window], machine: &str, others: Option<&HashMap<String, String>>) -> Vec<Row<'a>> {
     let mut all = Vec::new();
     for w in windows {
@@ -150,7 +150,7 @@ pub fn rows<'a>(st: &'a Status, windows: &'a [Window], machine: &str, others: Op
             all.push(Row::Plain(w));
         }
     }
-    all.extend(st.agents.iter().filter(|a| !hidden(a, windows, machine, others) && !windows.iter().any(|w| w.marks.contains(&a.id))).map(|a| Row::Agent(a, None)));
+    all.extend(st.agents.iter().filter(|a| (a.state == AgentState::Waiting || !hidden(a, windows, machine, others)) && !windows.iter().any(|w| w.marks.contains(&a.id))).map(|a| Row::Agent(a, None)));
     let mut groups: Vec<(Home, Vec<Row>)> = Vec::new();
     for r in all {
         let home = r.home();
@@ -672,14 +672,14 @@ mod tests {
     }
 
     #[test]
-    fn r_windows_those_in_no_window_are_only_counted() {
+    fn r_windows_those_in_no_window_are_counted_or_listed_when_they_wait() {
         let of = |id, state| agent(id, OWN, state);
-        let mut st = status(vec![], vec![of("a", AgentState::Done), of("b", AgentState::Working), of("c", AgentState::Done), of("d", AgentState::Done)]);
+        let mut st = status(vec![], vec![of("a", AgentState::Done), of("b", AgentState::Working), of("c", AgentState::Done), of("d", AgentState::Done), of("e", AgentState::Waiting)]);
         st.delegates = vec![at(OWN), at(OWN), at("x/web")];
         let windows = [window(0, OWN, &["a"])];
         let elsewhere = HashMap::from([("d".into(), "other:0".into())]);
-        assert_eq!(names(&rows(&st, &windows, "here", Some(&elsewhere))), ["a", "d"]);
-        assert_eq!(names(&rows(&st, &[], "another", None)).len(), 4, "of another machine nothing is known");
+        assert_eq!(names(&rows(&st, &windows, "here", Some(&elsewhere))), ["a", "d", "e"]);
+        assert_eq!(names(&rows(&st, &[], "another", None)).len(), 5, "of another machine nothing is known");
         let l = lines(&View { windows: &windows, elsewhere: Some(&elsewhere), ..view(&st) }, 24);
         assert!(l.contains(&"   +3 in the background".to_string()), "two given work, and b: {l:?}");
     }
