@@ -302,10 +302,19 @@ impl Syncer {
         self.sync_but(false)
     }
 
+    /// The one that sends what is left.
+    pub fn last_sync(&self) -> Result<Outcome> {
+        self.run(false, true)
+    }
+
     /// The same; with `states_wait` nothing is sent when only what the agents do changed.
     pub fn sync_but(&self, states_wait: bool) -> Result<Outcome> {
+        self.run(states_wait, false)
+    }
+
+    fn run(&self, states_wait: bool, last: bool) -> Result<Outcome> {
         let _op = lock::exclusive(&self.op_lock())?;
-        let began = super::seen::began(&self.mirror);
+        let began = super::seen::began(&self.mirror, last);
         let done = self.exchange(states_wait);
         let why = match &done {
             Ok(Outcome::Synced { .. }) => None,
@@ -313,7 +322,7 @@ impl Syncer {
             Ok(Outcome::Held { .. }) => Some("changes here are not sent".to_string()),
             Err(e) => Some(format!("{e:#}")),
         };
-        super::seen::ended(&self.mirror, began, why);
+        super::seen::ended(&self.mirror, began, last, why);
         done
     }
 

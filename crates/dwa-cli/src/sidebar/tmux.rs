@@ -41,7 +41,7 @@ const ICON: &str = "@dwa-sidebar-icon";
 /// On the server, while the prefix key and `KEY` lead to the sidebar.
 const BOUND: &str = "@dwa-sidebar-key";
 const KEY: &str = "a";
-/// On the server, while the person has 5 minutes more: which ones.
+/// On the server, while the screen of `q` is to come, now or in 5 minutes: which one.
 const MORE: &str = "@dwa-sidebar-more";
 /// The pane of the sidebar in the current window, or nothing.
 const HERE: &str = "#{P:#{?#{@dwa-sidebar-pane},#{pane_id},}}";
@@ -173,20 +173,39 @@ pub fn splash(client: &str) -> Result<()> {
     popup(&["-c", client, "-B", "-w", "100%", "-h", "100%", &command("break")])
 }
 
-/// Opens the screen of `q` on the terminal used last, and waits until it is closed; with
-/// `again`, only when those are still the minutes the person asked for. Where it cannot be shown,
-/// `q` just quits.
+/// Opens the screen of `q` on the terminal used last, and waits until it is closed. With `again`
+/// only when those are still the minutes the person asked for, and then until it could be shown:
+/// tmux shows one popup at a time, and none without a terminal. Without, `q` then just quits.
 pub fn goodbye(again: Option<String>) -> Result<()> {
-    if off() || again.is_some() && again != Some(tmux(&["show-options", "-sqv", MORE])?) {
-        return Ok(());
-    }
-    tmux(&["set-option", "-su", MORE])?;
+    let more = || tmux(&["show-options", "-sqv", MORE]);
+    let id = match &again {
+        Some(id) => id.clone(),
+        // One that failed halfway is finished.
+        None if off() => return quit(),
+        None => {
+            let id = crate::sync::seen::millis().to_string();
+            tmux(&["set-option", "-s", MORE, &id])?;
+            id
+        }
+    };
     let what = command(if again.is_some() { "bye --again" } else { "bye" });
-    let shown = std::process::Command::new("tmux").args(["display-popup", "-E", "-B", "-w", "100%", "-h", "100%", &what]).output()?.status.success();
-    if !shown && again.is_none() && !off() {
-        return quit();
+    // The screen takes the id away once it is there.
+    while more()? == id && !off() {
+        std::process::Command::new("tmux").args(["display-popup", "-E", "-B", "-w", "100%", "-h", "100%", &what]).output()?;
+        if more()? != id {
+            break;
+        }
+        if again.is_none() {
+            return quit();
+        }
+        std::thread::sleep(std::time::Duration::from_secs(2));
     }
     Ok(())
+}
+
+/// The screen of `q` is there.
+pub fn bye_shown() -> Result<()> {
+    tmux(&["set-option", "-su", MORE]).map(|_| ())
 }
 
 /// Presses `q` once more for the person, in 5 minutes.

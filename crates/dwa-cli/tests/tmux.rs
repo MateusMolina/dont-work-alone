@@ -230,10 +230,24 @@ fn r_quit_asks_while_an_agent_waits() {
     s.inside(&["sidebar", "goodbye", "--again", "1"]);
     assert!(!screen().contains("An agent waits") && s.sidebar().len() == 1);
     // The minutes are over.
-    s.tmux(&["run-shell", "-b", &format!("{DWA} sidebar goodbye --again {}", more())]);
+    let again = || drop(s.tmux(&["run-shell", "-b", &format!("DWA_HOME={} {DWA} sidebar goodbye --again {}", s.root.join("home").display(), more())]));
+    // Another popup is in the way: it comes after it.
+    s.tmux(&["run-shell", "-b", &format!("tmux -L {} display-popup -E 'echo in the way; sleep 3'", s.name)]);
+    s.until("a popup", || screen().contains("in the way"));
+    again();
+    std::thread::sleep(Duration::from_secs(1));
+    assert!(!screen().contains("An agent waits") && !more().is_empty());
     s.until("it asks by itself", || screen().contains("An agent waits for you"));
     // Keys count once none came for a moment.
     std::thread::sleep(Duration::from_millis(1700));
+    // To close the terminal is no answer.
+    s.detach();
+    std::thread::sleep(Duration::from_secs(2));
+    assert_eq!(s.sidebar().len(), 1);
+    s.attach();
+    s.until("the clock runs again", || s.runs());
+    s.key("q");
+    s.until("it asks", || screen().contains("An agent waits for you"));
     press("q");
     s.until("it is off, and says so", || s.sidebar().is_empty() && !s.runs() && screen().contains("dwa is off"));
     assert_eq!(s.agents(), 1, "quitting closes none");

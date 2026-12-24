@@ -169,7 +169,7 @@ dwa sync status
 
 Each machine works on its own copy. While a tmux with dwa in it runs, it syncs every minute and
 soon after a change, and a last time when you detach, quit or end tmux; a command that changes something first brings in the repo's changes, then sends its
-own in the background. What agents do, working, waiting or done, is sent every 5 minutes only, or with
+own in the background. What agents do, working, waiting, done or closed, is sent every 5 minutes only, or with
 anything else that is, so that the repo does not get a commit a minute. `↕` at the foot of the sidebar is grey when the
 last sync went well, white while one goes on and yellow when it failed: `?` says why. What either machine added is kept. When the same value changed on both, the
 machine that syncs last keeps its own, and the other is in the repo's history. Of two machines, the one you

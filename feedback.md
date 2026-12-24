@@ -29,3 +29,11 @@
 - **Settled:** not yet
 - **Chosen by the agent:** agents at work are a grey line and hold nothing up, as they go on without dwa.
 - **Open, not for the real build:** two `+` give two timers; the timer shows nowhere; it is a delayed run-shell, lost with tmux; in the mock 5 minutes are 20 seconds (`DWA_MOCK_MORE`); agents of all tmux servers of the machine count.
+
+## 5. How often it syncs
+- **Said:** "I think every 5min is a better one. And fix the offline."
+- **Found:** that the clock still runs already went out only every 5 minutes. 100 of 278 commits held nothing but what agents do (and the clock).
+- **Built:** what agents do waits up to 5 minutes, or goes with anything else. `offline` only for the network, else what git says.
+
+## 6. The review of the code (an agent that did not write it, 6 findings), fixed
+- `+` was lost when a break or no terminal was in the way; closing the terminal at the question quit; `synced` could mean the sync before the last; a quit that failed halfway could not be repeated; a break that began during the question had no screen; README on closed agents.

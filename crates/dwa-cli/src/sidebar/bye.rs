@@ -41,7 +41,7 @@ pub fn run(again: bool) -> Result<()> {
     let svc = programs::open()?;
     let bye = read(&svc)?;
     let mut terminal = ratatui::init();
-    let end = show(&bye, again, &mut terminal);
+    let end = tmux::bye_shown().and_then(|()| show(&svc, &bye, again, &mut terminal));
     ratatui::restore();
     match end? {
         End::More => tmux::bye_later(),
@@ -56,10 +56,10 @@ fn quit() -> Result<i64> {
     Ok(at)
 }
 
-/// How the last sync went; of a dwa that is off since `off`, the one that began after it.
+/// How the last sync went; of a dwa that is off since `off`, the one that sends what is left.
 fn sync(off: Option<i64>) -> Option<Seen> {
     let mut s = crate::sync::seen()?;
-    if let Some(at) = off.filter(|at| s.began < *at) {
+    if let Some(at) = off.filter(|at| !s.last || s.began < *at) {
         s.went = if seen::millis() - at > LATE { Went::Badly("nothing came of it".into()) } else { Went::GoesOn };
     }
     Some(s)
@@ -82,15 +82,32 @@ fn read(svc: &Svc) -> Result<Bye> {
     Ok(Bye { st, date, waiting, working, titles })
 }
 
-fn show(bye: &Bye, again: bool, terminal: &mut ratatui::DefaultTerminal) -> Result<End> {
+fn show(svc: &Svc, bye: &Bye, again: bool, terminal: &mut ratatui::DefaultTerminal) -> Result<End> {
     let mut off = if bye.waiting.is_empty() { Some(quit()?) } else { None };
     let start = Instant::now();
     let (mut last, mut still) = (start, !again);
+    let rests = || svc.status().is_ok_and(|st| st.rest.is_some());
+    let (rested, mut looked) = (rests(), start);
+    // Of the last sync, once it is over: a command run elsewhere may sync after it.
+    let mut over = None;
     loop {
+        // tmux shows one popup at a time: that of a break that begins now takes the place of this.
+        if off.is_none() && !rested && looked.elapsed() >= Duration::from_secs(1) {
+            looked = Instant::now();
+            if rests() {
+                splash::show(svc, &tmux::renewed(), terminal)?;
+                tmux::nudge();
+                return Ok(End::Stay);
+            }
+        }
+        let went = over.clone().or_else(|| sync(off));
+        if off.is_some() && went.as_ref().is_some_and(|s| s.went != Went::GoesOn) {
+            over = went.clone();
+        }
         let x = (start.elapsed().as_secs_f64() / RISE.as_secs_f64()).min(1.0);
         // Fast first, and slower towards the end.
         let risen = 1.0 - (1.0 - x).powi(3);
-        terminal.draw(|f| draw(f, bye, off.is_none(), sync(off).as_ref(), risen))?;
+        terminal.draw(|f| draw(f, bye, off.is_none(), went.as_ref(), risen))?;
         if !event::poll(if x < 1.0 { FRAME } else { Duration::from_millis(200) })? {
             continue;
         }
@@ -225,7 +242,7 @@ mod tests {
 
     #[test]
     fn r_quit_shows_the_day_and_the_last_sync() {
-        let well = Seen { went: Went::GoesOn, began: 0, well_at: 0 };
+        let well = Seen { went: Went::GoesOn, began: 0, well_at: 0, last: true };
         let l = lines(&day(false), Some(&well), 1.0, 40);
         assert_eq!(l[0], "Thursday 24 December");
         assert_eq!(l[6..9], ["●●○ 2/3".to_string(), format!("api {} 1h00", "━".repeat(24)), format!("web {} 30m", "━".repeat(12))]);

@@ -21,6 +21,8 @@ pub struct Seen {
     pub began: i64,
     /// When one last went well, in seconds; 0 when none did.
     pub well_at: i64,
+    /// Whether it sends what is left, of a dwa that quits or whose tmux ended.
+    pub last: bool,
 }
 
 pub fn millis() -> i64 {
@@ -39,7 +41,7 @@ fn write(mirror: &Path, s: &Seen) {
     };
     // Whoever reads meanwhile sees the one before or this one, never half of it.
     let new = file(mirror).with_extension("new");
-    let _ = std::fs::write(&new, format!("{}\n{}\n{went}\n", s.began, s.well_at)).and_then(|_| std::fs::rename(&new, file(mirror)));
+    let _ = std::fs::write(&new, format!("{}\n{}\n{went}\n{}\n", s.began, s.well_at, if s.last { "last" } else { "" })).and_then(|_| std::fs::rename(&new, file(mirror)));
 }
 
 pub fn read(mirror: &Path) -> Option<Seen> {
@@ -52,16 +54,16 @@ pub fn read(mirror: &Path) -> Option<Seen> {
         "well" => Went::Well,
         other => Went::Badly(other.strip_prefix("badly ").unwrap_or(other).into()),
     };
-    Some(Seen { went, began, well_at })
+    Some(Seen { went, began, well_at, last: lines.next() == Some("last") })
 }
 
-pub fn began(mirror: &Path) -> i64 {
+pub fn began(mirror: &Path, last: bool) -> i64 {
     let now = millis();
-    write(mirror, &Seen { went: Went::GoesOn, began: now, well_at: read(mirror).map_or(0, |s| s.well_at) });
+    write(mirror, &Seen { went: Went::GoesOn, began: now, well_at: read(mirror).map_or(0, |s| s.well_at), last });
     now
 }
 
-pub fn ended(mirror: &Path, began: i64, why: Option<String>) {
+pub fn ended(mirror: &Path, began: i64, last: bool, why: Option<String>) {
     let well_at = if why.is_none() { millis() / 1000 } else { read(mirror).map_or(0, |s| s.well_at) };
-    write(mirror, &Seen { went: why.map_or(Went::Well, Went::Badly), began, well_at });
+    write(mirror, &Seen { went: why.map_or(Went::Well, Went::Badly), began, well_at, last });
 }
