@@ -34,6 +34,8 @@ struct Tracker {
     splash: (Option<String>, Vec<String>),
     /// When a release was last looked for, or found not to be due.
     looked: Option<Instant>,
+    /// The repository used last in each window.
+    used: HashMap<String, Home>,
     /// Where the folders of the windows belong, as git told.
     places: HashMap<String, Home>,
     /// When they were last asked for anew: a folder may become a repository, or move to another.
@@ -60,6 +62,16 @@ impl Keys {
         }
         self.0.values().map(|k| k.2).max().unwrap_or(0)
     }
+}
+
+/// Which pane of a window has the time (r-focus): the one used last, the first of `panes`, but where
+/// that is in no repository, one in the repository `used` last there, or in any.
+fn counted<T>(panes: &[(Home, T)], used: Option<&Home>) -> usize {
+    if panes[0].0.repository().is_some() {
+        return 0;
+    }
+    let of = |home: &Home| panes.iter().position(|p| p.0 == *home);
+    used.and_then(of).or_else(|| panes.iter().position(|p| p.0.repository().is_some())).unwrap_or(0)
 }
 
 /// Whether the tmux server `me` has the clock of this machine: that of the servers in which
@@ -151,7 +163,7 @@ pub fn run() {
 
 impl Tracker {
     fn open() -> Result<Tracker> {
-        Ok(Tracker { svc: programs::open()?, machine: crate::sync::machine(), away: Watch::default(), sync: None, splash: (None, Vec::new()), looked: None, places: HashMap::new(), placed: Instant::now(), keys: Keys::default(), marks: Vec::new() })
+        Ok(Tracker { svc: programs::open()?, machine: crate::sync::machine(), away: Watch::default(), sync: None, splash: (None, Vec::new()), looked: None, places: HashMap::new(), used: HashMap::new(), placed: Instant::now(), keys: Keys::default(), marks: Vec::new() })
     }
 
     fn turn(&mut self, mut s: Snapshot) -> Result<()> {
@@ -216,17 +228,22 @@ impl Tracker {
         let mut panes: Vec<_> = s.panes.iter().filter(|p| p.window == client.window && !p.sidebar).collect();
         panes.sort_by_key(|p| (!p.active, !p.last));
         let Some(main) = panes.first() else { return Ok(None) };
-        let mut agent = None;
-        if !main.mark.is_empty() {
-            agent = self.svc.agent(&main.mark)?.filter(|a| a.state != AgentState::Closed);
-        }
         if self.placed.elapsed() >= AGAIN {
             (self.placed, self.places) = (Instant::now(), HashMap::new());
         }
-        let home = match &agent {
-            Some(a) => a.home(),
-            None => self.places.entry(main.folder.clone()).or_insert_with(|| place::home(&main.folder)).clone(),
-        };
+        let mut has = Vec::new();
+        for p in &panes {
+            let agent = if p.mark.is_empty() { None } else { self.svc.agent(&p.mark)?.filter(|a| a.state != AgentState::Closed) };
+            let home = match &agent {
+                Some(a) => a.home(),
+                None => self.places.entry(p.folder.clone()).or_insert_with(|| place::home(&p.folder)).clone(),
+            };
+            has.push((home, agent));
+        }
+        let (home, agent) = has.swap_remove(counted(&has, self.used.get(&main.window)));
+        if home.repository().is_some() {
+            self.used.insert(main.window.clone(), home.clone());
+        }
         let (presence, used) = self.away.look(self.svc.now(), typed, self.svc.away_after()?);
         Ok(Some(Looks { home, agent: agent.map(|a| a.id), typed, used, presence }))
     }
@@ -385,6 +402,17 @@ mod tests {
         assert!(!d.rests(), "Space does at once");
         d.until(140, "notes", 't');
         assert_eq!(d.minutes(None), 29);
+    }
+
+    #[test]
+    fn r_focus_a_folder_leaves_the_time_to_the_repository_used_last() {
+        let (etc, web, notes) = (Home::Folder("/etc".into()), Home::Repository("shop-web".into()), Home::Repository("notes".into()));
+        let panes = |all: &[&Home]| all.iter().map(|h| ((*h).clone(), ())).collect::<Vec<_>>();
+        let three = panes(&[&etc, &notes, &web]);
+        assert_eq!(counted(&three, Some(&web)), 2);
+        assert_eq!(counted(&three, None), 1);
+        assert_eq!(counted(&panes(&[&web, &notes]), Some(&notes)), 0, "a repository in use has it");
+        assert_eq!(counted(&panes(&[&etc]), Some(&web)), 0, "no other pane is in one");
     }
 
     #[test]

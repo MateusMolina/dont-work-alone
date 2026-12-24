@@ -44,9 +44,9 @@ Each rule has a case with its result, which a test checks.
 [#rules-clock]
 
 [:rule [#r-focus]]
-    The time on the @clock goes to the @repository of the pane used last in the @window that has the @focus, whichever @agent works meanwhile. In another app, such as a browser, it still goes there. A pane has the @repository of its @agent, or without one that of its folder, whatever other session the @agent shows.
+    The time on the @clock goes to the @repository of the pane used last in the @window that has the @focus, whichever @agent works meanwhile. In another app, such as a browser, it still goes there. A pane has the @repository of its @agent, or without one that of its folder, whatever other session the @agent shows. While that pane is in no @repository, the time stays with the one used last in the @window, if a pane is still in it.
     [:case] An agent works in `shop-api` for 20 minutes. You are in a shell in `notes` for 5 of them, then read in the browser for 15: `notes` gets 20 minutes, `shop-api` none.
-    [:case] A window has a shell in `shop-web` and one in `/etc`. You work 20 minutes in the first and 5 in the second: `shop-web` gets 20 minutes, the folder `etc` 5.
+    [:case] A window has a shell in `shop-web` and one in `/etc`. You work 20 minutes in the first, look something up in the second and read in the browser for 10: `shop-web` gets 30 minutes.
     [:case] In a pane opened in `notes`, Claude Code shows you for 10 minutes a session of `shop-web`: `notes` gets them.
 
 [:rule [#r-start]]

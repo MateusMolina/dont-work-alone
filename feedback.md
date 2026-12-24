@@ -77,3 +77,9 @@ Mock: `mock/mock.sh`, the real dwa with made-up data in `~/.cache/dwa-thin`, on 
 - **Background and ssh:** built as proposed in 9 (`+3 in the background`; no dwa in a tmux over ssh, and `dwa` there says why). Not yet judged by the user.
 - **Chosen by the agent:** who goes on at another synced machine gets no break from the one they left. No notice when a break starts because one is away. An agent given work that says nothing for 3 hours counts as ended. A window is listed under its agent, even while the time goes to a shell beside it.
 - **Open:** agy's end is unknown, so its runs are not in the number. A background agent of a repository without a window is not shown. The runs are all read each second. A session attached both here and over ssh looks like whichever attached last.
+
+## 11. A folder never takes the time from a repository (changes "Panes" of 10)
+- **Said:** "this sounds fragile", then of the two ways offered: "B is a better approach."
+- **Settled, built:** the pane used last decides, but in no repository the time stays with the repository used last in that window.
+- **Chosen by the agent:** only while a pane of the window is still in it: after `cd /etc` in the only pane, the folder `etc` counts. Which was used last is forgotten when dwa restarts; the first pane in a repository then has it.
+- **`q`, 10 everywhere:** "okay, we can try this."
