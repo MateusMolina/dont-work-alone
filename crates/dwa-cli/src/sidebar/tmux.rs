@@ -202,12 +202,30 @@ pub fn off() -> bool {
     state().is_ok_and(|s| s == OFF)
 }
 
+/// Whether every terminal that shows this tmux server came over ssh; before there is one, whether
+/// the server was started so.
+fn over_ssh() -> Result<bool> {
+    let clients = tmux(&["list-clients", "-F", "#{client_control_mode}#{?SSH_CONNECTION,1,0}"])?;
+    let mut real = clients.lines().filter_map(|l| l.strip_prefix('0')).peekable();
+    if real.peek().is_some() {
+        return Ok(real.all(|ssh| ssh == "1"));
+    }
+    Ok(tmux(&["show-environment", "-g"])?.lines().any(|l| l.starts_with("SSH_CONNECTION=")))
+}
+
 /// Shows the sidebar; with `auto`, as thin as the person has made it.
 pub fn show(auto: bool) -> Result<()> {
     let _lock = locked()?;
     let state = state()?;
     if auto && state == OFF {
         return Ok(());
+    }
+    // r-one-clock: only at the machine the person sits at.
+    if matches!(state.as_str(), "" | OFF) && over_ssh()? {
+        if auto {
+            return Ok(());
+        }
+        anyhow::bail!("this tmux is reached over ssh: dwa runs on the machine you sit at");
     }
     // A new tmux server has it as it was left on this machine.
     let thin = auto && (state == "thin" || state.is_empty() && dir()?.join("thin").exists());
@@ -443,7 +461,7 @@ pub struct Pane {
     pub zoomed: bool,
     /// The agent session it is marked with, or nothing.
     pub mark: String,
-    /// The agent that runs in it, when it shows another one that runs in the background.
+    /// The agent that was opened in it, when its conversation went on in the background.
     pub parked: String,
     pub icon: String,
     /// The name of its window, or the program in it when tmux names the window itself.
@@ -542,12 +560,12 @@ pub fn snapshot() -> Result<Snapshot> {
     let key = format!("prefix #{{?{BOUND},#{{prefix}},}}");
     let out = tmux(&["show-options", "-sqv", STATE, ";", "display-message", "-p", &key, ";", "list-panes", "-a", "-F", &format, ";", "list-clients", "-F", "client #{client_control_mode} #{window_id} #{client_activity} #{?#{m:*focused*,#{client_flags}},1,0} #{?SSH_CONNECTION,1,0} #{client_name}"])?;
     let mut s = parse_snapshot(&out);
-    // r-focus: what the person sees counts, not who opened the pane.
-    for p in s.panes.iter_mut().filter(|p| !p.mark.is_empty()) {
-        if let Some((seen, folder)) = crate::running::shown_by(&p.mark, &p.title) {
-            p.parked = std::mem::replace(&mut p.mark, seen);
-            if !folder.is_empty() {
-                p.folder = folder;
+    // Its own conversation, gone on in the background, is still that of the pane (r-focus).
+    if s.panes.iter().any(|p| !p.mark.is_empty()) {
+        let sessions = crate::running::sessions();
+        for p in s.panes.iter_mut().filter(|p| !p.mark.is_empty()) {
+            if let Some(next) = crate::running::continued(&sessions, &p.mark) {
+                p.parked = std::mem::replace(&mut p.mark, next);
             }
         }
     }

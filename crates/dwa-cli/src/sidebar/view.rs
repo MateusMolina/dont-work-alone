@@ -140,7 +140,7 @@ impl Row<'_> {
 /// last, but those of a repository together, where the first of them is.
 ///
 /// One of this `machine` that is in no window of tmux, such as a background session of Claude Code,
-/// has one only while it works or waits.
+/// has none: it is only counted, in `background`.
 pub fn rows<'a>(st: &'a Status, windows: &'a [Window], machine: &str, others: Option<&HashMap<String, String>>) -> Vec<Row<'a>> {
     let mut all = Vec::new();
     for w in windows {
@@ -150,9 +150,7 @@ pub fn rows<'a>(st: &'a Status, windows: &'a [Window], machine: &str, others: Op
             all.push(Row::Plain(w));
         }
     }
-    let busy = |a: &&Agent| a.machine != machine || others.is_some_and(|o| o.contains_key(&a.id)) || matches!(a.state, AgentState::Working | AgentState::Waiting);
-    let elsewhere = |a: &&Agent| !windows.iter().any(|w| w.marks.contains(&a.id)) && busy(a);
-    all.extend(st.agents.iter().filter(elsewhere).map(|a| Row::Agent(a, None)));
+    all.extend(st.agents.iter().filter(|a| !hidden(a, windows, machine, others) && !windows.iter().any(|w| w.marks.contains(&a.id))).map(|a| Row::Agent(a, None)));
     let mut groups: Vec<(Home, Vec<Row>)> = Vec::new();
     for r in all {
         let home = r.home();
@@ -162,6 +160,17 @@ pub fn rows<'a>(st: &'a Status, windows: &'a [Window], machine: &str, others: Op
         }
     }
     groups.into_iter().flat_map(|(_, g)| g).collect()
+}
+
+/// Whether `a` is of this machine and in no window of tmux.
+fn hidden(a: &Agent, windows: &[Window], machine: &str, others: Option<&HashMap<String, String>>) -> bool {
+    a.machine == machine && !others.is_some_and(|o| o.contains_key(&a.id)) && !windows.iter().any(|w| w.marks.contains(&a.id))
+}
+
+/// How many agents work for `home` in the background: those given work, and sessions in no window.
+fn background(st: &Status, v: &View, home: &Home) -> usize {
+    let alone = |a: &&Agent| a.state == AgentState::Working && a.home() == *home && hidden(a, v.windows, v.machine, v.elsewhere);
+    st.delegates.iter().filter(|h| *h == home).count() + st.agents.iter().filter(alone).count()
 }
 
 /// The thin sidebar: the minutes in the circle or the break, the full circles, and the windows by
@@ -330,6 +339,10 @@ fn draw_tiles(f: &mut Frame, area: Rect, v: &View, st: &Status) {
         if i == 0 || tiles[i - 1].home() != row.home() {
             lines.push(Line::styled(format!("  {}", "─".repeat(width.saturating_sub(4))), DIM));
             lines.extend(place(st, row, width));
+            let n = background(st, v, &row.home());
+            if n > 0 {
+                lines.push(Line::styled(format!("   +{n} in the background"), Style::new().fg(Color::Blue)));
+            }
         }
         let number = format!("{:<wide$}", row.number().map(|n| n.to_string()).unwrap_or_default());
         let mut own = match row {
@@ -574,7 +587,7 @@ mod tests {
     /// The first of `spent` is what the clock runs for.
     fn status(spent: Vec<Spent>, agents: Vec<Agent>) -> Status {
         let running = spent.first().map(|s| Stretch { id: "s".into(), machine: "here".into(), home: s.home.clone(), agent: s.agent.clone(), started_at: 0, ended_at: None, seen_at: 0 });
-        Status { spent, running, rest: None, agents, full: 2700, target: 8 }
+        Status { spent, running, rest: None, agents, delegates: Vec::new(), full: 2700, target: 8 }
     }
 
     fn one() -> Status {
@@ -605,7 +618,8 @@ mod tests {
     #[test]
     fn the_day_and_the_agents() {
         let st = status(vec![spent(OWN, "a", 48), spent("/x/notes", "b", 65)], vec![agent("a", OWN, AgentState::Working), agent("b", "/x/notes", AgentState::Waiting)]);
-        let v = View { titles: HashMap::from([("a", "all three tasks done."), ("b", "Fix the parser")]), turn: 2, ..view(&st) };
+        let windows = [window(0, OWN, &["a"]), window(1, "/x/notes", &["b"])];
+        let v = View { titles: HashMap::from([("a", "all three tasks done."), ("b", "Fix the parser")]), turn: 2, windows: &windows, ..view(&st) };
         assert_eq!(
             lines(&v, 14),
             [
@@ -614,12 +628,12 @@ mod tests {
                 "   1h53 in 2 repositories",
                 RULE,
                 " dont-work-alone  ●○",
-                " ⠹ all three tasks done.",
-                "   48m today",
+                " 0 ⠹ all three tasks done.",
+                "     48m today",
                 RULE,
                 " notes  ●○",
-                " ? Fix the parser",
-                "   waiting for you · 6m",
+                " 1 ? Fix the parser",
+                "     waiting for you · 6m",
                 RULE,
                 "",
                 " ? keys",
@@ -639,22 +653,26 @@ mod tests {
     fn those_of_a_repository_are_together() {
         let busy = |id, home| agent(id, home, AgentState::Working);
         let mut st = status(vec![spent(OWN, "a", 30), spent(OWN, "c", 30), spent(OWN, "", 40), spent("z/gone", "", 60)], vec![busy("a", OWN), busy("b", "x/web"), busy("c", OWN), busy("d", "y/web"), busy("e", "/x/notes")]);
-        assert_eq!(names(&rows(&st, &[], "here", None)), ["a", "c", "b", "d", "e"], "two of one name are two");
-        let l = lines(&view(&st), 24);
+        let windows = [window(0, OWN, &["a"]), window(1, "x/web", &["b"]), window(2, OWN, &["c"]), window(3, "y/web", &["d"]), window(4, "/x/notes", &["e"])];
+        assert_eq!(names(&rows(&st, &windows, "here", None)), ["a", "c", "b", "d", "e"], "two of one name are two");
+        let l = lines(&View { windows: &windows, ..view(&st) }, 24);
         // The circles are those of the repository, with the time of an agent that is over.
-        assert_eq!(l[4..9], [" dont-work-alone  ●●○", " ⠋ b-a", "   30m today", " ⠋ b-c", RULE]);
+        assert_eq!(l[4..9], [" dont-work-alone  ●●○", " 0 ⠋ b-a", "     30m today", " 2 ⠋ b-c", RULE]);
         st.spent[0].secs = 10 * 2700;
-        assert_eq!(lines(&view(&st), 24)[5..7], [" dont-work-alone", "   ●●●●●●●●●●●●"], "no room beside it");
+        assert_eq!(lines(&View { windows: &windows, ..view(&st) }, 24)[5..7], [" dont-work-alone", "   ●●●●●●●●●●●●"], "no room beside it");
     }
 
     #[test]
-    fn r_windows_a_finished_one_in_no_window_is_not_listed() {
-        let all = [("a", AgentState::Done), ("b", AgentState::Working), ("c", AgentState::Waiting), ("d", AgentState::Done)];
-        let st = status(vec![], all.into_iter().map(|(id, state)| agent(id, OWN, state)).collect());
-        let here = &st.agents[0].machine;
+    fn r_windows_those_in_no_window_are_only_counted() {
+        let of = |id, state| agent(id, OWN, state);
+        let mut st = status(vec![], vec![of("a", AgentState::Done), of("b", AgentState::Working), of("c", AgentState::Done), of("d", AgentState::Done)]);
+        st.delegates = vec![at(OWN), at(OWN), at("x/web")];
+        let windows = [window(0, OWN, &["a"])];
         let elsewhere = HashMap::from([("d".into(), "other:0".into())]);
-        assert_eq!(names(&rows(&st, &[], here, Some(&elsewhere))), ["b", "c", "d"]);
+        assert_eq!(names(&rows(&st, &windows, "here", Some(&elsewhere))), ["a", "d"]);
         assert_eq!(names(&rows(&st, &[], "another", None)).len(), 4, "of another machine nothing is known");
+        let l = lines(&View { windows: &windows, elsewhere: Some(&elsewhere), ..view(&st) }, 24);
+        assert!(l.contains(&"   +3 in the background".to_string()), "two given work, and b: {l:?}");
     }
 
     #[test]
@@ -766,7 +784,9 @@ mod tests {
     fn the_selected_tile_is_in_view() {
         let agents = (2..20).map(|n| agent(&format!("a{n}"), &format!("project-{n}"), AgentState::Working)).collect();
         let st = status(vec![], agents);
-        let v = View { here: Some(Key::Agent("a15".into())), ..view(&st) };
+        let marks: Vec<String> = (2..20).map(|n| format!("a{n}")).collect();
+        let windows: Vec<Window> = (2..20).map(|n| window(n, &format!("project-{n}"), &[&marks[n as usize - 2]])).collect();
+        let v = View { here: Some(Key::Agent("a15".into())), windows: &windows, ..view(&st) };
         assert!(lines(&v, 12).iter().any(|l| l.contains("project-15")));
         // Whatever the size, it draws.
         for (w, h) in [(1, 1), (3, 2), (10, 4)] {

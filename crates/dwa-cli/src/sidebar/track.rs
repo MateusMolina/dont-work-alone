@@ -165,7 +165,8 @@ impl Tracker {
         let active = s.clients.iter().map(|c| c.active).max();
         let changed = has_clock(&tmux::dir()?.join("clock"), &tmux::lead_file(), active, alive) && self.svc.turn(&self.machine, looks.as_ref())?;
         let rest = self.svc.status()?.rest;
-        if !rested && rest.as_ref().is_some_and(|r| !r.overdue()) {
+        let here = looks.as_ref().is_some_and(|l| matches!(l.presence, dwa_core::service::Presence::Here));
+        if here && !rested && rest.as_ref().is_some_and(|r| !r.overdue()) {
             notify::alert("Time for a break", "A circle is full");
         }
         self.screen(rest.map(|r| r.id), &s.clients)?;
@@ -207,8 +208,8 @@ impl Tracker {
         Ok(())
     }
 
-    /// The window looked at last, in whichever terminal something was done last (r-focus): what
-    /// its agent works on, or without one the place it is in.
+    /// The pane used last, in whichever terminal something was done last (r-focus): what its
+    /// agent works on, or without one the folder it is in.
     fn looks(&mut self, s: &Snapshot) -> Result<Option<Looks>> {
         let typed = self.keys.typed(&s.clients);
         let Some(client) = s.clients.iter().max_by_key(|c| c.active) else { return Ok(None) };
@@ -216,10 +217,8 @@ impl Tracker {
         panes.sort_by_key(|p| (!p.active, !p.last));
         let Some(main) = panes.first() else { return Ok(None) };
         let mut agent = None;
-        for p in panes.iter().filter(|p| !p.mark.is_empty()) {
-            if agent.is_none() {
-                agent = self.svc.agent(&p.mark)?.filter(|a| a.state != AgentState::Closed);
-            }
+        if !main.mark.is_empty() {
+            agent = self.svc.agent(&main.mark)?.filter(|a| a.state != AgentState::Closed);
         }
         if self.placed.elapsed() >= AGAIN {
             (self.placed, self.places) = (Instant::now(), HashMap::new());
@@ -228,7 +227,7 @@ impl Tracker {
             Some(a) => a.home(),
             None => self.places.entry(main.folder.clone()).or_insert_with(|| place::home(&main.folder)).clone(),
         };
-        let (presence, used) = self.away.look(self.svc.now(), typed);
+        let (presence, used) = self.away.look(self.svc.now(), typed, self.svc.away_after()?);
         Ok(Some(Looks { home, agent: agent.map(|a| a.id), typed, used, presence }))
     }
 
@@ -304,7 +303,7 @@ mod tests {
                     'o' => self.input = now,
                     _ => {}
                 }
-                let presence = self.away.judge(now, Signs { idle: now - self.input, ..Default::default() });
+                let presence = self.away.judge(now, Signs { idle: now - self.input, ..Default::default() }, 300);
                 let looks = Looks { home: repo(name), agent: None, typed: self.typed, used: self.input, presence };
                 self.svc.turn(self.machine, Some(&looks)).unwrap();
                 self.clock.advance(5);
@@ -389,24 +388,41 @@ mod tests {
     }
 
     #[test]
-    fn r_away_the_first_five_minutes_count() {
+    fn r_away_the_first_five_minutes_count_and_a_break_starts() {
         let mut d = Day::new();
-        d.until(20, "notes", 't');
-        d.until(24, "notes", '-');
-        d.input = d.svc.now();
-        d.until(54, "notes", '-');
-        assert_eq!(d.minutes(None), 29);
-        d.until(55, "notes", 'o');
-        assert_eq!(d.minutes(None), 30, "any input starts it again");
+        d.until(30, "notes", 't');
+        d.until(34, "notes", '-');
+        assert!(!d.rests());
+        d.until(150, "notes", '-');
+        assert_eq!((d.rests(), d.minutes(None), d.svc.status().unwrap().count()), (true, 35, 0));
+        d.until(151, "notes", 'o');
+        assert!(d.rests(), "another app does not end it");
+        d.until(160, "notes", 't');
+        assert_eq!((d.rests(), d.minutes(None)), (false, 44));
     }
 
     #[test]
-    fn asleep_nothing_counts() {
+    fn r_away_sleep_starts_a_break_at_once() {
         let mut d = Day::new();
         d.until(10, "notes", 't');
-        d.clock.advance(3600);
-        d.until(75, "notes", 't');
-        assert_eq!(d.minutes(None), 15);
+        d.clock.advance(300);
+        d.until(17, "notes", 't');
+        assert_eq!((d.rests(), d.minutes(None)), (true, 10), "not overdue: Space ends it");
+        d.until(25, "notes", 't');
+        assert!(!d.rests());
+    }
+
+    #[test]
+    fn r_away_who_goes_on_at_another_machine_has_no_break() {
+        let mut d = Day::new();
+        d.until(10, "notes", 't');
+        let input = d.input;
+        d.machine = "desktop";
+        d.until(20, "shop-api", 't');
+        d.machine = "laptop";
+        d.input = input;
+        d.until(21, "notes", '-');
+        assert!(!d.rests());
     }
 
     #[test]

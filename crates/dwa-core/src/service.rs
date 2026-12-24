@@ -15,13 +15,15 @@ pub mod keys {
     pub const CIRCLE: &str = "circle-length";
     /// Minutes a break is meant to last.
     pub const BREAK: &str = "break-length";
+    /// Minutes without input after which the person is away.
+    pub const AWAY: &str = "away-after";
     /// Hour (0-23) at which a day starts.
     pub const DAY_START: &str = "day-start";
     /// Full circles a day should have (set by `dwa target`).
     pub const TARGET: &str = "target";
     /// Whether the sidebar shows what git says of each window: `on` or `off`.
     pub const GIT: &str = "show-git";
-    pub const USER: &[&str] = &[CIRCLE, BREAK, DAY_START, GIT];
+    pub const USER: &[&str] = &[CIRCLE, BREAK, AWAY, DAY_START, GIT];
     pub const CLAUDE: &str = "claude";
     pub const AGY: &str = "agy";
 
@@ -29,6 +31,7 @@ pub mod keys {
         match key {
             CIRCLE => Some("45"),
             BREAK => Some("10"),
+            AWAY => Some("5"),
             DAY_START => Some("4"),
             TARGET => Some("8"),
             GIT => Some("on"),
@@ -50,6 +53,9 @@ pub mod keys {
 
 /// How often a running stretch is written as seen. Each write goes out with the next sync.
 const SEEN: i64 = 5 * 60;
+
+/// An agent given work that has not said for this long that it ended is taken to have.
+const LOST: i64 = 3 * 60 * 60;
 
 /// What the person looks at in tmux, and does.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -124,6 +130,8 @@ pub struct Status {
     pub rest: Option<RestView>,
     /// The agents that are not closed, in the order they were opened.
     pub agents: Vec<Agent>,
+    /// Where the agents are that an agent of the Agent tool of each works in, one entry for each.
+    pub delegates: Vec<Home>,
     /// The seconds in a circle.
     pub full: i64,
     /// 0 is none.
@@ -231,7 +239,7 @@ impl<S: Store> Service<S> {
             Some(v) => {
                 let n: u32 = v.trim().parse().map_err(|_| Error::invalid(format!("{key} must be a whole number, not '{v}'")))?;
                 match key {
-                    keys::CIRCLE | keys::BREAK if !(1..=24 * 60).contains(&n) => return Err(Error::invalid(format!("{key} must be from 1 minute to a day"))),
+                    keys::CIRCLE | keys::BREAK | keys::AWAY if !(1..=24 * 60).contains(&n) => return Err(Error::invalid(format!("{key} must be from 1 minute to a day"))),
                     keys::DAY_START if n > 23 => return Err(Error::invalid("day-start must be an hour from 0 to 23")),
                     _ => {}
                 }
@@ -250,6 +258,11 @@ impl<S: Store> Service<S> {
 
     pub fn shows_git(&self) -> Result<bool> {
         Ok(self.store.setting(keys::GIT)?.as_deref() != Some("off"))
+    }
+
+    /// The seconds without input after which the person is away.
+    pub fn away_after(&self) -> Result<i64> {
+        self.number(keys::AWAY).map(|m| i64::from(m.max(1)) * 60)
     }
 
     /// The seconds in a circle.
@@ -332,9 +345,24 @@ impl<S: Store> Service<S> {
 
         // r-hidden: without tmux nothing counts.
         let Some(looks) = looks else { return Ok(end_all(now)) };
-        // r-away
-        if let Presence::Away(since) = looks.presence {
-            return Ok(end_all(since.min(now)));
+        // r-away: who leaves this machine for another one, which has the clock since, has no break.
+        let taken = |own: &Stretch| stretches.iter().any(|s| s.machine != machine && s.ended_at.is_none() && s.started_at >= own.started_at && timeline::end(s, now) == now);
+        let left = match looks.presence {
+            Presence::Away(since) => Some((since, true)),
+            Presence::Slept(since) => running.map(|_| (since, false)),
+            Presence::Here => None,
+        };
+        if let Some((since, away)) = left {
+            let since = since.min(now);
+            let starts = running.is_some_and(|s| !taken(s)) && since >= today.start && self.rest(&today, &stretches)?.is_none();
+            if away || starts {
+                out.extend(end_all(since));
+                if starts {
+                    let after = stretches.iter().map(|s| s.started_at + 1).max().unwrap_or(since);
+                    out.push(Change::Rest(Rest { id: random_id(), started_at: since.max(after), ended_at: None, extension: 0 }));
+                }
+                return Ok(out);
+            }
         }
         // r-break, r-break-end
         if let Some(r) = self.rest(&today, &stretches)? {
@@ -451,10 +479,26 @@ impl<S: Store> Service<S> {
             spent,
             running: stretches.iter().rfind(runs).filter(|_| rest.is_none()).cloned(),
             rest,
+            delegates: self.delegates()?,
             agents: self.store.open_agents()?,
             full: self.full()?,
             target: self.store.day_target(&today.key())?.map_or_else(|| self.number(keys::TARGET), Ok)?,
         })
+    }
+
+    /// Those of agy are left out: dwa learns when they start, not when they end.
+    fn delegates(&self) -> Result<Vec<Home>> {
+        let since = self.now() - LOST;
+        let open: Vec<_> = self.store.run_agents()?.into_iter().filter(|a| a.ended_at.is_none() && !a.continued && a.started_at > since).collect();
+        if open.is_empty() {
+            return Ok(Vec::new());
+        }
+        let (runs, agents) = (self.store.runs()?, self.store.open_agents()?);
+        let home = |a: &crate::model::RunAgent| {
+            let run = runs.iter().find(|r| r.id == a.run && r.runner != crate::route::AGY)?;
+            agents.iter().find(|o| Some(&o.id) == run.by.as_ref()).map(Agent::home)
+        };
+        Ok(open.iter().filter_map(home).collect())
     }
 
     /// For status lines and scripts.

@@ -44,9 +44,10 @@ Each rule has a case with its result, which a test checks.
 [#rules-clock]
 
 [:rule [#r-focus]]
-    The time on the @clock goes to the @repository of the @window that has the @focus, whichever @agent works meanwhile. In another app, such as a browser, it still goes to the @window looked at last. A @window that shows an @agent running in the background is that agent's.
+    The time on the @clock goes to the @repository of the pane used last in the @window that has the @focus, whichever @agent works meanwhile. In another app, such as a browser, it still goes there. A pane has the @repository of its @agent, or without one that of its folder, whatever other session the @agent shows.
     [:case] An agent works in `shop-api` for 20 minutes. You are in a shell in `notes` for 5 of them, then read in the browser for 15: `notes` gets 20 minutes, `shop-api` none.
-    [:case] In a window opened in `notes`, Claude Code shows for 10 minutes a session of `shop-web` that runs in the background: `shop-web` gets them.
+    [:case] A window has a shell in `shop-web` and one in `/etc`. You work 20 minutes in the first and 5 in the second: `shop-web` gets 20 minutes, the folder `etc` 5.
+    [:case] In a pane opened in `notes`, Claude Code shows you for 10 minutes a session of `shop-web`: `notes` gets them.
 
 [:rule [#r-start]]
     dwa starts with tmux, with an @agent or without. The first thing the person does in tmux on a @day starts the @clock: opening it, going to a @window or typing.
@@ -65,21 +66,21 @@ Each rule has a case with its result, which a test checks.
     [:case] A break starts at 10:00. You type in tmux at 10:05, watch a film from 10:10, and type in tmux at 12:00: the clock runs from 12:00.
 
 [:rule [#r-away]]
-    After 5 minutes without any input to the machine the @clock stands still, and the next input starts it again. A locked screen or sleep stops it at once. While an app keeps the display on, as for a video, no input is needed.
-    [:case] At minute 20 you read on paper for 4 minutes, scroll, and leave for half an hour without locking: the clock says 29 when you are back.
+    After 5 minutes, a setting, without any input to the machine a @break starts, also during a video. A locked screen or sleep, as when the lid is closed, starts it at once. Where the system does not tell when the last input was, only sleep does.
+    [:case] At minute 20 you read on paper for 4 minutes, scroll, and leave for half an hour without locking: a break started, and the clock says 29 when you are back.
 
 [:rule [#r-one-clock]]
-    Of machines that sync, the one used last has the @clock. A @window with ssh is a @window like any other, and a tmux reached over ssh shows the @clock but does not count.
-    [:case] You type ssh in a shell in `shop-web` and work on the server for 15 minutes: `shop-web` gets them, whatever is done there, also in a tmux with dwa.
+    Of machines that sync, the one used last has the @clock. A @window with ssh is a @window like any other, and in a tmux reached over ssh dwa does not start.
+    [:case] You type ssh in a shell in `shop-web` and work on the server for 15 minutes: `shop-web` gets them, whatever is done there, and no sidebar shows on the server.
 
 [:rule [#r-leave]]
     The @clock stops when no terminal shows tmux any more: detached, closed or ended. An @agent whose tmux ended is closed. As long as a terminal shows tmux, other apps count.
     [:case] You detach at minute 20, watch a film for two hours and attach again: the clock says 20, there and on every machine that syncs.
-    [:case] At minute 30 you leave tmux open, watch a film for two hours in the browser and type in tmux: a break started after 15 minutes of it, your key ends it, and the day has one circle more, not two.
+    [:case] At minute 30 you leave tmux open, watch a film for two hours in the browser and type in tmux: a break started at 35, your key ends it, and the day has no circle more.
 
 [:rule [#r-quit]]
     `q` in the @sidebar quits: nothing shows and nothing counts until `dwa`, or until tmux starts anew.
-    [:case] You press `q` at minute 10, work on for half an hour, open a new agent, and run `dwa`: the sidebar is back only then, and the clock says 10.
+    [:case] You press `q` at minute 10, work on for half an hour, open a new agent, and run `dwa`: the sidebar is back only then, and the clock says 10, as on every machine that syncs.
 
 ## The sidebar
 [#rules-sidebar]
@@ -89,9 +90,9 @@ Each rule has a case with its result, which a test checks.
     [:case] You make it thin at minute 10, restart the machine, and open tmux: it is thin, and shows 10.
 
 [:rule [#r-windows]]
-    The @sidebar lists every @window of its tmux session, with its number, in their order, but those of one @repository together where the first of them is. Of other tmux sessions and synced machines it lists only the @agent|pl, and where they are. An @agent of this machine in no @window is listed only while it works or waits for the person.
+    The @sidebar lists every @window of its tmux session, with its number, in their order, but those of one @repository together where the first of them is. Of other tmux sessions and synced machines it lists only the @agent|pl, and where they are. Of the @agent|pl that work in the background, in no @window, it shows only how many a @repository has.
     [:case] Windows 0 `shop-api`, 1 `shop-web`, 2 `notes`, 3 `shop-api` are listed as 0, 3, 1, 2.
-    [:case] You send an agent of `notes` to the background while it works, and it finishes: it was listed without a number, and is gone.
+    [:case] The agent in window 1 of `notes` gave work to three others, and you open a second one in window 2: `notes` shows 1, 2 and `+3 in the background`, until those finish.
 
 [:rule [#r-git]]
     Below a @window stands where its folder is in git: `⌥` the branch, `↑` commits not pushed, `↓` those of the remote that are not here, and `□` the folder of a worktree. The symbols are magenta, but grey on the main branch, in the main folder, even with the remote. `g` hides it, and shows it again.
@@ -130,10 +131,10 @@ Each rule has a case with its result, which a test checks.
 - **Stored:** the times each window had the focus, the sessions of the agents, breaks and away times, and the runs with model, tokens and outcome. Nothing of what you write.
 - **Kept beside:** a state from before this model is copied next to the new one (`dwa.db.format-…`), and the new one starts empty.
 - **Changed of yours:** `dwa setup` adds one line to the configuration of tmux, if you agree, and takes it out again.
-- **Taken from files that Claude Code does not document:** which background session a window shows. A new version may end that; the time then goes to the agent that opened the window.
+- **Taken from files that Claude Code does not document:** in which session a conversation goes on that was sent to the background. A new version may end that; the window then shows the state it had before.
 - **Can be lost:** what is typed at the moment a break starts.
-- **Not known:** what agents on a server do that is reached over ssh.
+- **Not known:** what agents on a server do that is reached over ssh, and when an agy that was given work ends: it is not in the number of those in the background.
 - **Known to git only since the last fetch:** what `↓` counts. dwa does not fetch. Changed files that are not committed are not shown.
 - **Off by a little:** a `cd`, a commit or a moved window shows after about 4 seconds; another machine, after about a minute.
 - **Not tried yet:** a real sleep of the machine, shutting it down with tmux open, a real ssh, `x` on a real Claude Code or agy.
-- **Only on macOS:** noticing that you are away. In psmux on Windows the sidebar draws nothing.
+- **Only on macOS:** noticing that you are away, other than by sleep. In psmux on Windows the sidebar draws nothing.
