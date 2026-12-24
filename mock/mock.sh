@@ -5,7 +5,8 @@
 #   mock.sh new       start tmux empty, as on a new day: one shell, no agent
 #   mock.sh names     add windows: shop-web cloned twice, and others of that name
 #   mock.sh calm      no agent waits for you;   mock.sh waits    one does
-#   mock.sh offline   the sync repository does not answer;   mock.sh online   it does
+#   mock.sh offline   no network;   mock.sh refused   the login is refused;   mock.sh online   all well
+#   mock.sh five      the 5 minutes of `+` are over
 #   mock.sh reset     start over;   mock.sh stop    close it
 # DWA_MOCK=<name> makes a second copy beside it.
 set -eu
@@ -34,7 +35,6 @@ conf() {
 set -g default-terminal "tmux-256color"
 set -s focus-events on
 set -g status-right "MOCK"
-set-environment -g DWA_MOCK_MORE 20
 set-environment -g PATH "$root/bin:$PATH"
 run-shell -b '$DWA sidebar auto'
 C
@@ -57,6 +57,8 @@ synced() {
   git -C "$DWA_HOME/.sync" config remote.origin.uploadpack 'sleep 1; git-upload-pack'
   git -C "$DWA_HOME/.sync" config remote.origin.receivepack 'sleep 1; git-receive-pack'
 }
+
+answers() { git -C "$DWA_HOME/.sync" config remote.origin.uploadpack "$1"; }
 
 fresh() {
   mkdir -p "$DWA_HOME" "$root/work" "$CLAUDE_CONFIG_DIR"; build; conf
@@ -89,9 +91,11 @@ case ${1:-open} in
          done ;;
   calm) "$DWA" agent working --id m2 ;;
   waits) "$DWA" agent waiting --id m2 ;;
-  offline) mv "$root/remote.git" "$root/away.git" ;;
-  online) mv "$root/away.git" "$root/remote.git" ;;
+  offline) answers "echo 'ssh: Could not resolve hostname example.com' >&2; false" ;;
+  refused) answers "echo 'git@example.com: Permission denied (publickey).' >&2; false" ;;
+  online) answers 'sleep 1; git-upload-pack' ;;
+  five) t run-shell -b "$DWA sidebar goodbye --again $(t show-options -sqv @dwa-sidebar-more)" ;;
   reset) down; rm -rf "$root"; exec "$0" open ;;
   stop) down ;;
-  *) sed -n '2,11p' "$0"; exit 1 ;;
+  *) sed -n '2,12p' "$0"; exit 1 ;;
 esac

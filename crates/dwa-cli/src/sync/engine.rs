@@ -228,6 +228,21 @@ impl Syncer {
         Ok(out)
     }
 
+    /// Whether `files` differ from `commit`'s in nothing but what the agents do.
+    fn only_states(&self, commit: Option<&str>, files: &[&'static str]) -> Result<bool> {
+        let blobs = self.blobs(commit)?;
+        for name in files {
+            let Some(sha) = blobs.get(*name) else { return Ok(false) };
+            let tmp = self.blob_file(sha, &format!("dwa-states-{name}"))?;
+            let theirs = db::hash_but_states(&tmp);
+            remove_db(&tmp);
+            if theirs? != db::hash_but_states(self.live(name))? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     /// Whether the live data changed since the base: changes not sent yet (no network).
     pub fn local_changed(&self) -> Result<bool> {
         Ok(!self.differing(self.base()?.as_deref())?.is_empty())
@@ -284,12 +299,17 @@ impl Syncer {
 
     /// One sync: bring the remote's edits in, then send this machine's data.
     pub fn sync(&self) -> Result<Outcome> {
+        self.sync_but(false)
+    }
+
+    /// The same; with `states_wait` nothing is sent when only what the agents do changed.
+    pub fn sync_but(&self, states_wait: bool) -> Result<Outcome> {
         let _op = lock::exclusive(&self.op_lock())?;
         let began = super::seen::began(&self.mirror);
-        let done = self.exchange();
+        let done = self.exchange(states_wait);
         let why = match &done {
             Ok(Outcome::Synced { .. }) => None,
-            Ok(Outcome::Offline(_)) => Some("offline".to_string()),
+            Ok(Outcome::Offline(why)) => Some(super::in_short(why)),
             Ok(Outcome::Held { .. }) => Some("changes here are not sent".to_string()),
             Err(e) => Some(format!("{e:#}")),
         };
@@ -297,7 +317,7 @@ impl Syncer {
         done
     }
 
-    fn exchange(&self) -> Result<Outcome> {
+    fn exchange(&self, states_wait: bool) -> Result<Outcome> {
         let mut merged: Option<Report> = None;
         for _ in 0..3 {
             if let Err(e) = self.fetch() {
@@ -315,7 +335,7 @@ impl Syncer {
                 self.set_base(r)?;
             }
             let changed = self.differing(remote.as_deref())?;
-            if changed.is_empty() {
+            if changed.is_empty() || states_wait && self.only_states(remote.as_deref(), &changed)? {
                 return Ok(Outcome::Synced { pushed: false, merged });
             }
             if self.held(remote.as_deref())? {
@@ -541,6 +561,42 @@ mod tests {
         b.s.sync().unwrap();
         a.s.sync().unwrap();
         settled(&a, &b);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn r_sync_what_agents_do_waits_and_time_does_not() {
+        let (root, _, a, b) = two("states");
+        a.sql("INSERT INTO agent (id, kind, machine, state, since, opened_at) VALUES ('x', 'claude', 'laptop', 'working', 250, 250);");
+        let sent = |m: &Machine, wait| matches!(m.s.sync_but(wait).unwrap(), Outcome::Synced { pushed: true, .. });
+        assert!(sent(&a, true), "a new agent goes out at once");
+        a.sql("UPDATE agent SET state = 'waiting', since = 300;");
+        assert!(!sent(&a, true));
+        a.sql("UPDATE stretch SET seen_at = seen_at + 300;");
+        assert!(sent(&a, true), "that the clock runs goes out, and the state with it");
+        a.sql("UPDATE agent SET state = 'done', since = 400;");
+        assert!(!sent(&a, true));
+        b.sql(&time("desktop", 40, 50));
+        assert!(sent(&b, true));
+        assert!(!sent(&a, true), "what came in is no reason to send");
+        assert_eq!(a.holds().len(), 3);
+        assert!(sent(&a, false), "the last one sends all");
+        b.s.sync().unwrap();
+        settled(&a, &b);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_sync_leaves_word_of_how_it_went() {
+        use super::super::seen::{read, Went};
+        let (root, remote, a, _) = two("seen");
+        let well = read(&a.s.mirror).unwrap();
+        assert!(well.went == Went::Well && well.well_at > 0);
+        std::fs::rename(&remote, root.join("gone.git")).unwrap();
+        a.s.sync().unwrap();
+        let badly = read(&a.s.mirror).unwrap();
+        assert!(matches!(&badly.went, Went::Badly(why) if why != "offline"), "{badly:?}");
+        assert_eq!(badly.well_at, well.well_at, "when it last went well stays");
         let _ = std::fs::remove_dir_all(root);
     }
 

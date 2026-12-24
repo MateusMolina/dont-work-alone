@@ -208,6 +208,40 @@ fn r_quit_leaves_nothing_until_dwa() {
 }
 
 #[test]
+fn r_quit_asks_while_an_agent_waits() {
+    let Some(s) = Server::new("asks") else { return };
+    s.start();
+    s.until("the sidebar", || s.sidebar().len() == 1);
+    s.attach();
+    s.agent();
+    let screen = || s.run(&s.outer(), &["capture-pane", "-p"]);
+    let press = |key: &str| drop(s.run(&s.outer(), &["send-keys", key]));
+    let more = || s.tmux(&["show-options", "-sqv", "@dwa-sidebar-more"]);
+    s.key("q");
+    s.until("it asks", || screen().contains("An agent waits for you"));
+    press("Escape");
+    s.until("it stays", || !screen().contains("An agent waits"));
+    assert!(s.sidebar().len() == 1 && s.runs() && more().is_empty());
+    s.key("q");
+    s.until("it asks again", || screen().contains("An agent waits for you"));
+    press("+");
+    s.until("5 minutes more", || !more().is_empty());
+    // Those of an earlier `+` count no more.
+    s.inside(&["sidebar", "goodbye", "--again", "1"]);
+    assert!(!screen().contains("An agent waits") && s.sidebar().len() == 1);
+    // The minutes are over.
+    s.tmux(&["run-shell", "-b", &format!("{DWA} sidebar goodbye --again {}", more())]);
+    s.until("it asks by itself", || screen().contains("An agent waits for you"));
+    // Keys count once none came for a moment.
+    std::thread::sleep(Duration::from_millis(1700));
+    press("q");
+    s.until("it is off, and says so", || s.sidebar().is_empty() && !s.runs() && screen().contains("dwa is off"));
+    assert_eq!(s.agents(), 1, "quitting closes none");
+    press("x");
+    s.until("the screen closes", || !screen().contains("dwa is off"));
+}
+
+#[test]
 fn r_thin_stays_when_tmux_starts_anew() {
     let Some(s) = Server::new("thin") else { return };
     s.start();

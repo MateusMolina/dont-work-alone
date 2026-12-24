@@ -41,6 +41,8 @@ const ICON: &str = "@dwa-sidebar-icon";
 /// On the server, while the prefix key and `KEY` lead to the sidebar.
 const BOUND: &str = "@dwa-sidebar-key";
 const KEY: &str = "a";
+/// On the server, while the person has 5 minutes more: which ones.
+const MORE: &str = "@dwa-sidebar-more";
 /// The pane of the sidebar in the current window, or nothing.
 const HERE: &str = "#{P:#{?#{@dwa-sidebar-pane},#{pane_id},}}";
 
@@ -171,22 +173,27 @@ pub fn splash(client: &str) -> Result<()> {
     popup(&["-c", client, "-B", "-w", "100%", "-h", "100%", &command("break")])
 }
 
-/// Opens the screen of `q` on the terminal used last; `again` when the minutes asked for are over.
-pub fn goodbye(again: bool) -> Result<()> {
-    if off() {
+/// Opens the screen of `q` on the terminal used last, and waits until it is closed; with
+/// `again`, only when those are still the minutes the person asked for. Where it cannot be shown,
+/// `q` just quits.
+pub fn goodbye(again: Option<String>) -> Result<()> {
+    if off() || again.is_some() && again != Some(tmux(&["show-options", "-sqv", MORE])?) {
         return Ok(());
     }
-    // No terminal to show it on.
-    if !again && tmux(&["list-clients"])?.is_empty() {
+    tmux(&["set-option", "-su", MORE])?;
+    let what = command(if again.is_some() { "bye --again" } else { "bye" });
+    let shown = std::process::Command::new("tmux").args(["display-popup", "-E", "-B", "-w", "100%", "-h", "100%", &what]).output()?.status.success();
+    if !shown && again.is_none() && !off() {
         return quit();
     }
-    popup(&["-B", "-w", "100%", "-h", "100%", &command(if again { "bye --again" } else { "bye" })])
+    Ok(())
 }
 
-/// Presses `q` once more for the person, in 5 minutes. A shortcut: a second one is not told from the first.
+/// Presses `q` once more for the person, in 5 minutes.
 pub fn bye_later() -> Result<()> {
-    let secs = env_nonempty("DWA_MOCK_MORE").unwrap_or_else(|| "300".into());
-    tmux(&["run-shell", "-b", "-d", &secs, &command("goodbye --again").replace('#', "##")])?;
+    let id = crate::sync::seen::millis().to_string();
+    tmux(&["set-option", "-s", MORE, &id])?;
+    tmux(&["run-shell", "-b", "-d", "300", &command(&format!("goodbye --again {id}")).replace('#', "##")])?;
     message("5 minutes more, then dwa asks again");
     Ok(())
 }
@@ -313,6 +320,7 @@ pub fn quit() -> Result<()> {
         tmux(&["unbind-key", "-T", "prefix", KEY])?;
     }
     tmux(&["set-option", "-su", BOUND])?;
+    tmux(&["set-option", "-su", MORE])?;
     for p in snapshot()?.panes.iter().filter(|p| !p.icon.is_empty()) {
         set_icon(&p.id, "");
     }

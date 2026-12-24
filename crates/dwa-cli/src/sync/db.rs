@@ -49,6 +49,12 @@ pub fn hash_but_moments(path: &Path) -> Result<Option<u64>> {
     hash_but(path, &[("agent", "state"), ("agent", "since"), ("stretch", "seen_at")])
 }
 
+/// The same, for all but what the agents do: that the clock still runs is written every 5 minutes
+/// only, and has to reach the other machines (`dwa_core::timeline::LAPSE`).
+pub fn hash_but_states(path: &Path) -> Result<Option<u64>> {
+    hash_but(path, &[("agent", "state"), ("agent", "since")])
+}
+
 /// All but these columns: (table, column).
 fn hash_but(path: &Path, but: &[(&str, &str)]) -> Result<Option<u64>> {
     if !path.exists() {

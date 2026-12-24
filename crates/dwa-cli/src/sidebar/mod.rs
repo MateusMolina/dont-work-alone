@@ -45,7 +45,7 @@ pub enum SidebarCmd {
     /// Open the screen of `q`
     Goodbye {
         #[arg(long)]
-        again: bool,
+        again: Option<String>,
     },
     /// The screen of `q`
     Bye {

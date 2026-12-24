@@ -32,7 +32,7 @@ const KEYS: [(&str, &str); 11] = [
     ("t", "today's target"),
     ("Esc", "back to your pane"),
     ("a", "thin, or wide"),
-    ("q", "quit; dwa starts it"),
+    ("q", "the day, and quit"),
     ("?", "these keys"),
 ];
 

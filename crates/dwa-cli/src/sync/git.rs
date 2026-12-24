@@ -30,9 +30,22 @@ impl Output {
     /// follows is generic), else the last line.
     pub fn why(&self) -> String {
         let lines: Vec<&str> = self.stderr.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
-        let line = lines.iter().find(|l| l.starts_with("fatal:") || l.starts_with("error:")).or(lines.last()).copied().unwrap_or("failed");
+        let at = lines.iter().position(|l| l.starts_with("fatal:") || l.starts_with("error:"));
+        // Of ssh git only says that it could not read: why stands in the line before.
+        let at = at.map(|i| if i > 0 && lines[i].contains("Could not read from remote") { i - 1 } else { i });
+        let line = at.map(|i| lines[i]).or(lines.last().copied()).unwrap_or("failed");
         line.trim_start_matches("fatal:").trim_start_matches("error:").trim().to_string()
     }
+}
+
+/// Whether git failed for want of a network, and not because the remote refused.
+pub fn no_network(why: &str) -> bool {
+    const SIGNS: [&str; 11] = [
+        "could not resolve", "couldn't resolve", "timed out", "connection refused", "connection reset", "network is unreachable",
+        "network is down", "no route to host", "failed to connect", "couldn't connect", "can't assign requested address",
+    ];
+    let why = why.to_lowercase();
+    SIGNS.iter().any(|s| why.contains(s))
 }
 
 impl Git {
@@ -54,6 +67,8 @@ impl Git {
         c.args(["-c", "commit.gpgsign=false", "-c", "core.autocrlf=false", "-c", "core.fsmonitor=false"]);
         c.args(args);
         c.env("GIT_TERMINAL_PROMPT", "0");
+        // What it says is read here.
+        c.env("LC_ALL", "C");
         if let Some(ssh) = self.ssh {
             c.env("GIT_SSH_COMMAND", ssh);
         }
@@ -126,4 +141,26 @@ pub fn clone(url: &str, into: &Path) -> Result<()> {
         bail!("git clone {url} failed (see above): check the URL, and that `git clone {url}` works from this shell");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn why_it_failed_and_whether_that_is_the_network() {
+        let why = |stderr: &str| Output { ok: false, stdout: Vec::new(), stderr: stderr.into() }.why();
+        let tail = "fatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\nand the repository exists.\n";
+        for (said, reason, network) in [
+            (format!("ssh: Could not resolve hostname github.com: nodename nor servname provided\n{tail}"), "ssh: Could not resolve hostname github.com: nodename nor servname provided", true),
+            (format!("git@github.com: Permission denied (publickey).\n{tail}"), "git@github.com: Permission denied (publickey).", false),
+            (format!("ERROR: Repository not found.\n{tail}"), "ERROR: Repository not found.", false),
+            (tail.to_string(), "Could not read from remote repository.", false),
+            ("fatal: unable to access 'https://x/': Could not resolve host: x\n".into(), "unable to access 'https://x/': Could not resolve host: x", true),
+            ("fatal: unable to access 'https://x/': The requested URL returned error: 403\n".into(), "unable to access 'https://x/': The requested URL returned error: 403", false),
+        ] {
+            assert_eq!((why(&said).as_str(), no_network(&why(&said))), (reason, network));
+        }
+        assert!(no_network("git fetch timed out after 60s"));
+    }
 }

@@ -1,6 +1,6 @@
 //! What `q` shows: the day, counted up once more, and the agents that wait for the person.
 //! With none it quits at once, behind this screen; with one it asks first. Once dwa is off, the
-//! mark of the sync says whether the last one went well. A prototype.
+//! mark of the sync says whether the last one went well (r-quit, r-sync).
 
 use super::{splash, tmux, view};
 use crate::sync::seen::{self, Seen, Went};
@@ -21,6 +21,8 @@ const RISE: Duration = Duration::from_millis(1400);
 const FRAME: Duration = Duration::from_millis(33);
 /// It may come by itself while the person types: keys count only once none came for this long.
 const STILL: Duration = Duration::from_millis(1500);
+/// Longer than one that was under way when dwa went off may take.
+const LATE: i64 = 150_000;
 const NAMES: usize = 5;
 const NAME: usize = 22;
 const BAR: usize = 24;
@@ -58,8 +60,7 @@ fn quit() -> Result<i64> {
 fn sync(off: Option<i64>) -> Option<Seen> {
     let mut s = crate::sync::seen()?;
     if let Some(at) = off.filter(|at| s.began < *at) {
-        let late = seen::millis() - at > 90_000;
-        s.went = if late { Went::Badly("nothing came of it".into()) } else { Went::GoesOn };
+        s.went = if seen::millis() - at > LATE { Went::Badly("nothing came of it".into()) } else { Went::GoesOn };
     }
     Some(s)
 }
@@ -173,7 +174,11 @@ fn draw(f: &mut Frame, bye: &Bye, asks: bool, sync: Option<&Seen>, risen: f64) {
         lines.push(Line::raw(""));
     }
     if let Some(s) = sync {
-        lines.push(view::sync_line(s));
+        let mut line = view::sync_line(s);
+        for span in line.spans.iter_mut().skip(1) {
+            span.content = view::cut(&span.content, 70).into();
+        }
+        lines.push(line);
         lines.push(Line::raw(""));
     }
     lines.push(Line::styled(if asks { "q  quit   ·   +  5 min more   ·   Esc  stay" } else { "dwa is off: `dwa` brings it back   ·   any key" }, dim));
@@ -181,9 +186,58 @@ fn draw(f: &mut Frame, bye: &Bye, asks: bool, sync: Option<&Seen>, risen: f64) {
     let area = f.area();
     let height = (lines.len() as u16).min(area.height);
     let at = Rect { y: area.y + (area.height - height) / 2, height, ..area };
-    f.render_widget(Paragraph::new(lines).centered(), at);
+    // In a low terminal the end has to be seen: the keys are there.
+    let skip = (lines.len() as u16).saturating_sub(height);
+    f.render_widget(Paragraph::new(lines).centered().scroll((skip, 0)), at);
 }
 
 fn pad(s: &str, width: usize) -> String {
     format!("{s}{}", " ".repeat(width.saturating_sub(Span::raw(s).width())))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dwa_core::model::Home;
+    use dwa_core::service::Spent;
+    use ratatui::backend::TestBackend;
+    use ratatui::Terminal;
+
+    fn lines(bye: &Bye, sync: Option<&Seen>, risen: f64, height: u16) -> Vec<String> {
+        let mut t = Terminal::new(TestBackend::new(100, height)).unwrap();
+        t.draw(|f| draw(f, bye, !bye.waiting.is_empty(), sync, risen)).unwrap();
+        let b = t.backend().buffer();
+        let line = |y| (0..100).map(|x| b[(x, y)].symbol()).collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ");
+        (0..height).map(line).filter(|l| !l.is_empty()).collect()
+    }
+
+    fn day(waiting: bool) -> Bye {
+        let spent = |name: &str, minutes: i64| Spent { home: Home::Repository(format!("me/{name}")), agent: None, secs: minutes * 60 };
+        let agent = Agent { id: "a".into(), kind: "claude".into(), repository: Some("me/web".into()), folder: None, branch: None, machine: "m".into(), state: AgentState::Waiting, since: 0, opened_at: 0 };
+        Bye {
+            st: Status { spent: vec![spent("web", 30), spent("api", 60)], running: None, rest: None, agents: Vec::new(), delegates: Vec::new(), full: 45 * 60, target: 3 },
+            date: "Thursday 24 December".into(),
+            waiting: if waiting { vec![agent] } else { Vec::new() },
+            working: 2,
+            titles: HashMap::from([("a".into(), "Choose a date picker".into())]),
+        }
+    }
+
+    #[test]
+    fn r_quit_shows_the_day_and_the_last_sync() {
+        let well = Seen { went: Went::GoesOn, began: 0, well_at: 0 };
+        let l = lines(&day(false), Some(&well), 1.0, 40);
+        assert_eq!(l[0], "Thursday 24 December");
+        assert_eq!(l[6..9], ["●●○ 2/3".to_string(), format!("api {} 1h00", "━".repeat(24)), format!("web {} 30m", "━".repeat(12))]);
+        assert_eq!(l[9..], ["2 agents are at work, and go on", "↕ syncing", "dwa is off: `dwa` brings it back · any key"]);
+        assert_eq!(lines(&day(false), None, 0.0, 40)[6], "○○○ 0/3", "it counts up from nothing");
+    }
+
+    #[test]
+    fn r_quit_asks_while_an_agent_waits() {
+        let l = lines(&day(true), None, 1.0, 40);
+        assert_eq!(l[9..11], ["An agent waits for you", "? web Choose a date picker"]);
+        assert_eq!(l.last().unwrap(), "q quit · + 5 min more · Esc stay");
+        assert_eq!(lines(&day(true), None, 1.0, 8).last().unwrap(), "q quit · + 5 min more · Esc stay", "in a low terminal too");
+    }
 }

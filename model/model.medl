@@ -79,8 +79,9 @@ Each rule has a case with its result, which a test checks.
     [:case] At minute 30 you leave tmux open, watch a film for two hours in the browser and type in tmux: a break started at 35, your key ends it, and the day has no circle more.
 
 [:rule [#r-quit]]
-    `q` in the @sidebar quits in that tmux: there nothing shows and nothing counts until `dwa`, or until it starts anew.
+    `q` in the @sidebar quits in that tmux: there nothing shows and nothing counts until `dwa`, or until it starts anew. A screen shows the time of the @day, its @circle|pl and its @repository|pl, until a key. While an @agent on the machine waits for the person it asks first: `q` quits, `+` asks again in 5 minutes, Esc stays. Nothing else holds it up: not an @agent at work, not what git says.
     [:case] You use one machine, press `q` at minute 10, work on for half an hour, open a new agent, and run `dwa`: the sidebar is back only then, and the clock says 10, as on every machine that syncs.
+    [:case] An agent in `shop-web` waits for you and one in `notes` works. You press `q`, then `+`, answer the first, and go on: 5 minutes later the screen comes by itself, dwa is off, and both agents work on.
 
 ## The sidebar
 [#rules-sidebar]
@@ -124,8 +125,9 @@ Each rule has a case with its result, which a test checks.
     [:case] You close an agent after it gave away three pieces of work and judged two: all three stay, one without an outcome, and dwa asks nothing.
 
 [:rule [#r-sync]]
-    Machines that sync share all of it, over a private git repository, as long as tmux runs, and lose nothing that either added. What could not be sent goes with the next start. Where both changed the same thing, that of the machine that syncs last holds on both.
+    Machines that sync share all of it, over a private git repository, as long as tmux runs, and lose nothing that either added. What could not be sent goes with the next start. Where both changed the same thing, that of the machine that syncs last holds on both. `↕` in the @sidebar, and on the screen of `q`, is grey when the last sync went well, white while one goes on, and yellow when it failed; `?` says when, or why.
     [:case] The laptop is offline all morning while you work an hour on it, and half an hour on the desktop: once both have synced, the day says 1h30 on both.
+    [:case] You press `q` with the network down: the screen says `not synced: offline`. With an expired login it says what git said.
 
 ## What you cannot see
 [#unseen]
@@ -137,6 +139,6 @@ Each rule has a case with its result, which a test checks.
 - **Can be lost:** what is typed at the moment a break starts, and the key that ends it.
 - **Not known:** what agents on a server do that is reached over ssh, and when an agy that was given work ends: it is not in the number of those in the background.
 - **Known to git only since the last fetch:** what `↓` counts. dwa does not fetch. Changed files that are not committed are not shown.
-- **Off by a little:** a `cd`, a commit or a moved window shows after about 4 seconds; another machine, after about a minute.
+- **Off by a little:** a `cd`, a commit or a moved window shows after about 4 seconds; another machine, after about a minute, and what an agent does there, such as that it waits, after about 6.
 - **Not tried yet:** a real sleep of the machine, shutting it down with tmux open, a real ssh, `x` on a real Claude Code or agy.
 - **Only on macOS:** noticing that you are away, other than by sleep. In psmux on Windows the sidebar draws nothing.
