@@ -90,3 +90,8 @@ Mock: `mock/mock.sh`, the real dwa with made-up data in `~/.cache/dwa-thin`, on 
 - **Settled, built:** the owner (or the folder above) in the heading where two would look the same; without a remote a repository is its path; the folder is shown too when a repository is open in several.
 - **Chosen by the agent, not yet judged:** `shop/` in place of `□ shop`. The page's Word @repository has the rule on names.
 - **Known:** the host of a remote is ignored (left so). A repository that gets a remote is a new one, and those without a remote had only the folder's name before: their time so far stays under that.
+
+## 13. The folder on a line of its own (replaces `shop/` in 12)
+- **Said:** "I think the folder/worktree can be in a different line with a symbol on the left, as the branch"
+- **Found:** SF Mono, the font of Terminal, has of the likely symbols only `□` and `▸`; not `⌂`, `▤`, `◫`.
+- **Built:** `/ shop` below the branch, always. The symbol was chosen by the agent, not yet judged.

@@ -486,8 +486,8 @@ fn folder<'a>(v: &View, st: &Status, home: &Home, c: &'a Checkout) -> Option<&'a
     c.worktree.as_deref().or_else(|| c.root.rsplit(['/', '\\']).next().filter(|_| several()))
 }
 
-/// A branch with what is not pushed and not pulled, and its `folder/` beside it, or
-/// below when it does not fit; all grey when nothing is special about it (r-git). The fonts of Terminal, Menlo, SF Mono and Fira Code have the symbols.
+/// A branch with what is not pushed and not pulled, and its folder below it;
+/// all grey when nothing is special about it (r-git). The fonts of Terminal, Menlo, SF Mono and Fira Code have the symbols.
 fn branch(c: &Checkout, folder: Option<&str>, width: usize) -> Vec<Vec<Span<'static>>> {
     let style = if c.plain() { DIM } else { Style::new().fg(Color::Magenta) };
     let sign = |s: &'static str| Span::styled(s, style);
@@ -496,14 +496,7 @@ fn branch(c: &Checkout, folder: Option<&str>, width: usize) -> Vec<Vec<Span<'sta
     let name = cut(&c.branch, width.saturating_sub(2 + columns(&arrows)));
     let mut lines = vec![vec![sign("⌥ "), Span::styled(name, DIM), Span::raw(arrows)]];
     if let Some(folder) = folder {
-        let own = [Span::styled(cut(folder, width.saturating_sub(1)), DIM), sign("/")];
-        let used: usize = lines[0].iter().map(Span::width).sum();
-        if used + 3 + columns(folder) <= width {
-            lines[0].push(Span::raw("  "));
-            lines[0].extend(own);
-        } else {
-            lines.push(own.into());
-        }
+        lines.push(vec![sign("/ "), Span::styled(cut(folder, width.saturating_sub(2)), DIM)]);
     }
     lines
 }
@@ -719,15 +712,13 @@ mod tests {
         let titles = HashMap::from([("a", "Limits"), ("b", "Fix the login"), ("c", "Cart")]);
         let v = View { git: Some(git), titles, windows: &windows, ..view(&st) };
         let shown = [
-            " 0 ✓ Limits", "     ⌥ main", " 1 ✓ Fix the login", "     ⌥ fix-login ↑2", "     api-login/", " 2   zsh", "     ⌥ main ↑1", "   ✓ claude", "     ⌥ far-away", "     on desk",
+            " 0 ✓ Limits", "     ⌥ main", " 1 ✓ Fix the login", "     ⌥ fix-login ↑2", "     / api-login", " 2   zsh", "     ⌥ main ↑1", "   ✓ claude", "     ⌥ far-away", "     on desk",
             RULE, " web", " 3 ✓ Cart", "     ⌥ feature/keep-t… ↑1 ↓3",
         ];
         assert_eq!(lines(&v, 24)[4..18], shown);
         let b = buffer(&v, 24);
         assert_eq!([5, 7, 10].map(|y| b[(5, y)].fg), [Color::DarkGray, Color::Magenta, Color::Magenta]);
         assert!(!lines(&View { git: None, ..v }, 24).concat().contains('⌥'));
-        let short = on("fix", false, Some("api"), 0, 0);
-        assert_eq!(branch(&short, Some("api"), 23).len(), 1, "beside it where it fits");
     }
 
     #[test]
@@ -738,8 +729,8 @@ mod tests {
         let st = status(vec![], vec![]);
         let git = HashMap::from([("@0", &shop), ("@1", &web), ("@2", &bobs)]);
         let l = lines(&View { git: Some(git), windows: &windows, ..view(&st) }, 24);
-        let shown = [" alice/shop-web", " 0   zsh", "     ⌥ main  shop/", " 1   zsh", "     ⌥ main  web/", RULE, " bob/shop-web", " 2   zsh", "     ⌥ main", RULE, " notes"];
-        assert_eq!(l.iter().skip_while(|l| !l.contains("alice")).take(11).collect::<Vec<_>>(), shown.iter().collect::<Vec<_>>());
+        let shown = [" alice/shop-web", " 0   zsh", "     ⌥ main", "     / shop", " 1   zsh", "     ⌥ main", "     / web", RULE, " bob/shop-web", " 2   zsh", "     ⌥ main", RULE, " notes"];
+        assert_eq!(l.iter().skip_while(|l| !l.contains("alice")).take(13).collect::<Vec<_>>(), shown.iter().collect::<Vec<_>>());
     }
 
     #[test]
