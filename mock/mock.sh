@@ -5,6 +5,7 @@
 #   mock.sh new       start tmux empty, as on a new day: one shell, no agent
 #   mock.sh names     add windows: shop-web cloned twice, and others of that name
 #   mock.sh calm      no agent waits for you;   mock.sh waits    one does
+#   mock.sh offline   the sync repository does not answer;   mock.sh online   it does
 #   mock.sh reset     start over;   mock.sh stop    close it
 # DWA_MOCK=<name> makes a second copy beside it.
 set -eu
@@ -48,10 +49,19 @@ data() {
     echo "INSERT INTO rest VALUES('r1',$((now - 105 * 60)),$((now - 96 * 60)),0),('r2',$((now - 45 * 60)),$((now - 41 * 60)),0);"; } | sqlite3 "$DWA_HOME/dwa.db"
 }
 
+# A sync repository of its own, as slow as one on the network.
+synced() {
+  [ ! -d "$DWA_HOME/.sync" ] || return 0
+  git init -q --bare -b main "$root/remote.git"
+  "$DWA" sync init "$root/remote.git" >/dev/null
+  git -C "$DWA_HOME/.sync" config remote.origin.uploadpack 'sleep 1; git-upload-pack'
+  git -C "$DWA_HOME/.sync" config remote.origin.receivepack 'sleep 1; git-receive-pack'
+}
+
 fresh() {
   mkdir -p "$DWA_HOME" "$root/work" "$CLAUDE_CONFIG_DIR"; build; conf
   project shop-api fix-login; project shop-web main; project notes main
-  "$DWA" config set machine mock >/dev/null; "$DWA" config set auto-update off >/dev/null; data
+  "$DWA" config set machine mock >/dev/null; "$DWA" config set auto-update off >/dev/null; data; synced
 }
 size() { echo "-x $(tput cols 2>/dev/null || echo 160) -y $(tput lines 2>/dev/null || echo 45)"; }
 full() {
@@ -69,7 +79,7 @@ case ${1:-open} in
   open) [ -d "$DWA_HOME" ] || fresh; up || full; [ -n "${NO_ATTACH:-}" ] || exec tmux -L "$name" attach ;;
   new) [ -d "$DWA_HOME" ] || fresh; down
        cd "$root/work/notes"; [ -n "${NO_ATTACH:-}" ] && exec tmux -L "$name" -f "$root/tmux.conf" new-session -d -s work; exec tmux -L "$name" -f "$root/tmux.conf" new-session -s work ;;
-  reload) build; conf; date > "$DWA_HOME/.sidebar/renewed"; echo reloaded ;;
+  reload) build; conf; synced; date > "$DWA_HOME/.sidebar/renewed"; echo reloaded ;;
   names) up || { echo 'open it first'; exit 1; }
          for r in shop:alice web:alice bob/shop-web:bob none/shop-web:; do
            d="$root/work/${r%%:*}"; who=${r#*:}
@@ -79,7 +89,9 @@ case ${1:-open} in
          done ;;
   calm) "$DWA" agent working --id m2 ;;
   waits) "$DWA" agent waiting --id m2 ;;
+  offline) mv "$root/remote.git" "$root/away.git" ;;
+  online) mv "$root/away.git" "$root/remote.git" ;;
   reset) down; rm -rf "$root"; exec "$0" open ;;
   stop) down ;;
-  *) sed -n '2,10p' "$0"; exit 1 ;;
+  *) sed -n '2,11p' "$0"; exit 1 ;;
 esac

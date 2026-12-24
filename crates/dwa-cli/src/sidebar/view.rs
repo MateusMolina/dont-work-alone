@@ -5,6 +5,7 @@
 //! THIRD_PARTY_LICENSES.
 
 use crate::place::Checkout;
+use crate::sync::seen::{Seen, Went};
 use dwa_core::model::{Agent, AgentState, Home};
 use dwa_core::service::Status;
 use dwa_core::time::{fmt_clock, Ts};
@@ -61,6 +62,8 @@ pub struct View<'a> {
     pub here: Option<Key>,
     /// Counts up while a spinner turns.
     pub turn: usize,
+    /// How the last sync went, when there is one.
+    pub sync: Option<&'a Seen>,
     pub asks: Option<Question<'a>>,
     /// What a key did, or why it failed.
     pub said: Option<(&'a str, bool)>,
@@ -173,6 +176,27 @@ fn background(st: &Status, v: &View, home: &Home) -> usize {
     st.delegates.iter().filter(|h| *h == home).count() + st.agents.iter().filter(alone).count()
 }
 
+/// The mark of the sync, the same wherever it shows: grey when all is in step, white while it
+/// syncs, yellow when it could not.
+pub fn sync_mark(s: &Seen) -> Span<'static> {
+    let style = match s.went {
+        Went::Well => DIM,
+        Went::GoesOn => Style::new().add_modifier(Modifier::BOLD),
+        Went::Badly(_) => Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD),
+    };
+    Span::styled("↕", style)
+}
+
+/// The mark, and what it says.
+pub fn sync_line(s: &Seen) -> Line<'static> {
+    let (text, style) = match &s.went {
+        Went::Well => (format!("synced {}", crate::sync::when(s.well_at).trim_start_matches("today ")), DIM),
+        Went::GoesOn => ("syncing".into(), Style::new()),
+        Went::Badly(why) => (format!("not synced: {why}"), Style::new().fg(Color::Yellow)),
+    };
+    Line::from(vec![sync_mark(s), Span::styled(format!(" {text}"), style)])
+}
+
 /// The thin sidebar: the minutes in the circle or the break, the full circles, and the windows by
 /// number with what their agents do.
 fn draw_thin(f: &mut Frame, v: &View, st: &Status) {
@@ -205,6 +229,10 @@ fn draw_thin(f: &mut Frame, v: &View, st: &Status) {
             reach = lines.len();
         }
     }
+    let [area, foot] = Layout::vertical([Constraint::Fill(1), Constraint::Length(u16::from(v.sync.is_some()))]).areas(area);
+    if let Some(s) = v.sync {
+        f.render_widget(Paragraph::new(sync_mark(s)), foot);
+    }
     let skip = reach.saturating_sub(area.height as usize) as u16;
     f.render_widget(Paragraph::new(lines).scroll((skip, 0)), area);
 }
@@ -229,7 +257,13 @@ pub fn draw(f: &mut Frame, v: &View) {
             foot.extend(words(said, width.saturating_sub(2)).into_iter().take(8).map(|l| Line::styled(format!(" {l}"), style)));
         }
         let reach = if v.prefix.is_empty() { String::new() } else { format!(" · {} a comes here", v.prefix) };
-        foot.push(Line::styled(cut(&format!(" ? keys{reach}"), width), DIM));
+        // The mark of the sync at the right end.
+        let room = if v.sync.is_some() { width.saturating_sub(2) } else { width };
+        let keys = cut(&format!(" ? keys{reach}"), room);
+        let gap = " ".repeat(room.saturating_sub(columns(&keys)));
+        let mut line = vec![Span::styled(format!("{keys}{gap}"), DIM)];
+        line.extend(v.sync.map(sync_mark));
+        foot.push(Line::from(line));
     }
     let head = v.status.map(|st| head(st, width)).unwrap_or_default();
     let heights = [Constraint::Length(head.len() as u16), Constraint::Fill(1), Constraint::Length(foot.len() as u16)];
@@ -237,7 +271,13 @@ pub fn draw(f: &mut Frame, v: &View) {
     f.render_widget(Paragraph::new(head), top);
     f.render_widget(Paragraph::new(foot), bottom);
     if v.help {
-        let lines: Vec<Line> = KEYS.iter().map(|(k, what)| Line::from(vec![Span::raw(format!(" {k:<6}")), Span::styled(*what, DIM)])).collect();
+        let mut lines: Vec<Line> = KEYS.iter().map(|(k, what)| Line::from(vec![Span::raw(format!(" {k:<6}")), Span::styled(*what, DIM)])).collect();
+        if let Some(s) = v.sync {
+            let line = sync_line(s);
+            let style = line.spans[1].style;
+            lines.push(Line::raw(""));
+            lines.extend(words(&line.to_string(), width.saturating_sub(2)).into_iter().map(|l| Line::styled(format!(" {l}"), style)));
+        }
         f.render_widget(Paragraph::new(lines), middle);
     } else if let Some(st) = v.status {
         draw_tiles(f, middle, v, st);

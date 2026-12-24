@@ -285,6 +285,19 @@ impl Syncer {
     /// One sync: bring the remote's edits in, then send this machine's data.
     pub fn sync(&self) -> Result<Outcome> {
         let _op = lock::exclusive(&self.op_lock())?;
+        let began = super::seen::began(&self.mirror);
+        let done = self.exchange();
+        let why = match &done {
+            Ok(Outcome::Synced { .. }) => None,
+            Ok(Outcome::Offline(_)) => Some("offline".to_string()),
+            Ok(Outcome::Held { .. }) => Some("changes here are not sent".to_string()),
+            Err(e) => Some(format!("{e:#}")),
+        };
+        super::seen::ended(&self.mirror, began, why);
+        done
+    }
+
+    fn exchange(&self) -> Result<Outcome> {
         let mut merged: Option<Report> = None;
         for _ in 0..3 {
             if let Err(e) = self.fetch() {

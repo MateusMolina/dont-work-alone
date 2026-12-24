@@ -56,19 +56,22 @@ pub struct App {
     said: Option<(String, bool)>,
     help: bool,
     pub turn: usize,
+    /// How the last sync went.
+    sync: Option<crate::sync::seen::Seen>,
     /// What did not come of a key here, until the next one.
     pub notice: Option<String>,
 }
 
 impl App {
     pub fn new(machine: String) -> App {
-        App { machine, status: None, now: 0, active: false, beside: None, windows: Vec::new(), window: None, elsewhere: HashMap::new(), shows_git: false, git: Git::default(), moved: None, sure: None, ask: None, said: None, help: false, turn: 0, notice: None }
+        App { machine, status: None, now: 0, active: false, beside: None, windows: Vec::new(), window: None, elsewhere: HashMap::new(), shows_git: false, git: Git::default(), moved: None, sure: None, ask: None, said: None, help: false, turn: 0, sync: None, notice: None }
     }
 
     /// Reads the state again.
     pub fn read(&mut self, svc: &Svc) -> Result<()> {
         self.now = svc.now();
         self.status = Some(svc.status()?);
+        self.sync = crate::sync::seen();
         self.shows_git = svc.shows_git()?;
         Ok(())
     }
@@ -140,6 +143,7 @@ impl App {
             git: self.shows_git.then(|| s.folders().into_iter().filter_map(|(of, folder)| Some((of, self.git.of(folder)?))).collect()),
             here: self.bar(),
             turn: self.turn,
+            sync: self.sync.as_ref(),
             asks: self.ask.as_ref().map(|answer| Question { prompt: "target for today", answer }),
             said: self.notice.as_deref().map(|s| (s, false)).or(self.said.as_ref().map(|(s, failed)| (s.as_str(), *failed))),
             help: self.help,

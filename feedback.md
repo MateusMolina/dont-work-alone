@@ -13,7 +13,15 @@
 - **Said:** "What about one random positive message?"
 - **Prototype:** one of 12 in italics below the repositories, once the counting ends; also while it asks.
 - **Chosen by the agent:** the 12 texts, in English, built in; each has to be true of a short or bad day too. The same one can come twice in a row.
+- **Then said:** "I think we can remove the message. It clutters." **Settled:** removed.
+
+## 4. Did the sync work?
+- **Said:** "I would like a sync indicator, maybe when the splashscreen shows it starts to sync. This sync indicator should be the same used in the sidebar when it is syncing. Something sutile. Rationale: I am always wondering if the sync worked or not."
+- **Found:** the sidebar had none; it only said once that syncing failed. Quitting already synced a last time, in the background, and its failure was said nowhere.
+- **Prototype:** `↕`, grey when in step, white while it syncs, yellow when it failed. In the sidebar at the right of the last line, thin too; `?` says it in words with the time. On the screen of `q` with words.
+- **Chosen by the agent:** the symbol (SF Mono has no `↻` or `⇅`); no motion; without a sync repository nothing shows; `q` on the question goes on to the goodbye instead of closing, so that the sync is seen; "synced" there means one that began after dwa was off.
 - **Settled:** not yet
+- **Open:** after 90 seconds without a sync the screen says that nothing came of it; a cut off sync shows as going on for 3 minutes.
 
 ## 2. Work left open
 - **Said:** "if any unwrapped work was left, if I want another 5 min to wrap up. Not so sure what constitutes unwrapped here. If we don't have a really weak rule (not assuming much about the user and repo habits), then better let this part go."

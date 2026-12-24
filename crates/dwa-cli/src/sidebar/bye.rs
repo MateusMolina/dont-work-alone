@@ -1,7 +1,9 @@
 //! What `q` shows: the day, counted up once more, and the agents that wait for the person.
-//! With none it quits at once, behind this screen; with one it asks first. A prototype.
+//! With none it quits at once, behind this screen; with one it asks first. Once dwa is off, the
+//! mark of the sync says whether the last one went well. A prototype.
 
 use super::{splash, tmux, view};
+use crate::sync::seen::{self, Seen, Went};
 use crate::{programs, Svc};
 use anyhow::Result;
 use dwa_core::model::{Agent, AgentState};
@@ -24,24 +26,7 @@ const NAME: usize = 22;
 const BAR: usize = 24;
 const TIME: usize = 7;
 
-/// One of these at random. Each must be true of any day, a short or a bad one too, at any hour.
-const WORDS: [&str; 12] = [
-    "Good work. The rest can wait.",
-    "Every minute of it counted.",
-    "You showed up. That is most of it.",
-    "Enough is a good amount.",
-    "The agents did the typing. You did the thinking.",
-    "Leave something for next time.",
-    "A good stop is part of good work.",
-    "Now something without a screen.",
-    "It will all still be here.",
-    "Go and look at something far away.",
-    "The best ideas come away from the keyboard.",
-    "Thanks for not working alone.",
-];
-
 struct Bye {
-    word: &'static str,
     st: Status,
     date: String,
     waiting: Vec<Agent>,
@@ -53,22 +38,34 @@ struct Bye {
 pub fn run(again: bool) -> Result<()> {
     let svc = programs::open()?;
     let bye = read(&svc)?;
-    let asks = !bye.waiting.is_empty();
     let mut terminal = ratatui::init();
-    if !asks {
-        let _ = tmux::quit();
-    }
-    let end = show(&bye, asks, again, &mut terminal);
+    let end = show(&bye, again, &mut terminal);
     ratatui::restore();
     match end? {
-        End::Quit if asks => tmux::quit(),
         End::More => tmux::bye_later(),
         _ => Ok(()),
     }
 }
 
+/// Turns dwa off; what counts then syncs a last time. When that was.
+fn quit() -> Result<i64> {
+    let at = seen::millis();
+    tmux::quit()?;
+    Ok(at)
+}
+
+/// How the last sync went; of a dwa that is off since `off`, the one that began after it.
+fn sync(off: Option<i64>) -> Option<Seen> {
+    let mut s = crate::sync::seen()?;
+    if let Some(at) = off.filter(|at| s.began < *at) {
+        let late = seen::millis() - at > 90_000;
+        s.went = if late { Went::Badly("nothing came of it".into()) } else { Went::GoesOn };
+    }
+    Some(s)
+}
+
 enum End {
-    Quit,
+    Over,
     More,
     Stay,
 }
@@ -81,20 +78,19 @@ fn read(svc: &Svc) -> Result<Bye> {
     let working = here(AgentState::Working).count();
     let titles = tmux::snapshot()?.panes.into_iter().filter(|p| !p.mark.is_empty()).map(|p| (p.mark, p.title)).collect();
     let date = svc.today()?.date.format("%A %-d %B").to_string();
-    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_micros());
-    let word = WORDS[nanos as usize % WORDS.len()];
-    Ok(Bye { word, st, date, waiting, working, titles })
+    Ok(Bye { st, date, waiting, working, titles })
 }
 
-fn show(bye: &Bye, asks: bool, again: bool, terminal: &mut ratatui::DefaultTerminal) -> Result<End> {
+fn show(bye: &Bye, again: bool, terminal: &mut ratatui::DefaultTerminal) -> Result<End> {
+    let mut off = if bye.waiting.is_empty() { Some(quit()?) } else { None };
     let start = Instant::now();
     let (mut last, mut still) = (start, !again);
     loop {
         let x = (start.elapsed().as_secs_f64() / RISE.as_secs_f64()).min(1.0);
         // Fast first, and slower towards the end.
         let risen = 1.0 - (1.0 - x).powi(3);
-        terminal.draw(|f| draw(f, bye, asks, risen))?;
-        if !event::poll(if x < 1.0 { FRAME } else { Duration::from_secs(1) })? {
+        terminal.draw(|f| draw(f, bye, off.is_none(), sync(off).as_ref(), risen))?;
+        if !event::poll(if x < 1.0 { FRAME } else { Duration::from_millis(200) })? {
             continue;
         }
         let Event::Key(k) = event::read()? else { continue };
@@ -107,8 +103,8 @@ fn show(bye: &Bye, asks: bool, again: bool, terminal: &mut ratatui::DefaultTermi
             continue;
         }
         match k.code {
-            _ if !asks => return Ok(End::Quit),
-            KeyCode::Char('q') => return Ok(End::Quit),
+            _ if off.is_some() => return Ok(End::Over),
+            KeyCode::Char('q') => off = Some(quit()?),
             KeyCode::Char('+' | '=') => return Ok(End::More),
             KeyCode::Esc => return Ok(End::Stay),
             _ => {}
@@ -116,7 +112,7 @@ fn show(bye: &Bye, asks: bool, again: bool, terminal: &mut ratatui::DefaultTermi
     }
 }
 
-fn draw(f: &mut Frame, bye: &Bye, asks: bool, risen: f64) {
+fn draw(f: &mut Frame, bye: &Bye, asks: bool, sync: Option<&Seen>, risen: f64) {
     let part = |secs: i64| (secs as f64 * risen).round() as i64;
     let st = &bye.st;
     let color = if st.reached() { Color::Green } else { Color::Cyan };
@@ -162,10 +158,6 @@ fn draw(f: &mut Frame, bye: &Bye, asks: bool, risen: f64) {
     }
     lines.push(Line::raw(""));
 
-    // Its place is there from the start, so that nothing jumps when it comes.
-    lines.push(Line::styled(if risen >= 1.0 { bye.word } else { "" }, Style::new().add_modifier(Modifier::ITALIC)));
-    lines.push(Line::raw(""));
-
     if asks {
         let n = bye.waiting.len();
         lines.push(Line::styled(if n == 1 { "An agent waits for you".into() } else { format!("{n} agents wait for you") }, Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD)));
@@ -178,6 +170,10 @@ fn draw(f: &mut Frame, bye: &Bye, asks: bool, risen: f64) {
     if bye.working > 0 {
         let n = bye.working;
         lines.push(Line::styled(if n == 1 { "1 agent is at work, and goes on".into() } else { format!("{n} agents are at work, and go on") }, dim));
+        lines.push(Line::raw(""));
+    }
+    if let Some(s) = sync {
+        lines.push(view::sync_line(s));
         lines.push(Line::raw(""));
     }
     lines.push(Line::styled(if asks { "q  quit   ·   +  5 min more   ·   Esc  stay" } else { "dwa is off: `dwa` brings it back   ·   any key" }, dim));

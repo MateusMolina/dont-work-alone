@@ -176,6 +176,10 @@ pub fn goodbye(again: bool) -> Result<()> {
     if off() {
         return Ok(());
     }
+    // No terminal to show it on.
+    if !again && tmux(&["list-clients"])?.is_empty() {
+        return quit();
+    }
     popup(&["-B", "-w", "100%", "-h", "100%", &command(if again { "bye --again" } else { "bye" })])
 }
 
@@ -314,7 +318,7 @@ pub fn quit() -> Result<()> {
     }
     remove_all()?;
     nudge();
-    message("dwa is off, and the clock stands still: `dwa` brings it back");
+    // It says nothing: tmux would freeze the terminal, and the screen of `q` with it, for as long.
     Ok(())
 }
 

@@ -10,6 +10,7 @@ mod engine;
 mod git;
 pub mod lock;
 mod merge;
+pub mod seen;
 
 use crate::paths::{self, Location, Source};
 use crate::style::*;
@@ -57,6 +58,11 @@ fn mirror(loc: &Location) -> PathBuf {
 
 pub fn enabled(loc: &Location) -> bool {
     mirror(loc).join(".git").is_dir()
+}
+
+/// How the last sync went; nothing without a sync repository, or before the first.
+pub fn seen() -> Option<seen::Seen> {
+    seen::read(&mirror(&paths::location().ok()?))
 }
 
 fn files(loc: &Location) -> Vec<(&'static str, PathBuf)> {
