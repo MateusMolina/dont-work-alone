@@ -55,3 +55,9 @@ Mock: `mock/mock.sh`, the real dwa with made-up data in `~/.cache/dwa-thin`, on 
 - **Rule proposed (r-focus, extended):** A window belongs to the agent it shows, also when that one runs in the background.
 - **Settled:** not yet
 - **Open:** Claude Code does not document this. dwa reads `~/.claude/sessions` (`parkedJobId`, `unwatched`, the name) and compares the name with the title of the pane; two background sessions of one name are told apart by nothing. These files are read about every second. `x` on such a session was not tried.
+
+## 8. The page
+- **Written:** model/model.medl on this branch, with the results the agent means, committed before the user was asked to predict them. r-hidden is replaced by r-thin, r-leave and r-quit; no new words.
+- **Asked to predict:** the film with tmux open (r-leave), `q` (r-quit), ssh (r-one-clock), a background session in a window (r-focus), one that finishes (r-windows).
+- **After the page:** a review of the page alone by an agent that did not write it, then the build, then a review of the code against the page.
+- **Known:** the sync test two_machines_share_all_of_it failed once (cli.rs:588, `go` on an agent of another machine), then passed 23 times.
