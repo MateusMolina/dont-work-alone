@@ -24,7 +24,24 @@ const NAME: usize = 22;
 const BAR: usize = 24;
 const TIME: usize = 7;
 
+/// One of these at random. Each must be true of any day, a short or a bad one too, at any hour.
+const WORDS: [&str; 12] = [
+    "Good work. The rest can wait.",
+    "Every minute of it counted.",
+    "You showed up. That is most of it.",
+    "Enough is a good amount.",
+    "The agents did the typing. You did the thinking.",
+    "Leave something for next time.",
+    "A good stop is part of good work.",
+    "Now something without a screen.",
+    "It will all still be here.",
+    "Go and look at something far away.",
+    "The best ideas come away from the keyboard.",
+    "Thanks for not working alone.",
+];
+
 struct Bye {
+    word: &'static str,
     st: Status,
     date: String,
     waiting: Vec<Agent>,
@@ -64,7 +81,9 @@ fn read(svc: &Svc) -> Result<Bye> {
     let working = here(AgentState::Working).count();
     let titles = tmux::snapshot()?.panes.into_iter().filter(|p| !p.mark.is_empty()).map(|p| (p.mark, p.title)).collect();
     let date = svc.today()?.date.format("%A %-d %B").to_string();
-    Ok(Bye { st, date, waiting, working, titles })
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_micros());
+    let word = WORDS[nanos as usize % WORDS.len()];
+    Ok(Bye { word, st, date, waiting, working, titles })
 }
 
 fn show(bye: &Bye, asks: bool, again: bool, terminal: &mut ratatui::DefaultTerminal) -> Result<End> {
@@ -141,6 +160,10 @@ fn draw(f: &mut Frame, bye: &Bye, asks: bool, risen: f64) {
     if homes.len() > NAMES {
         lines.push(Line::styled(format!("and {} more", homes.len() - NAMES), dim));
     }
+    lines.push(Line::raw(""));
+
+    // Its place is there from the start, so that nothing jumps when it comes.
+    lines.push(Line::styled(if risen >= 1.0 { bye.word } else { "" }, Style::new().add_modifier(Modifier::ITALIC)));
     lines.push(Line::raw(""));
 
     if asks {

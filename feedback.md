@@ -7,6 +7,14 @@
 - **Chosen by the agent:** it stays until a key; dwa is off behind it already. Only today; no runs, breaks or comparison with other days. At most 5 repositories.
 - **Open:** `q` always shows it, also in the middle of a day.
 
+- **Then said:** "it looks really good."
+
+## 3. A random positive message
+- **Said:** "What about one random positive message?"
+- **Prototype:** one of 12 in italics below the repositories, once the counting ends; also while it asks.
+- **Chosen by the agent:** the 12 texts, in English, built in; each has to be true of a short or bad day too. The same one can come twice in a row.
+- **Settled:** not yet
+
 ## 2. Work left open
 - **Said:** "if any unwrapped work was left, if I want another 5 min to wrap up. Not so sure what constitutes unwrapped here. If we don't have a really weak rule (not assuming much about the user and repo habits), then better let this part go."
 - **Rule proposed:** `q` asks first only while an agent on this machine waits for you. `+` presses `q` again for you in 5 minutes. Git is not looked at: whether changes are committed or pushed is a habit.
