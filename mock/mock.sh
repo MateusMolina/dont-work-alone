@@ -1,0 +1,73 @@
+#!/bin/sh
+# The real dwa in a tmux server of its own, with made-up data. Nothing of yours is read or written.
+#   mock.sh           open it as it was left, fresh the first time
+#   mock.sh reload    put the latest build into the open mock
+#   mock.sh new       start tmux empty, as on a new day: one shell, no agent
+#   mock.sh reset     start over;   mock.sh stop    close it
+# DWA_MOCK=<name> makes a second copy beside it.
+set -eu
+here=$(cd "$(dirname "$0")" && pwd); repo=$(dirname "$here")
+name=${DWA_MOCK:-dwa-mock}
+root=${DWA_MOCK_ROOT:-$HOME/.cache/$name}
+export DWA="$root/bin/dwa" DWA_HOME="$root/home"
+export CLAUDE_CONFIG_DIR="$root/claude"
+unset TMUX TMUX_PANE DWA_NOW 2>/dev/null || true
+t() { tmux -L "$name" "$@"; }
+
+build() { (cd "$repo" && cargo build -q -p dwa-cli); mkdir -p "$root/bin"; cp "$repo/target/debug/dwa" "$DWA.new"; mv "$DWA.new" "$DWA"; }
+
+project() { # name branch
+  d="$root/work/$1"; mkdir -p "$d"; cd "$d"
+  git init -q -b main; git config user.email mock@example.com; git config user.name Mock
+  git remote add origin "https://example.com/mock/$1.git"
+  echo "$1" > README.md; git add .; git commit -qm start
+  git update-ref refs/remotes/origin/main HEAD; git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
+  [ "$2" = main ] || { git checkout -qb "$2"; echo x > x; git add .; git commit -qm work; }
+}
+
+conf() {
+  # The last line is what `dwa setup` would write into the tmux configuration of the person.
+  cat > "$root/tmux.conf" <<C
+set -g default-terminal "tmux-256color"
+set -s focus-events on
+set -g status-right "MOCK"
+set-environment -g PATH "$root/bin:$PATH"
+run-shell -b '$DWA sidebar auto'
+C
+}
+
+data() {
+  "$DWA" status >/dev/null 2>&1 || true
+  now=$(date +%s)
+  row() { # id repository minutes-ago length
+    s=$((now - $3 * 60)); echo "INSERT INTO stretch VALUES('$1','mock','example.com/mock/$2',NULL,NULL,$s,$((s + $4 * 60)),$((s + $4 * 60)));"; }
+  { row a shop-api 150 45; row b shop-web 95 25; row c notes 65 20; row d shop-api 40 18
+    echo "INSERT INTO rest VALUES('r1',$((now - 105 * 60)),$((now - 96 * 60)),0),('r2',$((now - 45 * 60)),$((now - 41 * 60)),0);"; } | sqlite3 "$DWA_HOME/dwa.db"
+}
+
+fresh() {
+  mkdir -p "$DWA_HOME" "$root/work" "$CLAUDE_CONFIG_DIR"; build; conf
+  project shop-api fix-login; project shop-web main; project notes main
+  "$DWA" config set machine mock >/dev/null; "$DWA" config set auto-update off >/dev/null; data
+}
+size() { echo "-x $(tput cols 2>/dev/null || echo 160) -y $(tput lines 2>/dev/null || echo 45)"; }
+full() {
+  cd "$root/work/shop-api"
+  t -f "$root/tmux.conf" new-session -d $(size) -s work -n api "'$here/claude' m1 working 'Fix the login redirect'; exec $SHELL"
+  t new-window -d -n web -c "$root/work/shop-web" "'$here/claude' m2 waiting 'Choose a date picker'; exec $SHELL"
+  t new-window -d -n notes -c "$root/work/notes"
+  t new-window -d -n tests -c "$root/work/shop-api" "'$here/claude' m3 done 'Tests for the cart'; exec $SHELL"
+}
+# dwa outlives tmux for some seconds, to stop the clock.
+down() { up && t kill-server; for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do pgrep -f "$root/bin/dwa" >/dev/null || return 0; sleep 1; done; }
+up() { t has-session 2>/dev/null; }
+
+case ${1:-open} in
+  open) [ -d "$DWA_HOME" ] || fresh; up || full; [ -n "${NO_ATTACH:-}" ] || exec tmux -L "$name" attach ;;
+  new) [ -d "$DWA_HOME" ] || fresh; down
+       cd "$root/work/notes"; [ -n "${NO_ATTACH:-}" ] && exec tmux -L "$name" -f "$root/tmux.conf" new-session -d -s work; exec tmux -L "$name" -f "$root/tmux.conf" new-session -s work ;;
+  reload) build; conf; date > "$DWA_HOME/.sidebar/renewed"; echo reloaded ;;
+  reset) down; rm -rf "$root"; exec "$0" open ;;
+  stop) down ;;
+  *) sed -n '2,8p' "$0"; exit 1 ;;
+esac

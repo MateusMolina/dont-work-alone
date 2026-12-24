@@ -21,9 +21,11 @@ use std::path::PathBuf;
 
 /// The width of the sidebar, and of the narrowest window that has one.
 pub const WIDTH: u16 = 30;
+/// Its width when it is thin, as it always is in a narrower window.
+pub const THIN: u16 = 3;
 const NARROWEST: u16 = 100;
 
-/// Whether it is shown: an option of the server, `shown` or `hidden`; none before either.
+/// An option of the server, `shown` or `thin`; none before the sidebar came.
 const STATE: &str = "@dwa-sidebar";
 /// On its panes: that they are its, the layout of the window before it and right after, the
 /// last layout tried to give it its width, and how many other panes the window had.
@@ -47,8 +49,6 @@ const FORMATS: [&str; 2] = ["window-status-format", "window-status-current-forma
 
 /// The index of our hooks, which leaves alone those of the person and of other programs.
 const INDEX: &str = "[7077]";
-/// By which a hook is known to be ours.
-const OURS: &str = "sidebar place";
 /// After any of these a window may need the sidebar, or not any more, or another width; or
 /// another window is looked at.
 const HOOKS: [&str; 9] = [
@@ -198,72 +198,51 @@ fn state() -> Result<String> {
     tmux(&["show-options", "-sqv", STATE])
 }
 
-pub fn shown() -> Result<bool> {
-    Ok(state()? == "shown")
+pub fn started() -> Result<bool> {
+    Ok(!state()?.is_empty())
 }
 
-/// Shows the sidebar; with `auto`, unless the person has hidden it.
+/// Shows the sidebar; with `auto`, as thin as the person has made it.
 pub fn show(auto: bool) -> Result<()> {
     let _lock = locked()?;
-    if auto && state()? == "hidden" {
-        // It counts all the same.
-        super::track::tend();
-        return Ok(());
-    }
-    tmux(&["set-option", "-s", STATE, "shown"])?;
+    let thin = auto && state()? == "thin";
+    tmux(&["set-option", "-s", STATE, if thin { "thin" } else { "shown" }])?;
     let place = run_shell(&command("place"));
     for hook in HOOKS {
         tmux(&["set-hook", "-g", &format!("{hook}{INDEX}"), &place])?;
     }
     edit_formats(with_token)?;
     bind()?;
-    place_all(true)?;
+    place_all(thin)?;
     nudge();
     super::track::tend();
     Ok(())
 }
 
-/// Hides the sidebar, leaving nothing of it on the server but that it was hidden.
-/// A window that is zoomed keeps its pane until it is no longer:
-/// the pane sees to that itself, since no hook is left to.
-pub fn hide() -> Result<()> {
+/// Makes it thin, or wide again; whether it is thin now (r-thin).
+pub fn toggle() -> Result<bool> {
     let _lock = locked()?;
-    tmux(&["set-option", "-s", STATE, "hidden"])?;
-    // tmux lists the hooks of windows apart.
-    for scope in ["-g", "-gw"] {
-        for hook in our_hooks(&tmux(&["show-hooks", scope])?) {
-            tmux(&["set-hook", "-gu", &hook])?;
-        }
-    }
-    edit_formats(without_token)?;
-    if is_ours(&bound()?) {
-        tmux(&["unbind-key", "-T", "prefix", KEY])?;
-    }
-    tmux(&["set-option", "-su", BOUND])?;
-    for p in snapshot()?.panes.iter().filter(|p| !p.icon.is_empty()) {
-        set_icon(&p.id, "");
-    }
-    place_all(false)?;
+    let thin = state()? != "thin";
+    tmux(&["set-option", "-s", STATE, if thin { "thin" } else { "shown" }])?;
+    place_all(thin)?;
     nudge();
-    Ok(())
+    Ok(thin)
+}
+
+/// Says something on the terminals, where the pane is too thin for it.
+pub fn message(what: &str) {
+    let _ = tmux(&["display-message", "-d", "4000", &what.replace('#', "##")]);
 }
 
 /// What the hooks run.
 pub fn place() -> Result<()> {
     let _lock = locked()?;
-    place_all(shown()?)?;
+    let state = state()?;
+    if !state.is_empty() {
+        place_all(state == "thin")?;
+    }
     nudge();
     Ok(())
-}
-
-/// Our hooks among those `show-hooks` prints.
-fn our_hooks(listed: &str) -> Vec<String> {
-    listed
-        .lines()
-        .filter_map(|l| l.split_once(' '))
-        .filter(|(name, command)| name.ends_with(INDEX) && command.contains(OURS))
-        .map(|(name, _)| name.to_string())
-        .collect()
 }
 
 // --- the key --------------------------------------------------------------------------------
@@ -519,7 +498,7 @@ fn parse_snapshot(out: &str) -> Snapshot {
     for line in out.lines() {
         let f: Vec<&str> = line.splitn(13, '\t').collect();
         let [id, window, number, current, turn, clients, sidebar, zoomed, mark, icon, name, folder, title] = f[..] else {
-            s.shown |= line == "shown";
+            s.shown |= line == "shown" || line == "thin";
             if let Some(key) = line.strip_prefix("prefix ") {
                 s.prefix = key.trim().to_string();
             }
@@ -614,14 +593,14 @@ fn windows() -> Result<Vec<Win>> {
 
 /// Brings every window to what it must be; one that fails, such as one with no room for a
 /// split, does not keep the others from it.
-fn place_all(shown: bool) -> Result<()> {
+fn place_all(thin: bool) -> Result<()> {
     for w in windows()? {
-        let _ = place_in(&w, shown);
+        let _ = place_in(&w, if thin || w.width < NARROWEST { THIN } else { WIDTH });
     }
     Ok(())
 }
 
-fn place_in(w: &Win, shown: bool) -> Result<()> {
+fn place_in(w: &Win, wide: u16) -> Result<()> {
     let (bars, others): (Vec<&Placed>, Vec<&Placed>) = w.panes.iter().partition(|p| p.sidebar);
     if others.is_empty() {
         for b in bars {
@@ -640,20 +619,18 @@ fn place_in(w: &Win, shown: bool) -> Result<()> {
     if w.zoomed {
         return Ok(());
     }
-    let keep = shown && w.width >= NARROWEST;
     match bars[..] {
-        [] if keep => add(w, &others, &count),
-        [] => Ok(()),
+        [] => add(w, &others, &count, wide),
         [b, ref more @ ..] => {
             // More than one after panes were moved between windows: one goes at a time, and the
             // change of layout brings us back here.
-            if !keep || !more.is_empty() {
+            if !more.is_empty() {
                 return remove(w, b);
             }
             if b.others != count {
                 tmux(&["set-option", "-p", "-t", &b.id, OTHERS, &count])?;
             }
-            widen(w, b)
+            widen(w, b, wide)
         }
     }
 }
@@ -663,14 +640,14 @@ fn number(pane: &str) -> u32 {
 }
 
 /// At the left of all, the active pane active.
-fn add(w: &Win, others: &[&Placed], count: &str) -> Result<()> {
-    let width = WIDTH.to_string();
+fn add(w: &Win, others: &[&Placed], count: &str, wide: u16) -> Result<()> {
+    let width = wide.to_string();
     let id = tmux(&["split-window", "-hbf", "-d", "-l", &width, "-t", &others[0].id, "-P", "-F", "#{pane_id}", &command("run")])?;
     let set = |option: &str, value: &str| tmux(&["set-option", "-p", "-t", &id, option, value]).map(|_| ());
     set(PANE, "1")?;
     set("remain-on-exit", "off")?;
     set(OTHERS, count)?;
-    if let Some(to) = layout::with_sidebar(&w.layout, number(&id), WIDTH) {
+    if let Some(to) = layout::with_sidebar(&w.layout, number(&id), wide) {
         tmux(&["select-layout", "-t", &w.id, &to])?;
     }
     set(BEFORE, &w.layout)?;
@@ -690,8 +667,8 @@ fn remove(w: &Win, b: &Placed) -> Result<()> {
 
 /// Gives the sidebar its width and its place again; a layout is tried once, so a window that
 /// does not take it is let be.
-fn widen(w: &Win, b: &Placed) -> Result<()> {
-    let Some(to) = layout::with_sidebar(&w.layout, number(&b.id), WIDTH) else { return Ok(()) };
+fn widen(w: &Win, b: &Placed, wide: u16) -> Result<()> {
+    let Some(to) = layout::with_sidebar(&w.layout, number(&b.id), wide) else { return Ok(()) };
     if to == w.layout || b.tried == w.layout {
         return Ok(());
     }
@@ -739,15 +716,6 @@ mod tests {
         assert_eq!(agent_among(ps, "claude").as_deref(), Some("12"));
         assert_eq!(agent_among("  9 S+   claude --resume a", "claude").as_deref(), Some("9"));
         assert_eq!(agent_among("  9 S+   vim notes about claude\n  8 S    claude", "claude"), None);
-    }
-
-    #[test]
-    fn only_our_hooks_are_ours() {
-        let listed = "after-new-window[0] display-message hi\n\
-                      window-linked[7077] run-shell -b \"'/x/dwa' sidebar place\"\n\
-                      window-resized[7077] display-message mine\n\
-                      window-resized[3] run-shell \"dwa sidebar place\"\nclient-attached";
-        assert_eq!(our_hooks(listed), ["window-linked[7077]"]);
     }
 
     #[test]

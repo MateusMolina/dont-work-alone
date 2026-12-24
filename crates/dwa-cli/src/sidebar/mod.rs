@@ -40,9 +40,8 @@ pub enum SidebarCmd {
     Run,
     /// Put it where it is missing, and take it away where it must not be
     Place,
-    /// Show it, unless it was hidden
+    /// Show it, as thin as it was made
     Auto,
-    Hide,
     /// The screen of a break
     Break,
     /// The time and the runs of the last days, weeks or months
@@ -61,7 +60,6 @@ pub fn command(what: SidebarCmd) -> Result<()> {
         SidebarCmd::Run => run(),
         SidebarCmd::Place => drop(tmux::place()),
         SidebarCmd::Auto => drop(tmux::show(true)),
-        SidebarCmd::Hide => drop(tmux::hide()),
         SidebarCmd::Break => return splash::run(),
         SidebarCmd::Stats => return stats::run(),
         SidebarCmd::Track => track::run(),
@@ -75,8 +73,8 @@ pub fn in_tmux() -> bool {
 
 /// `dwa` alone, in tmux.
 pub fn toggle() -> Result<()> {
-    if tmux::shown()? {
-        tmux::hide()
+    if tmux::started()? {
+        tmux::toggle().map(|_| ())
     } else {
         tmux::show(false)
     }
@@ -310,6 +308,20 @@ impl Pane {
             self.asked = None;
             self.ask_tmux();
         }
+        let thin = || ratatui::crossterm::terminal::size().is_ok_and(|(w, _)| w <= tmux::THIN);
+        // What needs room to be read or written.
+        if thin() && matches!(code, event::KeyCode::Char('?' | 't')) {
+            let _ = tmux::toggle();
+        }
+        self.obey(code, mods);
+        if thin() {
+            if let Some(said) = self.app.take_said() {
+                tmux::message(&said);
+            }
+        }
+    }
+
+    fn obey(&mut self, code: event::KeyCode, mods: event::KeyModifiers) {
         match self.app.key(&self.svc, code, mods) {
             Then::Nothing => {}
             Then::Leave => tmux::leave(&me()),
@@ -338,12 +350,12 @@ impl Pane {
                     Err(e) => self.app.say(format!("{e:#}"), true),
                 }
             }
-            // Not by this process, which ends with its pane.
-            Then::Hide => {
-                if let Err(e) = tmux::have_run("hide") {
-                    self.app.say(format!("{e:#}"), true);
-                }
-            }
+            // Thin, the person is back at work; wide, they came for something.
+            Then::Thin => match tmux::toggle() {
+                Ok(true) => tmux::leave(&me()),
+                Ok(false) => {}
+                Err(e) => self.app.say(format!("{e:#}"), true),
+            },
         }
     }
 }

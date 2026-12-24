@@ -1,0 +1,9 @@
+#!/bin/sh
+# Stands in for Claude Code: `claude <id> <state> <title>`. It reports as its hooks would, and waits.
+printf '\033]2;%s\007' "$3"
+"$DWA" agent working --id "$1" --open >/dev/null 2>&1
+tmux set-option -p -t "$TMUX_PANE" @dwa-agent-session "$1"
+[ "$2" = working ] || "$DWA" agent "$2" --id "$1" >/dev/null 2>&1
+printf '%s (%s)\n\nThis is a stand-in for an agent. Ctrl-C ends it.\n' "$3" "$2"
+trap '"$DWA" agent closed --id "$1" >/dev/null 2>&1; exit 0' INT TERM HUP
+while :; do sleep 1; done

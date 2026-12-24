@@ -21,7 +21,7 @@ const SELECTED: Color = Color::Indexed(236);
 const WARN: Style = Style::new().fg(Color::Black).bg(Color::Yellow).add_modifier(Modifier::BOLD);
 const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
-const KEYS: [(&str, &str); 11] = [
+const KEYS: [(&str, &str); 10] = [
     ("↑ ↓", "move the bar"),
     ("Enter", "go to that window"),
     ("x", "close that agent"),
@@ -30,8 +30,7 @@ const KEYS: [(&str, &str); 11] = [
     ("g", "git, or not"),
     ("t", "today's target"),
     ("Esc", "back to your pane"),
-    ("q", "hide the sidebar"),
-    ("dwa", "hide, show it"),
+    ("a", "thin, or wide"),
     ("?", "these keys"),
 ];
 
@@ -160,8 +159,47 @@ pub fn rows<'a>(st: &'a Status, windows: &'a [Window]) -> Vec<Row<'a>> {
     groups.into_iter().flat_map(|(_, g)| g).collect()
 }
 
+/// The thin sidebar: the minutes in the circle or the break, the full circles, and the windows by
+/// number with what their agents do.
+fn draw_thin(f: &mut Frame, v: &View, st: &Status) {
+    let area = f.area();
+    let width = area.width as usize;
+    let (text, style) = match &st.rest {
+        Some(r) if r.overdue() => (format!("+{}", ((r.length - r.meant) / 60).min(99)), WARN),
+        Some(r) => (format!("{}", r.length / 60), Style::new().fg(Color::Green).add_modifier(Modifier::BOLD)),
+        None => (format!("{}", st.total() % st.full / 60), if st.running.is_some() { Style::new().add_modifier(Modifier::BOLD) } else { DIM }),
+    };
+    let mut lines = vec![Line::styled(text, style), Line::styled(format!("{}●", st.count()), if st.reached() { Style::new().fg(Color::Green) } else { Style::new() })];
+    let tiles = rows(st, v.windows);
+    let mut reach = 0;
+    for (i, row) in tiles.iter().enumerate() {
+        if i == 0 || tiles[i - 1].home() != row.home() {
+            lines.push(Line::styled("─".repeat(width), DIM));
+        }
+        let mut spans = vec![Span::styled(row.number().map(|n| n.to_string()).unwrap_or_default(), DIM)];
+        if let Row::Agent(a, _) = row {
+            let icon = if a.state == AgentState::Working { SPINNER[v.turn % SPINNER.len()] } else { state_icon(a.state) };
+            spans.push(Span::styled(icon, icon_style(a.state)));
+        }
+        let mut own = [Line::from(spans)];
+        let has_bar = v.here.as_ref() == Some(&row.key());
+        if has_bar {
+            bar(&mut own, width);
+        }
+        lines.extend(own);
+        if has_bar {
+            reach = lines.len();
+        }
+    }
+    let skip = reach.saturating_sub(area.height as usize) as u16;
+    f.render_widget(Paragraph::new(lines).scroll((skip, 0)), area);
+}
+
 pub fn draw(f: &mut Frame, v: &View) {
     let area = f.area();
+    if let Some(st) = v.status.filter(|_| area.width <= super::tmux::THIN) {
+        return draw_thin(f, v, st);
+    }
     let width = area.width as usize;
     let mut foot = Vec::new();
     if let Some(q) = v.asks {

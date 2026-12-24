@@ -25,7 +25,8 @@ pub enum Then {
     /// End an agent.
     Close(String),
     Leave,
-    Hide,
+    /// Make the sidebar thin, or wide again
+    Thin,
     Stats,
 }
 
@@ -121,6 +122,11 @@ impl App {
         self.said = Some((what, failed));
     }
 
+    /// What there is to say, for a pane too thin to show it.
+    pub fn take_said(&mut self) -> Option<String> {
+        self.said.take().map(|(what, _)| what)
+    }
+
     pub fn view<'a>(&'a self, s: &'a Snapshot) -> View<'a> {
         View {
             status: self.status.as_ref(),
@@ -168,7 +174,7 @@ impl App {
         let sure = self.sure.take();
         match code {
             KeyCode::Esc => return Then::Leave,
-            KeyCode::Char('q') => return Then::Hide,
+            KeyCode::Char('a') => return Then::Thin,
             KeyCode::Down => self.step(1),
             KeyCode::Up => self.step(-1),
             KeyCode::Char('x') => {
@@ -335,7 +341,7 @@ mod tests {
         keys(&mut app, "?");
         assert!(app.help);
         assert_eq!(app.key(&svc, KeyCode::Esc, KeyModifiers::NONE), Then::Leave);
-        assert_eq!(app.key(&svc, KeyCode::Char('q'), KeyModifiers::NONE), Then::Hide);
+        assert_eq!(app.key(&svc, KeyCode::Char('a'), KeyModifiers::NONE), Then::Thin);
         assert_eq!(app.key(&svc, KeyCode::Char('s'), KeyModifiers::NONE), Then::Stats);
     }
 }

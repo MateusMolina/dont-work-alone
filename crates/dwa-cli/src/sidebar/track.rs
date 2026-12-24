@@ -18,6 +18,8 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+/// Set for the process that outlives tmux.
+const APART: &str = "DWA_TRACK_APART";
 const TICK: Duration = Duration::from_secs(1);
 const NOTICE: Duration = Duration::from_millis(50);
 /// What a folder belongs to is asked again after this long.
@@ -90,6 +92,12 @@ fn lock() -> Option<Lock> {
 
 /// Runs until the tmux server ends, or another one of these does already.
 pub fn run() {
+    // tmux ends what it runs when it ends; this one still has to stop the clock then.
+    if std::env::var_os(APART).is_none() {
+        std::env::set_var(APART, "1");
+        let _ = crate::sync::spawn_detached(&["sidebar", "track"]);
+        return;
+    }
     // Who only looked whether it is free may have it for a moment.
     let Some(held) = (0..10).find_map(|_| lock().or_else(|| { std::thread::sleep(NOTICE); None })) else { return };
     let renewed = tmux::renewed();
@@ -117,6 +125,12 @@ pub fn run() {
                 }
             }
             Err(_) => gone += 1,
+        }
+        // r-leave: the tmux server ended.
+        if gone == 3 {
+            if let Some(t) = &mut tracker {
+                let _ = t.end();
+            }
         }
         let start = Instant::now();
         while start.elapsed() < TICK && nudged() == nudge {
@@ -158,6 +172,18 @@ impl Tracker {
             notice::add(&said);
         }
         self.icons(&s)
+    }
+
+    /// Stops the clock, unless another tmux server has it, and sends what is left.
+    fn end(&mut self) -> Result<()> {
+        let alive = |server: &str| tmux::dir().is_ok_and(|d| lock::try_exclusive(&d.join(server)).is_none());
+        if has_clock(&tmux::dir()?.join("clock"), &tmux::lead_file(), None, alive) {
+            self.svc.turn(&self.machine, None)?;
+        }
+        if let Some(sync) = self.sync.take() {
+            sync.finish();
+        }
+        Ok(())
     }
 
     /// The window looked at last, in whichever terminal something was done last (r-focus): what

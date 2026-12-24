@@ -146,6 +146,7 @@ pub struct Live {
     stop: Arc<AtomicBool>,
     /// What the last merges did that the person should know, or why syncing fails.
     said: Arc<Mutex<Option<String>>>,
+    works: Option<std::thread::JoinHandle<()>>,
 }
 
 impl Live {
@@ -154,10 +155,18 @@ impl Live {
         if !enabled(loc) {
             return None;
         }
-        let live = Live { stop: Arc::default(), said: Arc::default() };
+        let mut live = Live { stop: Arc::default(), said: Arc::default(), works: None };
         let (loc, stop, said) = (loc.clone(), live.stop.clone(), live.said.clone());
-        std::thread::spawn(move || work(&loc, &stop, &said));
+        live.works = Some(std::thread::spawn(move || work(&loc, &stop, &said)));
         Some(live)
+    }
+
+    /// Stops it, and waits until what is left was sent.
+    pub fn finish(mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(t) = self.works.take() {
+            let _ = t.join();
+        }
     }
 
     /// What there is to say since it was last asked.
@@ -214,6 +223,10 @@ fn work(loc: &Location, stop: &AtomicBool, said: &Mutex<Option<String>>) {
             synced = Some(SystemTime::now());
         }
         std::thread::sleep(Duration::from_millis(500));
+    }
+    // r-leave: what changed last, such as that the clock stopped, goes out too.
+    if holds() != held {
+        let _ = newer(s.sync());
     }
 }
 
