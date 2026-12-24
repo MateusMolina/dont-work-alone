@@ -3,6 +3,7 @@
 #   mock.sh           open it as it was left, fresh the first time
 #   mock.sh reload    put the latest build into the open mock
 #   mock.sh new       start tmux empty, as on a new day: one shell, no agent
+#   mock.sh names     add windows: shop-web cloned twice, and others of that name
 #   mock.sh reset     start over;   mock.sh stop    close it
 # DWA_MOCK=<name> makes a second copy beside it.
 set -eu
@@ -67,7 +68,14 @@ case ${1:-open} in
   new) [ -d "$DWA_HOME" ] || fresh; down
        cd "$root/work/notes"; [ -n "${NO_ATTACH:-}" ] && exec tmux -L "$name" -f "$root/tmux.conf" new-session -d -s work; exec tmux -L "$name" -f "$root/tmux.conf" new-session -s work ;;
   reload) build; conf; date > "$DWA_HOME/.sidebar/renewed"; echo reloaded ;;
+  names) up || { echo 'open it first'; exit 1; }
+         for r in shop:alice web:alice bob/shop-web:bob none/shop-web:; do
+           d="$root/work/${r%%:*}"; who=${r#*:}
+           [ -d "$d" ] || { mkdir -p "$d"; git -C "$d" init -q -b main; [ -z "$who" ] || git -C "$d" remote add origin "https://example.com/$who/shop-web.git"
+             git -C "$d" -c user.name=Mock -c user.email=mock@example.com commit -q --allow-empty -m start; }
+           t new-window -d -n "${d##*/}" -c "$d"
+         done ;;
   reset) down; rm -rf "$root"; exec "$0" open ;;
   stop) down ;;
-  *) sed -n '2,8p' "$0"; exit 1 ;;
+  *) sed -n '2,9p' "$0"; exit 1 ;;
 esac

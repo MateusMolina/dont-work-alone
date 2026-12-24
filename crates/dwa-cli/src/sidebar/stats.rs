@@ -122,7 +122,7 @@ fn time(s: &Stats, every: Every) -> Vec<Line<'static>> {
     };
     let mut homes: Vec<_> = s.time.iter().collect();
     homes.sort_by_key(|(_, secs)| std::cmp::Reverse(secs.iter().sum::<i64>()));
-    lines.extend(homes.iter().map(|(home, secs)| row(home.name(), Style::new(), cells(secs, Style::new()))));
+    lines.extend(homes.iter().map(|(home, secs)| row(&home.label(homes.iter().map(|(h, _)| *h)), Style::new(), cells(secs, Style::new()))));
     let sums: Vec<i64> = (0..=last).map(|i| s.time.values().map(|secs| secs[i]).sum()).collect();
     lines.push(row("all", BOLD, cells(&sums, BOLD)));
     // Of a day, as the sidebar counts them: what is left over is not carried to the next.

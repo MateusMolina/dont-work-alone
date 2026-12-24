@@ -338,7 +338,7 @@ fn draw_tiles(f: &mut Frame, area: Rect, v: &View, st: &Status) {
     for (i, row) in tiles.iter().enumerate() {
         if i == 0 || tiles[i - 1].home() != row.home() {
             lines.push(Line::styled(format!("  {}", "─".repeat(width.saturating_sub(4))), DIM));
-            lines.extend(place(st, row, width));
+            lines.extend(place(st, row, &tiles, width));
             let n = background(st, v, &row.home());
             if n > 0 {
                 lines.push(Line::styled(format!("   +{n} in the background"), Style::new().fg(Color::Blue)));
@@ -367,9 +367,11 @@ fn draw_tiles(f: &mut Frame, area: Rect, v: &View, st: &Status) {
 
 /// The name of the repository or folder of a tile, and the circles of all time there today, that
 /// of closed agents too: beside the name, or below it when they do not fit.
-fn place(st: &Status, row: &Row, width: usize) -> Vec<Line<'static>> {
+fn place(st: &Status, row: &Row, all: &[Row], width: usize) -> Vec<Line<'static>> {
     let home = row.home();
-    let (name, secs) = (home.name(), st.in_home(&home));
+    let homes: Vec<Home> = all.iter().map(Row::home).collect();
+    let (name, secs) = (home.label(homes.iter()), st.in_home(&home));
+    let name = name.as_str();
     let circles = if secs >= 60 { circles(secs, st.full, 0, Style::new()) } else { Vec::new() };
     let taken: usize = circles.iter().map(Span::width).sum();
     if columns(name) + 2 + taken <= width.saturating_sub(3) {
@@ -390,7 +392,7 @@ fn plain_tile(v: &View, st: &Status, w: &Window, number: &str, width: usize) -> 
     let mut lines = vec![Line::styled(format!(" {number}  {}", cut(&w.name, width.saturating_sub(5 + number.len()))), DIM)];
     if let Some(b) = v.git.as_ref().and_then(|g| g.get(w.id.as_str())) {
         let by = " ".repeat(number.len());
-        lines.extend(branch(b, width.saturating_sub(5 + number.len())).into_iter().map(|mut l| {
+        lines.extend(branch(b, folder(v, st, &w.home, b), width.saturating_sub(5 + number.len())).into_iter().map(|mut l| {
             l.insert(0, Span::raw(by.clone()));
             indented(l)
         }));
@@ -444,7 +446,7 @@ fn tile(v: &View, a: &Agent, focused: bool, number: &str, width: usize) -> Vec<L
         // One on another machine has no folder here.
         let opened = || a.branch.as_deref().filter(|_| a.machine != v.machine).map(Checkout::opened_with);
         let checkout = git.get(a.id.as_str()).map(|c| (*c).clone()).or_else(opened);
-        below.extend(checkout.iter().flat_map(|c| branch(c, room)));
+        below.extend(checkout.iter().flat_map(|c| branch(c, v.status.and_then(|st| folder(v, st, &a.home(), c)), room)));
     }
     if let Some(st) = v.status.filter(|_| focused) {
         let secs = st.spent.iter().filter(|s| s.agent.as_ref() == Some(&a.id)).map(|s| s.secs).sum();
@@ -470,19 +472,33 @@ fn tile(v: &View, a: &Agent, focused: bool, number: &str, width: usize) -> Vec<L
     lines
 }
 
-/// A branch with what is not pushed and not pulled, and the folder of its worktree beside it, or
+/// The folder of `c`, a checkout of `home`: when it is a worktree, or `home` is open here in more
+/// folders than that one.
+fn folder<'a>(v: &View, st: &Status, home: &Home, c: &'a Checkout) -> Option<&'a str> {
+    let other = |r: &Row| {
+        let of = match r {
+            Row::Agent(a, _) => a.id.as_str(),
+            Row::Plain(w) => w.id.as_str(),
+        };
+        r.home() == *home && v.git.as_ref().and_then(|g| g.get(of)).is_some_and(|o| o.root != c.root)
+    };
+    let several = || !c.root.is_empty() && rows(st, v.windows, v.machine, v.elsewhere).iter().any(other);
+    c.worktree.as_deref().or_else(|| c.root.rsplit(['/', '\\']).next().filter(|_| several()))
+}
+
+/// A branch with what is not pushed and not pulled, and its `folder/` beside it, or
 /// below when it does not fit; all grey when nothing is special about it (r-git). The fonts of Terminal, Menlo, SF Mono and Fira Code have the symbols.
-fn branch(c: &Checkout, width: usize) -> Vec<Vec<Span<'static>>> {
+fn branch(c: &Checkout, folder: Option<&str>, width: usize) -> Vec<Vec<Span<'static>>> {
     let style = if c.plain() { DIM } else { Style::new().fg(Color::Magenta) };
     let sign = |s: &'static str| Span::styled(s, style);
     let arrows: String = [("↑", c.ahead), ("↓", c.behind)].iter().filter(|(_, n)| *n > 0).map(|(a, n)| format!(" {a}{n}")).collect();
     // A long name gives way to the arrows.
     let name = cut(&c.branch, width.saturating_sub(2 + columns(&arrows)));
     let mut lines = vec![vec![sign("⌥ "), Span::styled(name, DIM), Span::raw(arrows)]];
-    if let Some(folder) = &c.worktree {
-        let own = [sign("□ "), Span::styled(cut(folder, width.saturating_sub(2)), DIM)];
+    if let Some(folder) = folder {
+        let own = [Span::styled(cut(folder, width.saturating_sub(1)), DIM), sign("/")];
         let used: usize = lines[0].iter().map(Span::width).sum();
-        if used + 4 + columns(folder) <= width {
+        if used + 3 + columns(folder) <= width {
             lines[0].push(Span::raw("  "));
             lines[0].extend(own);
         } else {
@@ -691,7 +707,7 @@ mod tests {
 
     #[test]
     fn r_git_the_branch_grey_when_nothing_is_special() {
-        let on = |branch: &str, main, worktree: Option<&str>, ahead, behind| Checkout { branch: branch.into(), main, worktree: worktree.map(str::to_string), ahead, behind };
+        let on = |branch: &str, main, worktree: Option<&str>, ahead, behind| Checkout { branch: branch.into(), main, worktree: worktree.map(str::to_string), root: String::new(), ahead, behind };
         let done = |id, home| agent(id, home, AgentState::Done);
         let mut far = done("far", OWN);
         (far.machine, far.branch) = ("desk".into(), Some("far-away".into()));
@@ -703,7 +719,7 @@ mod tests {
         let titles = HashMap::from([("a", "Limits"), ("b", "Fix the login"), ("c", "Cart")]);
         let v = View { git: Some(git), titles, windows: &windows, ..view(&st) };
         let shown = [
-            " 0 ✓ Limits", "     ⌥ main", " 1 ✓ Fix the login", "     ⌥ fix-login ↑2", "     □ api-login", " 2   zsh", "     ⌥ main ↑1", "   ✓ claude", "     ⌥ far-away", "     on desk",
+            " 0 ✓ Limits", "     ⌥ main", " 1 ✓ Fix the login", "     ⌥ fix-login ↑2", "     api-login/", " 2   zsh", "     ⌥ main ↑1", "   ✓ claude", "     ⌥ far-away", "     on desk",
             RULE, " web", " 3 ✓ Cart", "     ⌥ feature/keep-t… ↑1 ↓3",
         ];
         assert_eq!(lines(&v, 24)[4..18], shown);
@@ -711,7 +727,19 @@ mod tests {
         assert_eq!([5, 7, 10].map(|y| b[(5, y)].fg), [Color::DarkGray, Color::Magenta, Color::Magenta]);
         assert!(!lines(&View { git: None, ..v }, 24).concat().contains('⌥'));
         let short = on("fix", false, Some("api"), 0, 0);
-        assert_eq!(branch(&short, 23).len(), 1, "beside it where it fits");
+        assert_eq!(branch(&short, Some("api"), 23).len(), 1, "beside it where it fits");
+    }
+
+    #[test]
+    fn r_git_two_clones_show_their_folders_and_two_of_one_name_their_owners() {
+        let on = |root: &str| Checkout { branch: "main".into(), main: true, root: root.into(), ..Checkout::default() };
+        let (shop, web, bobs) = (on("/x/shop"), on("/x/web"), on("/y/shop-web"));
+        let windows = [window(0, "alice/shop-web", &[]), window(1, "alice/shop-web", &[]), window(2, "bob/shop-web", &[]), window(3, "/x/notes", &[])];
+        let st = status(vec![], vec![]);
+        let git = HashMap::from([("@0", &shop), ("@1", &web), ("@2", &bobs)]);
+        let l = lines(&View { git: Some(git), windows: &windows, ..view(&st) }, 24);
+        let shown = [" alice/shop-web", " 0   zsh", "     ⌥ main  shop/", " 1   zsh", "     ⌥ main  web/", RULE, " bob/shop-web", " 2   zsh", "     ⌥ main", RULE, " notes"];
+        assert_eq!(l.iter().skip_while(|l| !l.contains("alice")).take(11).collect::<Vec<_>>(), shown.iter().collect::<Vec<_>>());
     }
 
     #[test]

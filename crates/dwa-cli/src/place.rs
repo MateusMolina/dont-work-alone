@@ -53,15 +53,17 @@ pub fn cwd_string() -> Result<String> {
     Ok(clean(cwd()?))
 }
 
-/// The name of the innermost git repository holding `dir`: named after its remote
-/// `origin`, or after its root folder when it has none. `None` outside any repository.
+/// The name of the innermost git repository holding `dir`: named after its remote `origin`, or
+/// when it has none, the path of its main folder, so that two never are one. `None` outside any.
 pub fn repository_of(dir: &Path) -> Option<String> {
     let root = git(dir, &["rev-parse", "--show-toplevel"])?;
     let root = Path::new(&root);
     if let Some(name) = git(root, &["config", "--get", "remote.origin.url"]).and_then(|u| dwa_core::project::name_from_url(&u)) {
         return Some(name);
     }
-    root.file_name().map(|n| n.to_string_lossy().into_owned())
+    let common = git(root, &["rev-parse", "--path-format=absolute", "--git-common-dir"])?;
+    let main = Path::new(&common);
+    Some(clean(if main.ends_with(".git") { main.parent()? } else { main }.to_path_buf()))
 }
 
 /// The git branch checked out in `dir`, or `None` outside a git repository or on detached HEAD.
@@ -79,6 +81,8 @@ pub struct Checkout {
     pub main: bool,
     /// The folder, when it is a linked worktree.
     pub worktree: Option<String>,
+    /// The path of the folder it is checked out in.
+    pub root: String,
     /// Commits that are not pushed, and those of the remote that are not here, as far as the last
     /// fetch knows.
     pub ahead: u32,
@@ -119,7 +123,7 @@ pub fn checkout(dir: &Path) -> Option<Checkout> {
         Some(head) => head.strip_prefix("refs/remotes/origin/") == Some(&branch),
         None => usual_main(&branch),
     };
-    Some(Checkout { branch, main, worktree, ahead, behind })
+    Some(Checkout { branch, main, worktree, root: root.into(), ahead, behind })
 }
 
 /// Where an agent is that reports from `folder`, or from the working directory.
@@ -162,6 +166,28 @@ mod tests {
     }
 
     #[test]
+    fn repository_two_of_one_name_without_a_remote_are_two() {
+        let root = std::env::temp_dir().join(format!("dwa-two-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let run = |dir: &str, args: &[&str]| assert!(Command::new("git").arg("-C").arg(root.join(dir)).args(["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]).args(args).output().unwrap().status.success(), "{args:?}");
+        for dir in ["a/web", "b/web", "shop", "other"] {
+            std::fs::create_dir_all(root.join(dir)).unwrap();
+            run(dir, &["init", "-q"]);
+        }
+        let of = |dir: &str| repository_of(&root.join(dir)).unwrap();
+        assert_ne!(of("a/web"), of("b/web"));
+        assert!(of("a/web").ends_with("a/web"));
+        run("a/web", &["commit", "-q", "--allow-empty", "-m", "1"]);
+        run("a/web", &["worktree", "add", "-q", "../fix"]);
+        assert_eq!(of("a/fix"), of("a/web"), "a worktree is of its repository");
+        for dir in ["shop", "other"] {
+            run(dir, &["remote", "add", "origin", "https://example.com/alice/shop-web.git"]);
+        }
+        assert_eq!((of("shop"), of("other")), ("alice/shop-web".into(), "alice/shop-web".into()), "clones are one");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn what_is_checked_out() {
         let root = std::env::temp_dir().join(format!("dwa-checkout-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
@@ -171,8 +197,8 @@ mod tests {
             assert!(Command::new("git").arg("-C").arg(root.join(dir)).args(set).args(args).output().unwrap().status.success(), "{args:?}");
         };
         let commit = |dir: &str, what: &str| run(dir, &["commit", "-q", "--allow-empty", "-m", what]);
-        let at = |dir: &str| checkout(&root.join(dir));
-        let is = |branch: &str, main, worktree: Option<&str>, ahead, behind| Some(Checkout { branch: branch.into(), main, worktree: worktree.map(str::to_string), ahead, behind });
+        let at = |dir: &str| checkout(&root.join(dir)).map(|c| Checkout { root: String::new(), ..c });
+        let is = |branch: &str, main, worktree: Option<&str>, ahead, behind| Some(Checkout { branch: branch.into(), main, worktree: worktree.map(str::to_string), root: String::new(), ahead, behind });
         assert_eq!(at("plain"), None);
         run("", &["init", "-q", "-b", "main", "own"]);
         assert_eq!(at("own"), is("main", true, None, 0, 0), "before the first commit");

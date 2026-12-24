@@ -83,3 +83,10 @@ Mock: `mock/mock.sh`, the real dwa with made-up data in `~/.cache/dwa-thin`, on 
 - **Settled, built:** the pane used last decides, but in no repository the time stays with the repository used last in that window.
 - **Chosen by the agent:** only while a pane of the window is still in it: after `cd /etc` in the only pane, the folder `etc` counts. Which was used last is forgotten when dwa restarts; the first pane in a repository then has it.
 - **`q`, 10 everywhere:** "okay, we can try this."
+
+## 12. Clones, and repositories of one name
+- **Said:** "What happens if we have shop-web cloned and being worked in two folders: shop and web. What happens if we have an additional repo called shop-web (but with no relationship with the shop-web repo)?" Then "fine with me. any better symbol for the worktree/folder?"
+- **Found:** clones are one by their remote, but looked alike; two of one name had the same heading; two of one name without a remote were mixed.
+- **Settled, built:** the owner (or the folder above) in the heading where two would look the same; without a remote a repository is its path; the folder is shown too when a repository is open in several.
+- **Chosen by the agent, not yet judged:** `shop/` in place of `□ shop`. The page's Word @repository has the rule on names.
+- **Known:** the host of a remote is ignored (left so). A repository that gets a remote is a new one, and those without a remote had only the folder's name before: their time so far stays under that.

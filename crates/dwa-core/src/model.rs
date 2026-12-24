@@ -23,6 +23,23 @@ impl Home {
         if let Home::Folder(f) = self { Some(f) } else { None }
     }
 
+    /// Its name, with as much before it as tells it from the others `among` which it stands.
+    pub fn label<'a>(&self, among: impl Iterator<Item = &'a Home>) -> String {
+        let segments = |h: &'a Home| -> Vec<&'a str> {
+            let (Home::Repository(of) | Home::Folder(of)) = h;
+            of.split(['/', '\\']).filter(|s| !s.is_empty()).collect()
+        };
+        let (Home::Repository(of) | Home::Folder(of)) = self;
+        let own: Vec<&str> = of.split(['/', '\\']).filter(|s| !s.is_empty()).collect();
+        let others: Vec<Vec<&str>> = among.filter(|h| *h != self && h.name() == self.name()).map(segments).collect();
+        if others.is_empty() {
+            return self.name().to_string();
+        }
+        let last = |of: &[&str], n: usize| of[of.len().saturating_sub(n)..].join("/");
+        let n = (2..own.len()).find(|n| others.iter().all(|o| last(o, *n) != last(&own, *n))).unwrap_or(own.len());
+        last(&own, n)
+    }
+
     /// The last segment of its name.
     pub fn name(&self) -> &str {
         let (Home::Repository(of) | Home::Folder(of)) = self;
