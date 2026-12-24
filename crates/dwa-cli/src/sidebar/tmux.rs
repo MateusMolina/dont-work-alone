@@ -194,12 +194,17 @@ fn state() -> Result<String> {
 }
 
 pub fn started() -> Result<bool> {
-    Ok(!matches!(state()?.as_str(), "" | OFF))
+    Ok(matches!(state()?.as_str(), "shown" | "thin"))
 }
 
 /// Whether the person quit it on this tmux server.
 pub fn off() -> bool {
-    state().is_ok_and(|s| s == OFF)
+    state().is_ok_and(|s| is_off(&s))
+}
+
+/// `hidden` is what a dwa before this one left there.
+fn is_off(state: &str) -> bool {
+    matches!(state, OFF | "hidden")
 }
 
 /// Whether every terminal that shows this tmux server came over ssh; before there is one, whether
@@ -213,22 +218,23 @@ fn over_ssh() -> Result<bool> {
     Ok(tmux(&["show-environment", "-g"])?.lines().any(|l| l.starts_with("SSH_CONNECTION=")))
 }
 
-/// Shows the sidebar; with `auto`, as thin as the person has made it.
+/// Shows the sidebar, as thin as the person has made it; with `auto`, not after they quit.
 pub fn show(auto: bool) -> Result<()> {
     let _lock = locked()?;
     let state = state()?;
-    if auto && state == OFF {
+    if auto && is_off(&state) {
         return Ok(());
     }
     // r-one-clock: only at the machine the person sits at.
-    if matches!(state.as_str(), "" | OFF) && over_ssh()? {
+    let new = state.is_empty() || is_off(&state);
+    if new && over_ssh()? {
         if auto {
             return Ok(());
         }
         anyhow::bail!("this tmux is reached over ssh: dwa runs on the machine you sit at");
     }
-    // A new tmux server has it as it was left on this machine.
-    let thin = auto && (state == "thin" || state.is_empty() && dir()?.join("thin").exists());
+    // It comes as it was left on this machine.
+    let thin = state == "thin" || new && dir()?.join("thin").exists();
     tmux(&["set-option", "-s", STATE, if thin { "thin" } else { "shown" }])?;
     let place = run_shell(&command("place"));
     for hook in HOOKS {
@@ -254,8 +260,24 @@ pub fn toggle() -> Result<bool> {
     Ok(thin)
 }
 
+/// Makes it wide, if the person made it thin; whether it is wide now.
+pub fn not_thin() -> bool {
+    state().is_ok_and(|s| s == "thin") && toggle().is_ok()
+}
+
+/// The process of the tmux server that `TMUX` names.
+pub fn server() -> String {
+    std::env::var("TMUX").unwrap_or_default().split(',').nth(1).unwrap_or_default().to_string()
+}
+
+/// Whether that process runs.
+pub fn server_lives() -> bool {
+    let pid = server();
+    cfg!(unix) && !pid.is_empty() && std::process::Command::new("ps").args(["-o", "pid=", "-p", &pid]).output().is_ok_and(|o| o.status.success())
+}
+
 /// Quits on this tmux server: leaves nothing of it there but that it is off, until `dwa` or a new
-/// server. What counts sees it, stops the clock and ends (r-quit). A window that is zoomed keeps
+/// server. What counts sees it and stops the clock (r-quit). A window that is zoomed keeps
 /// its pane until it is no longer: the pane sees to that itself.
 pub fn quit() -> Result<()> {
     let _lock = locked()?;
@@ -478,6 +500,8 @@ pub struct Snapshot {
     pub prefix: String,
     pub panes: Vec<Pane>,
     pub clients: Vec<Client>,
+    /// The process of the server.
+    pub server: String,
 }
 
 /// A terminal that shows a tmux session.
@@ -558,7 +582,7 @@ pub fn snapshot() -> Result<Snapshot> {
         "#{{pane_id}}\t#{{window_id}}\t#{{session_name}}:#{{window_index}}\t#{{window_active}}\t#{{?pane_active,active,#{{?pane_last,last,}}}}\t#{{session_attached}}\t#{{{PANE}}}\t#{{window_zoomed_flag}}\t#{{{MARK}}}\t#{{{ICON}}}\t#{{?automatic-rename,#{{pane_current_command}},#{{window_name}}}}\t#{{pane_current_path}}\t#{{?#{{==:#{{pane_title}},#{{host}}}},,#{{pane_title}}}}"
     );
     let key = format!("prefix #{{?{BOUND},#{{prefix}},}}");
-    let out = tmux(&["show-options", "-sqv", STATE, ";", "display-message", "-p", &key, ";", "list-panes", "-a", "-F", &format, ";", "list-clients", "-F", "client #{client_control_mode} #{window_id} #{client_activity} #{?#{m:*focused*,#{client_flags}},1,0} #{?SSH_CONNECTION,1,0} #{client_name}"])?;
+    let out = tmux(&["show-options", "-sqv", STATE, ";", "display-message", "-p", &key, ";", "display-message", "-p", "server #{pid}", ";", "list-panes", "-a", "-F", &format, ";", "list-clients", "-F", "client #{client_control_mode} #{window_id} #{client_activity} #{?#{m:*focused*,#{client_flags}},1,0} #{?SSH_CONNECTION,1,0} #{client_name}"])?;
     let mut s = parse_snapshot(&out);
     // Its own conversation, gone on in the background, is still that of the pane (r-focus).
     if s.panes.iter().any(|p| !p.mark.is_empty()) {
@@ -580,6 +604,9 @@ fn parse_snapshot(out: &str) -> Snapshot {
             s.shown |= line == "shown" || line == "thin";
             if let Some(key) = line.strip_prefix("prefix ") {
                 s.prefix = key.trim().to_string();
+            }
+            if let Some(pid) = line.strip_prefix("server ") {
+                s.server = pid.trim().to_string();
             }
             let client: Vec<&str> = line.strip_prefix("client 0 ").unwrap_or_default().splitn(5, ' ').collect();
             if let [window, active, focused, ssh, name] = client[..] {

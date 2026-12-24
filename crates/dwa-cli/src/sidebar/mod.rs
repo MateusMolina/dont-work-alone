@@ -313,7 +313,9 @@ impl Pane {
         let thin = || ratatui::crossterm::terminal::size().is_ok_and(|(w, _)| w <= tmux::THIN);
         // What needs room to be read or written.
         if thin() && matches!(code, event::KeyCode::Char('?' | 't')) {
-            let _ = tmux::toggle();
+            if !tmux::not_thin() {
+                return tmux::message("that needs a window of 100 columns");
+            }
         }
         self.obey(code, mods);
         if thin() {

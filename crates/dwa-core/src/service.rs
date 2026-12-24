@@ -57,6 +57,9 @@ const SEEN: i64 = 5 * 60;
 /// An agent given work that has not said for this long that it ended is taken to have.
 const LOST: i64 = 3 * 60 * 60;
 
+/// How the id of a break begins that started because the person left a machine.
+const LEFT: &str = "away-";
+
 /// What the person looks at in tmux, and does.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Looks {
@@ -359,13 +362,17 @@ impl<S: Store> Service<S> {
                 out.extend(end_all(since));
                 if starts {
                     let after = stretches.iter().map(|s| s.started_at + 1).max().unwrap_or(since);
-                    out.push(Change::Rest(Rest { id: random_id(), started_at: since.max(after), ended_at: None, extension: 0 }));
+                    out.push(Change::Rest(Rest { id: format!("{LEFT}{}", random_id()), started_at: since.max(after), ended_at: None, extension: 0 }));
                 }
                 return Ok(out);
             }
         }
         // r-break, r-break-end
         if let Some(r) = self.rest(&today, &stretches)? {
+            // r-one-clock: the person left another machine and is at this one, which did not know.
+            if r.id.starts_with(LEFT) && running.is_some() {
+                return Ok(vec![Change::Rest(Rest { ended_at: Some(r.started_at), ..r })]);
+            }
             out.extend(end_all(r.started_at));
             let view = self.view(&r)?;
             if !view.overdue() || looks.typed < r.started_at + view.meant {

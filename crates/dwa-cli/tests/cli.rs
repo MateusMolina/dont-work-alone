@@ -64,6 +64,8 @@ impl Machine {
         let m = Machine { root, now: "2026-12-03T09:00:00Z".into(), env: Vec::new() };
         // No test asks the person's own agy.
         m.script("agy", "exit 1");
+        // Nor their tmux.
+        m.script("tmux", "exit 1");
         m
     }
 

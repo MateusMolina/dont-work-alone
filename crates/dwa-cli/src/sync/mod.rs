@@ -224,10 +224,8 @@ fn work(loc: &Location, stop: &AtomicBool, said: &Mutex<Option<String>>) {
         }
         std::thread::sleep(Duration::from_millis(500));
     }
-    // r-leave: what changed last, such as that the clock stopped, goes out too.
-    if holds() != held {
-        let _ = newer(s.sync());
-    }
+    // r-leave: what changed last, such as that the clock stopped or an agent ended, goes out too.
+    let _ = newer(s.sync());
 }
 
 // ------------------------------------------------------------------ around a command

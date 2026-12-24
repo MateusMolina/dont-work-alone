@@ -107,3 +107,9 @@ Mock: `mock/mock.sh`, the real dwa with made-up data in `~/.cache/dwa-thin`, on 
 - **Background. Said:** "if inputs are awaited from me, then yes it should be shown; otherwise, if the agent that delegated is the complete responsible for its lifecycle, then no." **Settled, built:** one that waits for the person has a line with `?` and no number; the others stay the number.
 - **Sync. Said:** "Isn't a circle just another way to say the time? I don't understand the issue." **Settled:** no rule of its own: the time of the day reached a full circle, so a break starts, wherever it was counted. As in the mock.
 - **Open:** Enter on such a line only says how to reach it (`claude agents`).
+
+## 16. The build
+- `dwa setup` writes the line for tmux and `--remove` takes it out; one of the person's own stays. README. A test for each case, those of tmux in a real one (`tests/tmux.rs`).
+- **Review of the code, 12 findings, all fixed:** a break of a machine just left no longer stops the other one; agents are closed only when the process of the tmux server is gone; a tmux started again at once; nothing waits for the network; a second tmux server attached again; agents' ends are always sent, after `q` too; `t` in a narrow window; thin after `q`; the state `hidden` of before; two tests that looked at the machine they ran on, one of them perhaps the cause of the test that failed once.
+- **On a copy of the real data:** the same day as the dwa before.
+- **Known:** when tmux does not answer for 10 s, the panes of the sidebar stop reading it until they start anew (so before this too); the clock goes on. Not tried: a real lid, a real ssh, two real machines, Claude Code's own background sessions.

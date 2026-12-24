@@ -114,10 +114,12 @@ pub fn run() {
     }
     // Who only looked whether it is free may have it for a moment.
     let Some(held) = (0..10).find_map(|_| lock().or_else(|| { std::thread::sleep(NOTICE); None })) else { return };
-    let renewed = tmux::renewed();
+    let (renewed, server) = (tmux::renewed(), tmux::server());
     let mut gone = 0;
     let mut tracker = None;
-    while gone < 3 {
+    // Whether another tmux server is in the place of this one.
+    let mut another = false;
+    while gone < 3 && !another {
         if tmux::renewed() != renewed {
             drop((held, tracker));
             // By the program that is now in the place of this one.
@@ -126,39 +128,51 @@ pub fn run() {
         }
         let nudge = nudged();
         match tmux::snapshot() {
+            Ok(s) if !server.is_empty() && s.server != server => another = true,
             Ok(s) => {
                 gone = 0;
                 if tracker.is_none() {
                     tracker = Tracker::open().ok();
                 }
-                // r-quit
-                if tmux::off() {
-                    if let Some(t) = &mut tracker {
-                        let _ = t.end();
-                    }
-                    return;
-                }
                 if let Some(t) = &mut tracker {
                     // Whatever failed, the next turn begins with the state as it is.
-                    if t.turn(s).is_err() {
+                    if (if tmux::off() { t.rest(&s) } else { t.turn(s) }).is_err() {
                         tracker = None;
                     }
                 }
             }
             Err(_) => gone += 1,
         }
-        // r-leave: the tmux server ended.
-        if gone == 3 {
-            if let Some(t) = &mut tracker {
-                let _ = t.close_all();
-                let _ = t.end();
-            }
+        if gone == 3 && tmux::server_lives() {
+            // It is tmux that does not answer: a new one of these tries again.
+            drop((held, tracker));
+            let _ = crate::sync::spawn_detached(&["sidebar", "track"]);
+            return;
         }
         let start = Instant::now();
-        while start.elapsed() < TICK && nudged() == nudge {
+        while !another && gone < 3 && start.elapsed() < TICK && nudged() == nudge {
             std::thread::sleep(NOTICE);
         }
     }
+    // r-leave: the tmux server ended.
+    if let Some(mut t) = tracker.or_else(|| Tracker::open().ok()) {
+        let _ = t.close_all();
+        let _ = t.stop();
+        // The next tmux need not wait for the network.
+        drop(held);
+        if another && tmux::started().unwrap_or(false) {
+            // Run by that server, which this one does not belong to.
+            let _ = tmux::have_run("track");
+        }
+        if let Some(sync) = t.sync.take().or_else(|| Live::start(&paths::location().ok()?)) {
+            sync.finish();
+        }
+    }
+}
+
+/// The agents in the panes: those that end with them.
+fn marks(s: &Snapshot) -> Vec<String> {
+    s.panes.iter().filter(|p| !p.mark.is_empty()).map(|p| if p.parked.is_empty() { &p.mark } else { &p.parked }.clone()).collect()
 }
 
 impl Tracker {
@@ -170,7 +184,7 @@ impl Tracker {
         // Over ssh it shows and does not count: the machine the person sits at does.
         s.clients.retain(|c| !c.ssh);
         programs::close_ended(&self.svc, true)?;
-        self.marks = s.panes.iter().filter(|p| !p.mark.is_empty()).map(|p| if p.parked.is_empty() { &p.mark } else { &p.parked }.clone()).collect();
+        self.marks = marks(&s);
         let looks = self.looks(&s)?;
         let rested = self.svc.status()?.rest.is_some();
         let alive = |server: &str| tmux::dir().is_ok_and(|d| lock::try_exclusive(&d.join(server)).is_none());
@@ -208,14 +222,24 @@ impl Tracker {
         Ok(())
     }
 
-    /// Stops the clock, unless another tmux server has it, and sends what is left.
-    fn end(&mut self) -> Result<()> {
+    /// While dwa is off here nothing counts (r-quit), but the agents still end with tmux.
+    fn rest(&mut self, s: &Snapshot) -> Result<()> {
+        self.marks = marks(s);
+        (self.away, self.keys) = (Watch::default(), Keys::default());
+        if let Some(sync) = self.sync.take() {
+            self.stop()?;
+            std::thread::spawn(move || sync.finish());
+        } else if self.svc.status()?.running.is_some_and(|r| r.machine == self.machine) {
+            self.stop()?;
+        }
+        Ok(())
+    }
+
+    /// Stops the clock, unless another tmux server has it.
+    fn stop(&mut self) -> Result<()> {
         let alive = |server: &str| tmux::dir().is_ok_and(|d| lock::try_exclusive(&d.join(server)).is_none());
         if has_clock(&tmux::dir()?.join("clock"), &tmux::lead_file(), None, alive) {
             self.svc.turn(&self.machine, None)?;
-        }
-        if let Some(sync) = self.sync.take() {
-            sync.finish();
         }
         Ok(())
     }
@@ -224,7 +248,11 @@ impl Tracker {
     /// agent works on, or without one the folder it is in.
     fn looks(&mut self, s: &Snapshot) -> Result<Option<Looks>> {
         let typed = self.keys.typed(&s.clients);
-        let Some(client) = s.clients.iter().max_by_key(|c| c.active) else { return Ok(None) };
+        let Some(client) = s.clients.iter().max_by_key(|c| c.active) else {
+            // Until a terminal shows it again nobody looks: that gap is no sleep.
+            self.away = Watch::default();
+            return Ok(None);
+        };
         let mut panes: Vec<_> = s.panes.iter().filter(|p| p.window == client.window && !p.sidebar).collect();
         panes.sort_by_key(|p| (!p.active, !p.last));
         let Some(main) = panes.first() else { return Ok(None) };
@@ -282,7 +310,9 @@ impl Tracker {
 mod tests {
     use super::super::away::Signs;
     use super::*;
+    use dwa_core::model::Stretch;
     use dwa_core::service::Service;
+    use dwa_core::store::Store;
     use dwa_core::time::FixedClock;
     use dwa_store::SqliteStore;
     use std::sync::Arc;
@@ -549,6 +579,23 @@ mod tests {
         assert_eq!((d.rests(), d.minutes(None)), (true, 10));
         d.until(25, "shop-api", 't');
         assert_eq!((d.rests(), d.minutes(None)), (false, 15));
+    }
+
+    #[test]
+    fn r_one_clock_who_closes_the_machine_they_left_stops_nothing_at_the_other() {
+        let mut d = Day::new();
+        d.until(10, "notes", 't');
+        // The laptop knows nothing of the desktop yet, and its lid is closed after a minute there.
+        d.clock.advance(60);
+        let looks = Looks { home: repo("notes"), agent: None, typed: d.typed, used: d.input, presence: dwa_core::service::Presence::Away(d.svc.now()) };
+        d.svc.turn("laptop", Some(&looks)).unwrap();
+        let rest = d.svc.status().unwrap().rest.unwrap();
+        // The stretch of the desktop, as the sync brings it.
+        d.svc.store().put_stretch(&Stretch { id: "desk".into(), machine: "desktop".into(), home: repo("shop-api"), agent: None, started_at: d.start + 600, ended_at: None, seen_at: d.start + 600 }).unwrap();
+        assert!(rest.id.starts_with("away-"));
+        d.machine = "desktop";
+        d.until(30, "shop-api", 't');
+        assert_eq!((d.rests(), d.minutes(Some("shop-api")), d.minutes(None)), (false, 20, 30));
     }
 
     #[test]

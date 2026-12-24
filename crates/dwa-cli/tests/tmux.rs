@@ -29,6 +29,9 @@ impl Server {
         }
         let line = format!("set -s focus-events on\nset -g default-shell /bin/sh\nrun-shell -b '{DWA} sidebar auto'\n");
         std::fs::write(root.join("tmux.conf"), line).unwrap();
+        // Input just now, whether the screen of this machine is locked or not.
+        std::fs::create_dir_all(root.join("home/.sidebar")).unwrap();
+        std::fs::write(root.join("home/.sidebar/idle"), "0").unwrap();
         Some(Server { name, root, env: Vec::new() })
     }
 
@@ -91,6 +94,21 @@ impl Server {
         self.command(DWA).args(args).output().unwrap()
     }
 
+    /// An agent in the first pane, that does not say when it ends.
+    fn agent(&self) {
+        self.inside(&["agent", "waiting", "--id", "a", "--open"]);
+        let all = self.tmux(&["list-panes", "-a", "-F", "#{@dwa-sidebar-pane} #{pane_id}"]);
+        let pane = all.lines().find_map(|l| l.strip_prefix(' ')).expect("a pane").to_string();
+        self.tmux(&["set-option", "-p", "-t", &pane, "@dwa-agent-session", "a"]);
+        assert_eq!(self.agents(), 1);
+        // Until dwa has seen it there.
+        std::thread::sleep(Duration::from_secs(3));
+    }
+
+    fn agents(&self) -> usize {
+        self.status()["agents"].as_array().map_or(99, Vec::len)
+    }
+
     /// As from a pane of it.
     fn inside(&self, args: &[&str]) -> Output {
         let at = self.tmux(&["display-message", "-p", "-t", "work", "#{socket_path},#{pid},0"]);
@@ -138,13 +156,36 @@ fn r_start_with_tmux_and_no_agent_and_r_leave_the_clock_stops() {
     s.until("detached it stands still", || !s.runs());
     s.attach();
     s.until("attached it runs again", || s.runs());
-    s.inside(&["agent", "working", "--id", "a", "--open"]);
-    let pane = s.tmux(&["list-panes", "-a", "-F", "#{@dwa-sidebar-pane} #{pane_id}"]).lines().find_map(|l| l.strip_prefix(' ')).unwrap().to_string();
-    s.tmux(&["set-option", "-p", "-t", &pane, "@dwa-agent-session", "a"]);
-    s.until("the agent is known", || s.status()["agents"].as_array().is_some_and(|a| a.len() == 1));
-    std::thread::sleep(Duration::from_secs(3));
+    s.agent();
     s.tmux(&["kill-server"]);
-    s.until("with tmux the clock and the agent end", || !s.runs() && s.status()["agents"].as_array().is_some_and(Vec::is_empty));
+    s.until("with tmux the clock and the agent end", || !s.runs() && s.agents() == 0);
+}
+
+#[test]
+fn r_leave_a_tmux_started_again_at_once_does_not_keep_the_old_agents() {
+    let Some(s) = Server::new("again") else { return };
+    s.start();
+    s.until("the sidebar", || s.sidebar().len() == 1);
+    s.agent();
+    s.tmux(&["kill-server"]);
+    s.start();
+    s.until("the agent ended", || s.agents() == 0);
+    s.attach();
+    s.until("the new one counts", || s.runs());
+}
+
+#[test]
+fn r_leave_agents_end_with_tmux_after_quitting_too() {
+    let Some(s) = Server::new("quit-end") else { return };
+    s.start();
+    s.until("the sidebar", || s.sidebar().len() == 1);
+    s.agent();
+    s.key("q");
+    s.until("it is gone", || s.sidebar().is_empty());
+    std::thread::sleep(Duration::from_secs(2));
+    assert_eq!(s.agents(), 1, "quitting closes none");
+    s.tmux(&["kill-server"]);
+    s.until("the agent ended", || s.agents() == 0);
 }
 
 #[test]
@@ -176,6 +217,10 @@ fn r_thin_stays_when_tmux_starts_anew() {
     s.key("a");
     s.until("thin", || s.sidebar() == ["3"]);
     assert!(s.runs(), "the clock goes on");
+    s.key("q");
+    s.until("nothing", || s.sidebar().is_empty());
+    s.inside(&[]);
+    s.until("thin after quitting", || s.sidebar() == ["3"] && s.runs());
     s.tmux(&["kill-server"]);
     s.until("it stands still", || !s.runs());
     std::thread::sleep(Duration::from_secs(4));
@@ -183,6 +228,19 @@ fn r_thin_stays_when_tmux_starts_anew() {
     s.until("thin again", || s.sidebar() == ["3"]);
     s.key("a");
     s.until("wide", || s.sidebar() == ["30"]);
+}
+
+#[test]
+fn r_thin_a_narrow_window_leaves_the_others_wide() {
+    let Some(s) = Server::new("narrow") else { return };
+    s.start();
+    s.until("the sidebar", || s.sidebar() == ["30"]);
+    s.tmux(&["resize-window", "-t", "work", "-x", "90"]);
+    s.until("thin there", || s.sidebar() == ["3"]);
+    s.key("t");
+    std::thread::sleep(Duration::from_secs(1));
+    s.tmux(&["resize-window", "-t", "work", "-x", "160"]);
+    s.until("wide with room again", || s.sidebar() == ["30"]);
 }
 
 #[test]
