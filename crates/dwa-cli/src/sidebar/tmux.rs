@@ -166,12 +166,6 @@ pub fn select(window: &str) -> Result<()> {
     tmux(&["select-window", "-t", window]).map(|_| ())
 }
 
-/// The clients that show something, by name.
-pub fn clients() -> Result<Vec<String>> {
-    let out = tmux(&["list-clients", "-F", "#{client_control_mode}\t#{client_name}"])?;
-    Ok(out.lines().filter_map(|l| l.strip_prefix("0\t")).map(str::to_string).collect())
-}
-
 /// Opens the screen of a break on `client`.
 pub fn splash(client: &str) -> Result<()> {
     popup(&["-c", client, "-B", "-w", "100%", "-h", "100%", &command("break")])
@@ -215,7 +209,8 @@ pub fn show(auto: bool) -> Result<()> {
     if auto && state == OFF {
         return Ok(());
     }
-    let thin = auto && state == "thin";
+    // A new tmux server has it as it was left on this machine.
+    let thin = auto && (state == "thin" || state.is_empty() && dir()?.join("thin").exists());
     tmux(&["set-option", "-s", STATE, if thin { "thin" } else { "shown" }])?;
     let place = run_shell(&command("place"));
     for hook in HOOKS {
@@ -234,6 +229,8 @@ pub fn toggle() -> Result<bool> {
     let _lock = locked()?;
     let thin = state()? != "thin";
     tmux(&["set-option", "-s", STATE, if thin { "thin" } else { "shown" }])?;
+    let kept = dir()?.join("thin");
+    let _ = if thin { std::fs::write(kept, "") } else { std::fs::remove_file(kept) };
     place_all(thin)?;
     nudge();
     Ok(thin)
@@ -446,6 +443,8 @@ pub struct Pane {
     pub zoomed: bool,
     /// The agent session it is marked with, or nothing.
     pub mark: String,
+    /// The agent that runs in it, when it shows another one that runs in the background.
+    pub parked: String,
     pub icon: String,
     /// The name of its window, or the program in it when tmux names the window itself.
     pub name: String,
@@ -473,6 +472,8 @@ pub struct Client {
     /// the terminal tells.
     pub active: Ts,
     pub focused: bool,
+    /// Whether it came over ssh: the person sits at another machine (r-one-clock).
+    pub ssh: bool,
 }
 
 impl Snapshot {
@@ -531,9 +532,6 @@ impl Snapshot {
         folders
     }
 
-    pub fn attached(&self) -> bool {
-        self.panes.iter().any(|p| p.attached)
-    }
 }
 
 /// Reads it in one call of tmux.
@@ -542,8 +540,18 @@ pub fn snapshot() -> Result<Snapshot> {
         "#{{pane_id}}\t#{{window_id}}\t#{{session_name}}:#{{window_index}}\t#{{window_active}}\t#{{?pane_active,active,#{{?pane_last,last,}}}}\t#{{session_attached}}\t#{{{PANE}}}\t#{{window_zoomed_flag}}\t#{{{MARK}}}\t#{{{ICON}}}\t#{{?automatic-rename,#{{pane_current_command}},#{{window_name}}}}\t#{{pane_current_path}}\t#{{?#{{==:#{{pane_title}},#{{host}}}},,#{{pane_title}}}}"
     );
     let key = format!("prefix #{{?{BOUND},#{{prefix}},}}");
-    let out = tmux(&["show-options", "-sqv", STATE, ";", "display-message", "-p", &key, ";", "list-panes", "-a", "-F", &format, ";", "list-clients", "-F", "client #{client_control_mode} #{window_id} #{client_activity} #{?#{m:*focused*,#{client_flags}},1,0} #{client_name}"])?;
-    Ok(parse_snapshot(&out))
+    let out = tmux(&["show-options", "-sqv", STATE, ";", "display-message", "-p", &key, ";", "list-panes", "-a", "-F", &format, ";", "list-clients", "-F", "client #{client_control_mode} #{window_id} #{client_activity} #{?#{m:*focused*,#{client_flags}},1,0} #{?SSH_CONNECTION,1,0} #{client_name}"])?;
+    let mut s = parse_snapshot(&out);
+    // r-focus: what the person sees counts, not who opened the pane.
+    for p in s.panes.iter_mut().filter(|p| !p.mark.is_empty()) {
+        if let Some((seen, folder)) = crate::running::shown_by(&p.mark, &p.title) {
+            p.parked = std::mem::replace(&mut p.mark, seen);
+            if !folder.is_empty() {
+                p.folder = folder;
+            }
+        }
+    }
+    Ok(s)
 }
 
 fn parse_snapshot(out: &str) -> Snapshot {
@@ -555,9 +563,9 @@ fn parse_snapshot(out: &str) -> Snapshot {
             if let Some(key) = line.strip_prefix("prefix ") {
                 s.prefix = key.trim().to_string();
             }
-            let client: Vec<&str> = line.strip_prefix("client 0 ").unwrap_or_default().splitn(4, ' ').collect();
-            if let [window, active, focused, name] = client[..] {
-                s.clients.push(Client { window: window.into(), active: active.parse().unwrap_or(0), focused: focused == "1", name: name.into() });
+            let client: Vec<&str> = line.strip_prefix("client 0 ").unwrap_or_default().splitn(5, ' ').collect();
+            if let [window, active, focused, ssh, name] = client[..] {
+                s.clients.push(Client { window: window.into(), active: active.parse().unwrap_or(0), focused: focused == "1", ssh: ssh == "1", name: name.into() });
             }
             continue;
         };
@@ -582,6 +590,7 @@ fn parse_snapshot(out: &str) -> Snapshot {
             sidebar: sidebar == "1",
             zoomed: zoomed == "1",
             mark: mark.into(),
+            parked: String::new(),
             icon: icon.into(),
             name: name.into(),
             folder: folder.into(),
@@ -782,9 +791,9 @@ mod tests {
         let row = |id: &str, window: &str, number: &str, current: u8, clients: u8, sidebar: &str| {
             format!("{id}\t{window}\t{number}\t{current}\tactive\t{clients}\t{sidebar}\t0\tm-{id}\t\tn-{id}\t/x\ta\ttitle")
         };
-        let s = parse_snapshot(&["shown".into(), "prefix C-b".into(), row("%1", "@1", "a:4", 1, 0, ""), row("%1", "@1", "b:7", 0, 1, ""), row("%2", "@2", "b:2", 1, 1, "1"), row("%3", "@3", "c:0", 1, 0, ""), "client 0 @1 17 1 /dev/ttys1".into(), "client 1 @2 18 0 /dev/ttys2".into()].join("\n"));
+        let s = parse_snapshot(&["shown".into(), "prefix C-b".into(), row("%1", "@1", "a:4", 1, 0, ""), row("%1", "@1", "b:7", 0, 1, ""), row("%2", "@2", "b:2", 1, 1, "1"), row("%3", "@3", "c:0", 1, 0, ""), "client 0 @1 17 1 0 /dev/ttys1".into(), "client 1 @2 18 0 0 /dev/ttys2".into()].join("\n"));
         assert_eq!(s.prefix, "C-b");
-        assert!(s.shown && s.attached() && s.alone("%2") && !s.alone("%1"));
+        assert!(s.shown && s.alone("%2") && !s.alone("%1"));
         let p = s.pane("%1").unwrap();
         assert!(!p.seen && p.attached && !p.sidebar);
         assert_eq!((p.mark.as_str(), p.title.as_str()), ("m-%1", "a\ttitle"));

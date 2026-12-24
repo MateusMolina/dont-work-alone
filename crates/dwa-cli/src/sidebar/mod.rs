@@ -345,6 +345,13 @@ impl Pane {
                 Ok(()) => tmux::leave(&me()),
                 Err(e) => self.app.say(format!("{e:#}"), true),
             },
+            Then::Go(id) if self.snapshot.panes.iter().any(|p| p.mark == id && !p.parked.is_empty()) => {
+                let window = self.snapshot.panes.iter().find(|p| p.mark == id).map(|p| p.window.clone()).unwrap_or_default();
+                match tmux::select(&window) {
+                    Ok(()) => tmux::leave(&me()),
+                    Err(e) => self.app.say(format!("{e:#}"), true),
+                }
+            }
             Then::Go(id) => {
                 match cmd::go(&self.svc, &id) {
                     // The next time this window is looked at, its own pane is the active one.

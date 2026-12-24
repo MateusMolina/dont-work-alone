@@ -36,6 +36,22 @@ pub fn find(agent_session_id: &str) -> Option<Place> {
     })
 }
 
+/// The background session that the program of `agent_session_id` shows in place of its own, with
+/// the pane titled `title`. Claude Code says of its program that it is parked, and of a background
+/// session its name and whether nobody watches it. With its folder.
+pub fn shown_by(agent_session_id: &str, title: &str) -> Option<(String, String)> {
+    let files = std::fs::read_dir(config_dir()?.join("sessions")).ok()?;
+    let all: Vec<Value> = files.flatten().filter(|f| f.path().extension().is_some_and(|e| e == "json")).filter_map(|f| serde_json::from_slice(&std::fs::read(f.path()).ok()?).ok()).collect();
+    shown_among(&all, agent_session_id, title)
+}
+
+fn shown_among(all: &[Value], agent_session_id: &str, title: &str) -> Option<(String, String)> {
+    all.iter().find(|v| v["sessionId"] == agent_session_id && v["parkedJobId"].is_string())?;
+    let seen = |v: &&Value| v["kind"] == "bg" && v["unwatched"] != true && v["name"].as_str().is_some_and(|n| !n.is_empty() && title.ends_with(n));
+    let v = all.iter().find(seen)?;
+    Some((v["sessionId"].as_str()?.to_string(), v["cwd"].as_str().unwrap_or_default().to_string()))
+}
+
 fn config_dir() -> Option<PathBuf> {
     match mux::env_nonempty("CLAUDE_CONFIG_DIR") {
         Some(dir) => Some(dir.into()),
@@ -106,6 +122,19 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(found, [Recorded { pid: 7, background: true }, Recorded { pid: 12, background: false }]);
         assert!(recorded(&dir, "a").is_empty(), "no folder");
+    }
+
+    #[test]
+    fn a_pane_that_shows_a_background_session() {
+        let all = [
+            serde_json::json!({"sessionId": "a", "kind": "interactive", "name": "Post", "parkedJobId": "b"}),
+            serde_json::json!({"sessionId": "b", "kind": "bg", "name": "Post", "unwatched": true}),
+            serde_json::json!({"sessionId": "c", "kind": "bg", "name": "Design", "cwd": "/x"}),
+            serde_json::json!({"sessionId": "d", "kind": "interactive", "name": "Other"}),
+        ];
+        assert_eq!(shown_among(&all, "a", "✳ Design"), Some(("c".into(), "/x".into())));
+        assert_eq!(shown_among(&all, "a", "Post"), None, "nobody watches it");
+        assert_eq!(shown_among(&all, "d", "Design"), None, "it shows its own");
     }
 
     #[test]

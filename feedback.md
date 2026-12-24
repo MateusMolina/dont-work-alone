@@ -37,4 +37,21 @@ Mock: `mock/mock.sh`, the real dwa with made-up data in `~/.cache/dwa-thin`, on 
 ## 5. Other edge cases
 - **Said:** "Any other edge cases we can consider."
 - **Built in the mock, checked:** when tmux ends, the agents in its panes are recorded as closed. Offline when leaving: the change goes out at the next start.
-- **Proposed, not answered:** (a) ssh: with the line in the dotfiles dwa starts on every machine, so over ssh two of them count the same person and may take the clock from each other; a tmux reached over ssh should show and not count. Not tried. (b) sync goes on while tmux runs detached, so that another machine sees an agent that waits. (c) thin is remembered after tmux ends.
+- **Settled ("makes sense"), built in the mock and checked:** (a) a tmux reached over ssh shows and does not count, nor opens the screen of a break; so ssh from a device without dwa counts nothing. tmux tells it by `SSH_CONNECTION` of its session; checked with that variable set, not over a real ssh. It changes the case of r-one-clock on the page only for the machine reached. (b) sync goes on while tmux runs detached. (c) thin is remembered per machine, in a file beside the state.
+- **Done:** the line is in the dotfiles, pushed, and applied on the Mac of the user.
+
+## 6. Finished sessions of Claude Code in the list
+- **Said:** "claude seems to show some completed sessions (...) there is an additional claude item under mm-core and one in medl claude. Is this the correct behavior?"
+- **Found:** background sessions, run by the service of Claude Code in no window of tmux. The one under mm-core was the conversation of window 1 itself, which had moved to the background, so it was listed twice.
+- **Prototype:** an agent of this machine that is in no window is listed only while it works or waits. Tested.
+- **Rule proposed (r-windows, extended):** An agent in no window is listed only while it works or waits for you.
+- **Settled:** not yet
+- **Follows:** a finished agent in a terminal outside tmux is not listed either.
+
+## 7. A session of medl under mm-core
+- **Said:** "a session from medl is being listed under mm-core"
+- **Found:** in one window Claude Code can show another session, one that runs in the background. dwa went by the one that opened the window, for the list and for the time.
+- **Prototype:** the window is that of the session it shows, with its repository, time, folder and git line. Tested with files made like those of Claude Code, not with a real one.
+- **Rule proposed (r-focus, extended):** A window belongs to the agent it shows, also when that one runs in the background.
+- **Settled:** not yet
+- **Open:** Claude Code does not document this. dwa reads `~/.claude/sessions` (`parkedJobId`, `unwatched`, the name) and compares the name with the title of the pane; two background sessions of one name are told apart by nothing. These files are read about every second. `x` on such a session was not tried.

@@ -138,7 +138,10 @@ impl Row<'_> {
 
 /// The tiles as they stand (r-windows): by the numbers of the windows, agents that are in none here
 /// last, but those of a repository together, where the first of them is.
-pub fn rows<'a>(st: &'a Status, windows: &'a [Window]) -> Vec<Row<'a>> {
+///
+/// One of this `machine` that is in no window of tmux, such as a background session of Claude Code,
+/// has one only while it works or waits.
+pub fn rows<'a>(st: &'a Status, windows: &'a [Window], machine: &str, others: Option<&HashMap<String, String>>) -> Vec<Row<'a>> {
     let mut all = Vec::new();
     for w in windows {
         let before = all.len();
@@ -147,7 +150,8 @@ pub fn rows<'a>(st: &'a Status, windows: &'a [Window]) -> Vec<Row<'a>> {
             all.push(Row::Plain(w));
         }
     }
-    let elsewhere = |a: &&Agent| !windows.iter().any(|w| w.marks.contains(&a.id));
+    let busy = |a: &&Agent| a.machine != machine || others.is_some_and(|o| o.contains_key(&a.id)) || matches!(a.state, AgentState::Working | AgentState::Waiting);
+    let elsewhere = |a: &&Agent| !windows.iter().any(|w| w.marks.contains(&a.id)) && busy(a);
     all.extend(st.agents.iter().filter(elsewhere).map(|a| Row::Agent(a, None)));
     let mut groups: Vec<(Home, Vec<Row>)> = Vec::new();
     for r in all {
@@ -171,7 +175,7 @@ fn draw_thin(f: &mut Frame, v: &View, st: &Status) {
         None => (format!("{}", st.total() % st.full / 60), if st.running.is_some() { Style::new().add_modifier(Modifier::BOLD) } else { DIM }),
     };
     let mut lines = vec![Line::styled(text, style), Line::styled(format!("{}●", st.count()), if st.reached() { Style::new().fg(Color::Green) } else { Style::new() })];
-    let tiles = rows(st, v.windows);
+    let tiles = rows(st, v.windows, v.machine, v.elsewhere);
     let mut reach = 0;
     for (i, row) in tiles.iter().enumerate() {
         if i == 0 || tiles[i - 1].home() != row.home() {
@@ -314,7 +318,7 @@ fn fold(spans: Vec<Span<'static>>, width: usize) -> Vec<Vec<Span<'static>>> {
 }
 
 fn draw_tiles(f: &mut Frame, area: Rect, v: &View, st: &Status) {
-    let tiles = rows(st, v.windows);
+    let tiles = rows(st, v.windows, v.machine, v.elsewhere);
     let width = area.width as usize;
     // As wide as the widest number, and nothing without any.
     let wide = tiles.iter().filter_map(Row::number).map(|n| n.to_string().len() + 1).max().unwrap_or(0);
@@ -633,21 +637,31 @@ mod tests {
 
     #[test]
     fn those_of_a_repository_are_together() {
-        let done = |id, home| agent(id, home, AgentState::Done);
-        let mut st = status(vec![spent(OWN, "a", 30), spent(OWN, "c", 30), spent(OWN, "", 40), spent("z/gone", "", 60)], vec![done("a", OWN), done("b", "x/web"), done("c", OWN), done("d", "y/web"), done("e", "/x/notes")]);
-        assert_eq!(names(&rows(&st, &[])), ["a", "c", "b", "d", "e"], "two of one name are two");
+        let busy = |id, home| agent(id, home, AgentState::Working);
+        let mut st = status(vec![spent(OWN, "a", 30), spent(OWN, "c", 30), spent(OWN, "", 40), spent("z/gone", "", 60)], vec![busy("a", OWN), busy("b", "x/web"), busy("c", OWN), busy("d", "y/web"), busy("e", "/x/notes")]);
+        assert_eq!(names(&rows(&st, &[], "here", None)), ["a", "c", "b", "d", "e"], "two of one name are two");
         let l = lines(&view(&st), 24);
         // The circles are those of the repository, with the time of an agent that is over.
-        assert_eq!(l[4..9], [" dont-work-alone  ●●○", " ✓ b-a", "   30m today", " ✓ b-c", RULE]);
+        assert_eq!(l[4..9], [" dont-work-alone  ●●○", " ⠋ b-a", "   30m today", " ⠋ b-c", RULE]);
         st.spent[0].secs = 10 * 2700;
         assert_eq!(lines(&view(&st), 24)[5..7], [" dont-work-alone", "   ●●●●●●●●●●●●"], "no room beside it");
+    }
+
+    #[test]
+    fn r_windows_a_finished_one_in_no_window_is_not_listed() {
+        let all = [("a", AgentState::Done), ("b", AgentState::Working), ("c", AgentState::Waiting), ("d", AgentState::Done)];
+        let st = status(vec![], all.into_iter().map(|(id, state)| agent(id, OWN, state)).collect());
+        let here = &st.agents[0].machine;
+        let elsewhere = HashMap::from([("d".into(), "other:0".into())]);
+        assert_eq!(names(&rows(&st, &[], here, Some(&elsewhere))), ["b", "c", "d"]);
+        assert_eq!(names(&rows(&st, &[], "another", None)).len(), 4, "of another machine nothing is known");
     }
 
     #[test]
     fn r_windows_in_their_order_but_a_repository_together() {
         let st = status(vec![], vec![]);
         let windows = [window(0, "shop-api", &[]), window(1, "shop-web", &[]), window(2, "notes", &[]), window(3, "shop-api", &[])];
-        assert_eq!(names(&rows(&st, &windows)), ["@0", "@3", "@1", "@2"]);
+        assert_eq!(names(&rows(&st, &windows, "here", None)), ["@0", "@3", "@1", "@2"]);
 
         let done = |id, home| agent(id, home, AgentState::Done);
         let st = status(vec![spent(OWN, "a", 10)], vec![done("a", OWN), done("c", OWN), done("d", "x/gone")]);
@@ -750,7 +764,7 @@ mod tests {
 
     #[test]
     fn the_selected_tile_is_in_view() {
-        let agents = (2..20).map(|n| agent(&format!("a{n}"), &format!("project-{n}"), AgentState::Done)).collect();
+        let agents = (2..20).map(|n| agent(&format!("a{n}"), &format!("project-{n}"), AgentState::Working)).collect();
         let st = status(vec![], agents);
         let v = View { here: Some(Key::Agent("a15".into())), ..view(&st) };
         assert!(lines(&v, 12).iter().any(|l| l.contains("project-15")));

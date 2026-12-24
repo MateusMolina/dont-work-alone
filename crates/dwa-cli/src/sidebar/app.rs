@@ -83,7 +83,7 @@ impl App {
     }
 
     fn rows(&self) -> Vec<Row<'_>> {
-        self.status.as_ref().map(|st| view::rows(st, &self.windows)).unwrap_or_default()
+        self.status.as_ref().map(|st| view::rows(st, &self.windows, &self.machine, Some(&self.elsewhere))).unwrap_or_default()
     }
 
     /// What has the bar: this window, until an arrow moves it.

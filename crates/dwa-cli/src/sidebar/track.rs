@@ -154,9 +154,11 @@ impl Tracker {
         Ok(Tracker { svc: programs::open()?, machine: crate::sync::machine(), away: Watch::default(), sync: None, splash: (None, Vec::new()), looked: None, places: HashMap::new(), placed: Instant::now(), keys: Keys::default(), marks: Vec::new() })
     }
 
-    fn turn(&mut self, s: Snapshot) -> Result<()> {
+    fn turn(&mut self, mut s: Snapshot) -> Result<()> {
+        // Over ssh it shows and does not count: the machine the person sits at does.
+        s.clients.retain(|c| !c.ssh);
         programs::close_ended(&self.svc, true)?;
-        self.marks = s.panes.iter().filter(|p| !p.mark.is_empty()).map(|p| p.mark.clone()).collect();
+        self.marks = s.panes.iter().filter(|p| !p.mark.is_empty()).map(|p| if p.parked.is_empty() { &p.mark } else { &p.parked }.clone()).collect();
         let looks = self.looks(&s)?;
         let rested = self.svc.status()?.rest.is_some();
         let alive = |server: &str| tmux::dir().is_ok_and(|d| lock::try_exclusive(&d.join(server)).is_none());
@@ -166,7 +168,7 @@ impl Tracker {
         if !rested && rest.as_ref().is_some_and(|r| !r.overdue()) {
             notify::alert("Time for a break", "A circle is full");
         }
-        self.screen(rest.map(|r| r.id))?;
+        self.screen(rest.map(|r| r.id), &s.clients)?;
         if changed {
             tmux::nudge();
         }
@@ -174,9 +176,7 @@ impl Tracker {
             self.looked = Some(Instant::now());
             update::look(update::Why::Day);
         }
-        if !s.attached() {
-            self.sync = None;
-        } else if self.sync.is_none() {
+        if self.sync.is_none() {
             self.sync = Live::start(&paths::location()?);
         }
         if let Some(said) = self.sync.as_ref().and_then(Live::said) {
@@ -233,12 +233,12 @@ impl Tracker {
     }
 
     /// Opens the screen of a break, once on each terminal.
-    fn screen(&mut self, rest: Option<String>) -> Result<()> {
+    fn screen(&mut self, rest: Option<String>, clients: &[Client]) -> Result<()> {
         if rest != self.splash.0 {
             self.splash = (rest, Vec::new());
         }
         if self.splash.0.is_some() {
-            for client in tmux::clients()? {
+            for client in clients.iter().map(|c| c.name.clone()) {
                 if !self.splash.1.contains(&client) {
                     tmux::splash(&client)?;
                     self.splash.1.push(client);
@@ -457,7 +457,7 @@ mod tests {
     #[test]
     fn r_break_end_another_window_of_the_desktop_is_no_key() {
         let mut k = Keys::default();
-        let mut at = |active, focused| k.typed(&[Client { window: "@1".into(), name: "/dev/ttys1".into(), active, focused }]);
+        let mut at = |active, focused| k.typed(&[Client { window: "@1".into(), name: "/dev/ttys1".into(), active, focused, ssh: false }]);
         assert_eq!((at(10, true), at(20, true)), (10, 20));
         assert_eq!((at(30, false), at(30, false), at(40, true)), (20, 20, 20), "away to the browser, and back");
         assert_eq!(at(41, true), 41);
