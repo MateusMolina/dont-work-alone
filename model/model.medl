@@ -14,10 +14,10 @@ Each rule has a case with its result, which a test checks.
     A program such as Claude Code or agy that works for the person in a @window. It is working, waiting for them, or done.
 
 [:def [#repository]] Repository
-    A git repository, known by its remote, so that all its clones and worktrees are one; without a remote, by its folder. A folder outside any stands for itself. Of two with one name the owner is shown too, or the folder above.
+    A git repository, known by its remote, so that all its clones and worktrees are one; without a remote, by its folder. A folder outside any stands for itself, when no pane of its window is in a repository. One that gets a remote later is a new one. Of two with one name the owner is shown too, or the folder above.
 
 [:def [#focus]] Focus
-    What the @window that the person looked at last has.
+    What the @window has that the person went to or typed in last, in any terminal of the machine.
 
 [:def [#clock]] Clock
     What counts the time of @focus. It runs or stands still.
@@ -51,18 +51,18 @@ Each rule has a case with its result, which a test checks.
 
 [:rule [#r-start]]
     dwa starts with tmux, with an @agent or without. The first thing the person does in tmux on a @day starts the @clock: opening it, going to a @window or typing.
-    [:case] You open tmux at 9:00, read, and write the first prompt at 9:20: at 9:30 the clock says 30.
+    [:case] You open tmux at 9:00, read, scrolling now and then, and write the first prompt at 9:20: at 9:30 the clock says 30.
 
 [:rule [#r-circle]]
     A @circle fills however its time is split. The @day has the circles of all its time, a @repository those of its own.
     [:case] 30 minutes in `shop-api`, then 30 in `shop-web`: the day shows `●○`, each repository a grey `●`, and the break came 15 minutes into `shop-web`.
 
 [:rule [#r-break]]
-    A full @circle starts a @break, and so does Space. After it the @clock goes on where it stood, however long the @break was.
+    A full @circle starts a @break, and so does Space in the @sidebar. It covers every terminal that shows tmux, thin @sidebar or not, and what is typed there reaches no @agent; Esc uncovers it, and the @break goes on. After it the @clock goes on where it stood, however long the @break was.
     [:case] You press Space at minute 40 and have lunch for an hour: the next break starts by itself 5 minutes after it.
 
 [:rule [#r-break-end]]
-    Space ends a @break. Once it is overdue, which is shown with a `+`, any key in tmux ends it too; other apps do not.
+    Space ends a @break. Once it is overdue, which is shown with a `+`, anything done in tmux ends it too; other apps do not. It never outlasts its @day.
     [:case] A break starts at 10:00. You type in tmux at 10:05, watch a film from 10:10, and type in tmux at 12:00: the clock runs from 12:00.
 
 [:rule [#r-away]]
@@ -70,7 +70,7 @@ Each rule has a case with its result, which a test checks.
     [:case] At minute 20 you read on paper for 4 minutes, scroll, and leave for half an hour without locking: a break started, and the clock says 29 when you are back.
 
 [:rule [#r-one-clock]]
-    Of machines that sync, the one used last has the @clock. A @window with ssh is a @window like any other, and in a tmux reached over ssh dwa does not start.
+    Of machines that sync, the one used last has the @clock, and only that one starts a @break, which holds on all. Several tmux servers of a machine have one @clock. A @window with ssh is a @window like any other, and in a tmux reached over ssh dwa does not start; if it already runs there, that terminal does not count.
     [:case] You type ssh in a shell in `shop-web` and work on the server for 15 minutes: `shop-web` gets them, whatever is done there, and no sidebar shows on the server.
 
 [:rule [#r-leave]]
@@ -79,28 +79,28 @@ Each rule has a case with its result, which a test checks.
     [:case] At minute 30 you leave tmux open, watch a film for two hours in the browser and type in tmux: a break started at 35, your key ends it, and the day has no circle more.
 
 [:rule [#r-quit]]
-    `q` in the @sidebar quits: nothing shows and nothing counts until `dwa`, or until tmux starts anew.
-    [:case] You press `q` at minute 10, work on for half an hour, open a new agent, and run `dwa`: the sidebar is back only then, and the clock says 10, as on every machine that syncs.
+    `q` in the @sidebar quits in that tmux: there nothing shows and nothing counts until `dwa`, or until it starts anew.
+    [:case] You use one machine, press `q` at minute 10, work on for half an hour, open a new agent, and run `dwa`: the sidebar is back only then, and the clock says 10, as on every machine that syncs.
 
 ## The sidebar
 [#rules-sidebar]
 
 [:rule [#r-thin]]
-    `a` in the @sidebar makes it thin, and wide again; it stays so when tmux starts anew. In a @window of less than 100 columns it is always thin. Thin, it takes the same keys, and the @clock goes on.
+    `a` in the @sidebar makes it thin, and wide again; it stays so when tmux starts anew. In a @window of less than 100 columns it is always thin. Thin, it takes the same keys, and nothing changes for the @clock.
     [:case] You make it thin at minute 10, restart the machine, and open tmux: it is thin, and shows 10.
 
 [:rule [#r-windows]]
-    The @sidebar lists every @window of its tmux session, with its number, in their order, but those of one @repository together where the first of them is. Of other tmux sessions and synced machines it lists only the @agent|pl, and where they are. Of the @agent|pl that work in the background, in no @window, it shows only how many a @repository has.
+    The @sidebar lists every @window of its tmux session, with its number, in their order, but those of one @repository together where the first of them is. One with @agent|pl has a line for each, under the @repository of that @agent, with its state: a turning sign while it works, `?` when it waits for the person, `✓` when it is done. The arrows choose a line for the keys. Of other tmux sessions and synced machines it lists only the @agent|pl, and where they are. Of the @agent|pl that work in the background, in no @window, it shows only how many a @repository has.
     [:case] Windows 0 `shop-api`, 1 `shop-web`, 2 `notes`, 3 `shop-api` are listed as 0, 3, 1, 2.
     [:case] The agent in window 1 of `notes` gave work to three others, and you open a second one in window 2: `notes` shows 1, 2 and `+3 in the background`, until those finish.
 
 [:rule [#r-git]]
-    Below a @window stands where its folder is in git: `⌥` the branch, `↑` commits not pushed, `↓` those of the remote that are not here, and `□` its folder, if that is a worktree or the @repository is open in several. The symbols are magenta, but grey on the main branch, in the main folder, even with the remote. `g` hides it, and shows it again.
+    Below a @window stands where its folder is in git: `⌥` the branch, `↑` commits not pushed, `↓` those of the remote that are not here, and `□` its folder, if that is a worktree or the @repository is open in several. All of it is grey when that is the main branch, in the main folder, with nothing to push or pull; else the symbols are magenta. `g` hides it, and shows it again.
     [:case] You commit twice in the worktree `api-login` on the branch `fix-login`, which was never pushed: it shows `⌥ fix-login ↑2` and below it `□ api-login`. A window on `main` with everything pushed shows `⌥ main`, all grey.
     [:case] `alice/shop-web` is cloned in the folders `shop` and `web`, and `bob/shop-web` is another: the first two stand together under `alice/shop-web`, one with `□ shop` and one with `□ web`, and the third under `bob/shop-web`.
 
 [:rule [#r-close]]
-    An @agent leaves the @sidebar when it closes, and a @repository with its last @window; the time stays in that of the @day. `x` closes an @agent, a busy one only at the second `x`, and nothing else.
+    An @agent leaves the @sidebar when it closes, and a @repository with its last @window; the time stays in that of the @day. `x` closes the @agent chosen, a busy one only at the second `x`, and nothing else.
     [:case] The only agent of `handbook` closes after 50 minutes of focus: `handbook` keeps its circles and a grey line for the shell, until that is closed too.
 
 [:rule [#r-target]]
@@ -115,7 +115,7 @@ Each rule has a case with its result, which a test checks.
 [#rules-agents]
 
 [:rule [#r-route]]
-    An @agent that gives work away asks dwa first, which says whether to, and to which model, by the kind of the work, what similar @run|pl came to, and what is left of each quota. An @agent started without asking is refused. After ten good results in a row the next is a model cheaper, after a bad one it goes back.
+    An @agent that gives work away asks dwa first, which says whether to, and to which model, by the kind of the work, what similar @run|pl came to, and what is left of each quota. One that an @agent starts without asking is refused; the person starts any. After ten good results in a row the next is a model cheaper, after a bad one it goes back.
     [:case] Ten tasks of one kind that Opus did were all fine: the next goes to Sonnet.
 
 [:rule [#r-runs]]
@@ -123,7 +123,7 @@ Each rule has a case with its result, which a test checks.
     [:case] You close an agent after it gave away three pieces of work and judged two: all three stay, one without an outcome, and dwa asks nothing.
 
 [:rule [#r-sync]]
-    Machines that sync share all of it, over a private git repository, as long as tmux runs, and lose nothing that either added. What could not be sent goes with the next start. Where both changed the same thing, the machine that syncs keeps its own.
+    Machines that sync share all of it, over a private git repository, as long as tmux runs, and lose nothing that either added. What could not be sent goes with the next start. Where both changed the same thing, that of the machine that syncs last holds on both.
     [:case] The laptop is offline all morning while you work an hour on it, and half an hour on the desktop: once both have synced, the day says 1h30 on both.
 
 ## What you cannot see
@@ -133,7 +133,7 @@ Each rule has a case with its result, which a test checks.
 - **Kept beside:** a state from before this model is copied next to the new one (`dwa.db.format-…`), and the new one starts empty.
 - **Changed of yours:** `dwa setup` adds one line to the configuration of tmux, if you agree, and takes it out again.
 - **Taken from files that Claude Code does not document:** in which session a conversation goes on that was sent to the background. A new version may end that; the window then shows the state it had before.
-- **Can be lost:** what is typed at the moment a break starts.
+- **Can be lost:** what is typed at the moment a break starts, and the key that ends it.
 - **Not known:** what agents on a server do that is reached over ssh, and when an agy that was given work ends: it is not in the number of those in the background.
 - **Known to git only since the last fetch:** what `↓` counts. dwa does not fetch. Changed files that are not committed are not shown.
 - **Off by a little:** a `cd`, a commit or a moved window shows after about 4 seconds; another machine, after about a minute.

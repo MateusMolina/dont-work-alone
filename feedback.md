@@ -96,3 +96,9 @@ Mock: `mock/mock.sh`, the real dwa with made-up data in `~/.cache/dwa-thin`, on 
 - **Found:** SF Mono, the font of Terminal, has of the likely symbols only `□` and `▸`; not `⌂`, `▤`, `◫`.
 - **Built:** `/ shop` below the branch, always. The symbol was chosen by the agent, not yet judged.
 - **Then said:** "or bring back the square, I think it was better." **Settled, built:** `□ shop`, on its own line.
+
+## 14. The review of the page (an agent that read only the page, 12 findings)
+- **Contradictions, fixed in the wording:** Space is that of the sidebar; the case of r-start needs input while reading; a folder outside a repository; a break does not outlast its day.
+- **Not said, now said as the mock has it:** what a break looks like, one clock for several tmux servers, a break holds on all machines, `q` is for one tmux, the signs of the states, windows with several agents, grey and magenta, what a sync conflict ends in.
+- **Asked the user:** agents that wait in the background; whether a circle filled by a sync starts a break (it does in the mock).
+- **Left as settled:** back within the 10 minutes, Space ends the break; work only in another app after a break does not count; a repository that gets a remote is a new one.
