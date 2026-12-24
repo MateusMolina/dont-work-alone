@@ -92,7 +92,7 @@ impl Machine {
         let mut c = Command::new(program);
         for (k, _) in std::env::vars_os() {
             let k = k.to_string_lossy();
-            if ["DWA_", "CLAUDE", "TMUX"].iter().any(|p| k.starts_with(p)) {
+            if ["DWA_", "CLAUDE", "TMUX", "XDG_"].iter().any(|p| k.starts_with(p)) {
                 c.env_remove(&*k);
             }
         }
@@ -521,6 +521,21 @@ fn setup_connects_the_agents_that_are_there_and_leaves_the_rest() {
     m.dwa(&["setup", "--remove"]).has(&["claude: removed", "agy: removed"]);
     assert_eq!((m.text(claude), m.text("person/.claude/settings.json").as_deref()), (None, Some("{}")));
     assert_eq!(m.text(agy).as_deref(), Some("{\n  \"mine\": {\"Stop\":  [1.50]}\n}\n"));
+    // r-start: the line for tmux goes below what is there, once, and one of the person's own stays.
+    let conf = "person/.tmux.conf";
+    m.file(conf, "set -g mouse on");
+    m.dwa(&["setup", "--yes"]).has(&["tmux: wrote"]);
+    let with = m.text(conf).unwrap();
+    assert!(with.starts_with("set -g mouse on\n#") && with.trim_end().ends_with("|| true'") && with.contains("dwa sidebar auto"), "{with}");
+    m.dwa(&["setup", "--yes"]).has(&["tmux: connected already"]);
+    assert_eq!(m.text(conf).unwrap(), with);
+    m.dwa(&["setup", "--remove"]).has(&["tmux: removed"]);
+    assert_eq!(m.text(conf).as_deref(), Some("set -g mouse on\n"));
+    let own = "run-shell -b '/opt/dwa sidebar auto'\n";
+    m.file(conf, own);
+    m.dwa(&["setup", "--yes"]).has(&["tmux: connected already"]);
+    m.dwa(&["setup", "--remove"]).has(&["tmux: not connected"]);
+    assert_eq!(m.text(conf).as_deref(), Some(own));
     // Another title command stays, and one it cannot read is left as it is.
     let theirs = "{\"title\": {\"type\": \"command\", \"command\": \"my-title\", \"enabled\": true}}";
     m.file(title, theirs);

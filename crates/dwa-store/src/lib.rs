@@ -372,6 +372,10 @@ impl Store for SqliteStore {
         self.rows(RUN_AGENT_COLS, "run_agent", "ORDER BY started_at, rowid", [], run_agent_row)
     }
 
+    fn run_agents_at_work(&self, since: Ts) -> Result<Vec<RunAgent>> {
+        self.rows(RUN_AGENT_COLS, "run_agent", "WHERE ended_at IS NULL AND started_at > ?1 ORDER BY started_at, rowid", [since], run_agent_row)
+    }
+
     fn put_run_agent(&self, a: &RunAgent) -> Result<()> {
         self.put("run_agent", RUN_AGENT_COLS, params![a.id, a.run, a.start, a.agent, a.model, a.tokens, a.started_at, a.ended_at, a.continued])
     }

@@ -124,7 +124,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_period_starts_on_its_first_day() {
+    fn r_stats_a_period_starts_on_its_first_day() {
         let day = |m, d| NaiveDate::from_ymd_opt(2026, m, d).unwrap();
         let of = |every: Every, back| every.first(day(3, 31), back);
         assert_eq!([of(Every::Day, 0), of(Every::Day, 31)], [day(3, 31), day(2, 28)]);

@@ -1,0 +1,198 @@
+//! What dwa does to a real tmux: each test has a server of its own, and a second one whose window
+//! is the terminal that shows it. Where there is no tmux they say so and pass.
+#![cfg(unix)]
+
+use serde_json::Value;
+use std::path::PathBuf;
+use std::process::{Command, Output};
+use std::time::{Duration, Instant};
+
+const DWA: &str = env!("CARGO_BIN_EXE_dwa");
+
+struct Server {
+    name: String,
+    root: PathBuf,
+    env: Vec<(&'static str, &'static str)>,
+}
+
+impl Server {
+    fn new(name: &str) -> Option<Server> {
+        if !Command::new("tmux").arg("-V").output().is_ok_and(|o| o.status.success()) {
+            eprintln!("no tmux here: not tried");
+            return None;
+        }
+        let name = format!("dwa-test-{name}-{}", std::process::id());
+        let root = std::env::temp_dir().join(&name);
+        let _ = std::fs::remove_dir_all(&root);
+        for dir in ["home", "claude", "work"] {
+            std::fs::create_dir_all(root.join(dir)).unwrap();
+        }
+        let line = format!("set -s focus-events on\nset -g default-shell /bin/sh\nrun-shell -b '{DWA} sidebar auto'\n");
+        std::fs::write(root.join("tmux.conf"), line).unwrap();
+        Some(Server { name, root, env: Vec::new() })
+    }
+
+    fn command(&self, program: &str) -> Command {
+        let mut c = Command::new(program);
+        for (k, _) in std::env::vars_os() {
+            let k = k.to_string_lossy();
+            if ["DWA_", "CLAUDE", "TMUX", "SSH_"].iter().any(|p| k.starts_with(p)) {
+                c.env_remove(&*k);
+            }
+        }
+        c.env("DWA_HOME", self.root.join("home")).env("CLAUDE_CONFIG_DIR", self.root.join("claude")).current_dir(self.root.join("work"));
+        c.envs(self.env.iter().copied());
+        c
+    }
+
+    fn run(&self, socket: &str, args: &[&str]) -> String {
+        let o: Output = self.command("tmux").args(["-L", socket, "-f"]).arg(self.root.join(if socket == self.name { "tmux.conf" } else { "none" })).args(args).output().unwrap();
+        String::from_utf8_lossy(&o.stdout).trim_end().to_string()
+    }
+
+    fn tmux(&self, args: &[&str]) -> String {
+        self.run(&self.name, args)
+    }
+
+    fn outer(&self) -> String {
+        format!("{}-outer", self.name)
+    }
+
+    fn start(&self) {
+        self.tmux(&["new-session", "-d", "-s", "work", "-x", "160", "-y", "40"]);
+    }
+
+    /// A terminal that shows it.
+    fn attach(&self) {
+        std::fs::write(self.root.join("none"), "").unwrap();
+        let show = format!("env -u TMUX tmux -L {} attach", self.name);
+        self.run(&self.outer(), &["new-session", "-d", "-x", "160", "-y", "40", &show]);
+        self.until("a terminal shows it", || !self.tmux(&["list-clients"]).is_empty());
+    }
+
+    fn detach(&self) {
+        self.run(&self.outer(), &["kill-server"]);
+    }
+
+    /// The widths of the panes of the sidebar.
+    fn sidebar(&self) -> Vec<String> {
+        let all = self.tmux(&["list-panes", "-a", "-F", "#{@dwa-sidebar-pane} #{pane_width}"]);
+        all.lines().filter_map(|l| l.strip_prefix("1 ")).map(str::to_string).collect()
+    }
+
+    /// A key typed at the sidebar.
+    fn key(&self, key: &str) {
+        let all = self.tmux(&["list-panes", "-a", "-F", "#{@dwa-sidebar-pane} #{pane_id}"]);
+        let id = all.lines().find_map(|l| l.strip_prefix("1 ")).expect("a sidebar").to_string();
+        self.tmux(&["send-keys", "-t", &id, key]);
+    }
+
+    fn dwa(&self, args: &[&str]) -> Output {
+        self.command(DWA).args(args).output().unwrap()
+    }
+
+    /// As from a pane of it.
+    fn inside(&self, args: &[&str]) -> Output {
+        let at = self.tmux(&["display-message", "-p", "-t", "work", "#{socket_path},#{pid},0"]);
+        let all = self.tmux(&["list-panes", "-a", "-F", "#{@dwa-sidebar-pane} #{pane_id}"]);
+        let pane = all.lines().find_map(|l| l.strip_prefix(' ')).expect("a pane").to_string();
+        self.command(DWA).env("TMUX", at).env("TMUX_PANE", pane).args(args).output().unwrap()
+    }
+
+    fn status(&self) -> Value {
+        serde_json::from_slice(&self.dwa(&["status", "--json"]).stdout).unwrap_or(Value::Null)
+    }
+
+    fn runs(&self) -> bool {
+        self.status()["clock"]["running"] == true
+    }
+
+    #[track_caller]
+    fn until(&self, what: &str, is: impl Fn() -> bool) {
+        let start = Instant::now();
+        while !is() {
+            assert!(start.elapsed() < Duration::from_secs(20), "not in time: {what}\n{}", self.tmux(&["list-panes", "-a"]));
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        self.detach();
+        self.tmux(&["kill-server"]);
+        // dwa outlives tmux by some seconds, to stop the clock; it needs its folder until then.
+        std::thread::sleep(Duration::from_secs(5));
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+#[test]
+fn r_start_with_tmux_and_no_agent_and_r_leave_the_clock_stops() {
+    let Some(s) = Server::new("start") else { return };
+    s.start();
+    s.until("the sidebar without an agent", || s.sidebar() == ["30"]);
+    s.attach();
+    s.until("the clock runs", || s.runs());
+    s.detach();
+    s.until("detached it stands still", || !s.runs());
+    s.attach();
+    s.until("attached it runs again", || s.runs());
+    s.inside(&["agent", "working", "--id", "a", "--open"]);
+    let pane = s.tmux(&["list-panes", "-a", "-F", "#{@dwa-sidebar-pane} #{pane_id}"]).lines().find_map(|l| l.strip_prefix(' ')).unwrap().to_string();
+    s.tmux(&["set-option", "-p", "-t", &pane, "@dwa-agent-session", "a"]);
+    s.until("the agent is known", || s.status()["agents"].as_array().is_some_and(|a| a.len() == 1));
+    std::thread::sleep(Duration::from_secs(3));
+    s.tmux(&["kill-server"]);
+    s.until("with tmux the clock and the agent end", || !s.runs() && s.status()["agents"].as_array().is_some_and(Vec::is_empty));
+}
+
+#[test]
+fn r_quit_leaves_nothing_until_dwa() {
+    let Some(s) = Server::new("quit") else { return };
+    s.start();
+    s.until("the sidebar", || s.sidebar().len() == 1);
+    s.attach();
+    s.until("the clock runs", || s.runs());
+    s.key("q");
+    s.until("no pane, and the clock stands still", || s.sidebar().is_empty() && !s.runs());
+    assert!(!s.tmux(&["show-hooks", "-g"]).contains("dwa") && !s.tmux(&["show-hooks", "-gw"]).contains("dwa"));
+    assert!(!s.tmux(&["list-keys"]).contains("dwa"));
+    s.inside(&["sidebar", "auto"]);
+    s.tmux(&["new-window", "-d"]);
+    std::thread::sleep(Duration::from_secs(2));
+    assert!(s.sidebar().is_empty() && !s.runs(), "an agent that opens does not bring it back");
+    s.inside(&[]);
+    s.until("dwa does", || s.sidebar().len() == 2 && s.runs());
+}
+
+#[test]
+fn r_thin_stays_when_tmux_starts_anew() {
+    let Some(s) = Server::new("thin") else { return };
+    s.start();
+    s.until("the sidebar", || s.sidebar() == ["30"]);
+    s.attach();
+    s.until("it draws", || s.runs());
+    s.key("a");
+    s.until("thin", || s.sidebar() == ["3"]);
+    assert!(s.runs(), "the clock goes on");
+    s.tmux(&["kill-server"]);
+    s.until("it stands still", || !s.runs());
+    std::thread::sleep(Duration::from_secs(4));
+    s.start();
+    s.until("thin again", || s.sidebar() == ["3"]);
+    s.key("a");
+    s.until("wide", || s.sidebar() == ["30"]);
+}
+
+#[test]
+fn r_one_clock_none_in_a_tmux_reached_over_ssh() {
+    let Some(mut s) = Server::new("ssh") else { return };
+    s.env = vec![("SSH_CONNECTION", "192.0.2.1 1 192.0.2.2 22")];
+    s.start();
+    std::thread::sleep(Duration::from_secs(2));
+    assert!(s.sidebar().is_empty());
+    let said = s.inside(&[]);
+    assert!(!said.status.success() && String::from_utf8_lossy(&said.stderr).contains("over ssh"));
+    assert!(s.sidebar().is_empty());
+}

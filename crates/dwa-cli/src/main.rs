@@ -37,7 +37,7 @@ pub fn isolated() -> bool {
 }
 
 #[derive(Parser)]
-#[command(name = "dwa", version, about = "Don't Work Alone: where your attention goes, when to rest, and which agent needs you. In tmux, `dwa` alone shows and hides the sidebar", long_about = None)]
+#[command(name = "dwa", version, about = "Don't Work Alone: where your attention goes, when to rest, and which agent needs you. In tmux, `dwa` alone makes the sidebar thin, or wide", long_about = None)]
 pub struct Cli {
     #[command(subcommand)]
     command: Option<Cmd>,
@@ -149,7 +149,7 @@ pub enum Cmd {
     /// Start an agent in its window (run by the window dwa opens; see mux::window_command)
     #[command(name = "run-agent", hide = true)]
     RunAgent { hex: String },
-    /// The sidebar in tmux (run by dwa and its tmux hooks; `dwa` alone shows and hides it)
+    /// The sidebar in tmux (run by dwa and its tmux hooks; `dwa` alone makes it thin, or wide)
     #[command(hide = true)]
     Sidebar {
         #[command(subcommand)]

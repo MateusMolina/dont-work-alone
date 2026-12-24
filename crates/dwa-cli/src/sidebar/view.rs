@@ -734,6 +734,27 @@ mod tests {
     }
 
     #[test]
+    fn r_close_a_repository_stays_until_its_last_window() {
+        let st = status(vec![spent("me/handbook", "gone", 50)], vec![]);
+        let with = |windows: &[Window]| lines(&View { windows, ..view(&st) }, 12);
+        let l = with(&[window(3, "me/handbook", &["gone"])]);
+        assert_eq!(l[4..6], [" handbook  ●○", " 3   zsh"]);
+        let l = with(&[]);
+        assert!(l[2].contains("50m in 1 repository") && !l.concat().contains("handbook"));
+    }
+
+    #[test]
+    fn r_thin_the_minutes_the_circles_and_the_windows() {
+        let st = status(vec![spent(OWN, "a", 55)], vec![agent("a", OWN, AgentState::Waiting)]);
+        let windows = [window(0, OWN, &["a"]), window(1, "x/web", &[])];
+        let mut t = Terminal::new(TestBackend::new(super::super::tmux::THIN, 7)).unwrap();
+        t.draw(|f| draw(f, &View { windows: &windows, ..view(&st) })).unwrap();
+        let b = t.backend().buffer();
+        let l: Vec<String> = (0..7).map(|y| (0..3).map(|x| b[(x, y)].symbol()).collect::<String>().trim_end().to_string()).collect();
+        assert_eq!(l, ["10", "1●", "───", "0?", "───", "1", ""]);
+    }
+
+    #[test]
     fn windows_without_an_agent_one_of_them_looked_at() {
         let windows = [window(0, OWN, &[]), window(1, OWN, &["a"]), window(2, "/x/notes", &["gone"])];
         let st = status(vec![spent(OWN, "", 10), spent(OWN, "a", 20)], vec![agent("a", OWN, AgentState::Done)]);

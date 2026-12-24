@@ -343,7 +343,7 @@ impl<S: Store> Service<S> {
         };
         let end_all = |at: Ts| own.iter().map(|s| end(s, at)).collect::<Vec<_>>();
 
-        // r-hidden: without tmux nothing counts.
+        // r-leave: without tmux nothing counts.
         let Some(looks) = looks else { return Ok(end_all(now)) };
         // r-away: who leaves this machine for another one, which has the clock since, has no break.
         let taken = |own: &Stretch| stretches.iter().any(|s| s.machine != machine && s.ended_at.is_none() && s.started_at >= own.started_at && timeline::end(s, now) == now);
@@ -488,8 +488,7 @@ impl<S: Store> Service<S> {
 
     /// Those of agy are left out: dwa learns when they start, not when they end.
     fn delegates(&self) -> Result<Vec<Home>> {
-        let since = self.now() - LOST;
-        let open: Vec<_> = self.store.run_agents()?.into_iter().filter(|a| a.ended_at.is_none() && !a.continued && a.started_at > since).collect();
+        let open: Vec<_> = self.store.run_agents_at_work(self.now() - LOST)?.into_iter().filter(|a| !a.continued).collect();
         if open.is_empty() {
             return Ok(Vec::new());
         }

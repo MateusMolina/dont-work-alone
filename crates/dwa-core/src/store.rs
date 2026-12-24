@@ -59,6 +59,8 @@ pub trait Store {
     fn put_run(&self, r: &Run) -> Result<()>;
     /// Every agent of a run, in the order they started.
     fn run_agents(&self) -> Result<Vec<RunAgent>>;
+    /// Those that started after `since` and have not ended.
+    fn run_agents_at_work(&self, since: Ts) -> Result<Vec<RunAgent>>;
     fn put_run_agent(&self, a: &RunAgent) -> Result<()>;
 
     fn setting(&self, key: &str) -> Result<Option<String>>;

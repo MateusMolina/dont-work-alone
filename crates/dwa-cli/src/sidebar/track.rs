@@ -1,5 +1,5 @@
 //! What counts: one process for each tmux server, in the background, whether the sidebar is
-//! shown or hidden (r-hidden). It sees which window is looked at, when something is typed and
+//! wide or thin (r-thin). It sees which window is looked at, when something is typed and
 //! whether the person is there, for `Service::turn` to bring the clock and the breaks to what
 //! they should be, and does whatever else is done once for all panes.
 
@@ -508,12 +508,47 @@ mod tests {
     }
 
     #[test]
-    fn r_hidden_without_tmux_nothing_counts() {
+    fn r_leave_without_tmux_nothing_counts() {
         let mut d = Day::new();
         d.until(10, "notes", 't');
         d.svc.turn("laptop", None).unwrap();
         d.clock.advance(30 * 60);
         assert_eq!(d.minutes(None), 10);
+    }
+
+    #[test]
+    fn r_leave_a_film_with_tmux_open_fills_no_circle() {
+        let mut d = Day::new();
+        d.until(30, "notes", 't');
+        d.until(150, "notes", '-');
+        assert_eq!((d.rests(), d.minutes(None)), (true, 35));
+        d.until(151, "notes", 't');
+        assert_eq!((d.rests(), d.svc.status().unwrap().count()), (false, 0));
+    }
+
+    #[test]
+    fn r_break_end_it_does_not_outlast_its_day() {
+        let mut d = Day::new();
+        d.until(10, "notes", 't');
+        d.until(17, "notes", '-');
+        assert!(d.rests());
+        d.clock.advance(24 * 3600);
+        d.start += 24 * 3600;
+        assert!(!d.rests());
+        d.until(27, "notes", 't');
+        assert_eq!(d.minutes(None), 10);
+    }
+
+    #[test]
+    fn r_one_clock_a_break_holds_on_every_machine() {
+        let mut d = Day::new();
+        d.until(10, "notes", 't');
+        d.svc.space("laptop").unwrap();
+        d.machine = "desktop";
+        d.until(15, "shop-api", 't');
+        assert_eq!((d.rests(), d.minutes(None)), (true, 10));
+        d.until(25, "shop-api", 't');
+        assert_eq!((d.rests(), d.minutes(None)), (false, 15));
     }
 
     #[test]

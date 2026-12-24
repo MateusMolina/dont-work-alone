@@ -15,7 +15,7 @@ machine from the latest release: `dwa-macos-aarch64`, `dwa-macos-x86_64`, `dwa-l
 ```sh
 gh release download --repo MateusMolina/dont-work-alone --pattern dwa-macos-aarch64 --output ~/.local/bin/dwa
 chmod +x ~/.local/bin/dwa
-dwa setup              # connects Claude Code and agy to it (below)
+dwa setup              # connects Claude Code and agy to it, and starts it with tmux (below)
 ```
 
 On Windows, in PowerShell:
@@ -37,8 +37,8 @@ cargo test --workspace
 
 ## The sidebar
 
-Once `dwa setup` has connected your agents (below), the first one you open in tmux brings a 30-column
-pane to the left of every window at least 100 columns wide:
+Once `dwa setup` has run (below), dwa starts with tmux, with an agent or without: a pane of 30 columns
+at the left of every window, and one of 3 in windows of less than 100 columns:
 
 ```
    23:00 / 45                    the clock: how far the circle is; or the break
@@ -63,16 +63,22 @@ pane to the left of every window at least 100 columns wide:
 `⠹` is an agent at work, `?` one that waits for you and `✓` one that is done; the names of the windows
 show the same.
 
-- The time goes to the repository of the window you looked at last, whichever agent works meanwhile.
-  The first thing you do in tmux on a day starts the clock.
+- The time goes to the repository of the pane you used last, whichever agent works meanwhile. A folder in
+  no repository leaves it to the one used last in that window. The first thing you do in tmux on a day
+  starts the clock.
+- Clones and worktrees of a repository are one, by its remote `origin`. Without a remote it goes by its
+  path. Of two with one name the owner is shown too, or the folder above.
+- Agents in the background, in no window, are a number, `+3 in the background`; one that waits for you has
+  a line. Those of agy that were given work are not in the number: dwa does not learn when they end.
 - 45 minutes fill a circle, and a break starts, over the whole terminal. After 10 minutes it is overdue
-  (`+`), and any key in tmux ends it. The clock goes on where it stood.
-- After 5 minutes without input to the machine, in whatever app, the clock stands still until the next.
-  A locked screen or sleep stops it at once. This is known on macOS only.
+  (`+`), and anything you do in tmux ends it. The clock goes on where it stood.
+- After 5 minutes without input to the machine, in whatever app and during a video too, a break starts.
+  A locked screen or sleep starts it at once. Off macOS only sleep is noticed.
 - The git line is all grey on the main branch, in the main folder and even with the remote, and has magenta
   symbols otherwise: `⌥` the branch, `↑` commits not pushed, `↓` commits of the remote that are not here, as of the last
   `git fetch` (dwa does not fetch), `□` the folder of a worktree, or of a repository open in several. Commits only: not changed files.
-- Hidden, it counts on. Without tmux nothing counts.
+- Thin, it counts on. When no terminal shows tmux, detached, closed or ended, nothing counts.
+- In a tmux reached over ssh it does not start: dwa runs on the machine you sit at.
 
 The prefix key of tmux and `a` go to it from any pane, unless you use that key for something else.
 There:
@@ -86,16 +92,17 @@ There:
 | `g` | hide what git says of each window, or show it (`dwa config set show-git off`) |
 | `t` | today's target |
 | `Esc` | back to the pane you came from |
-| `?` `q` | the keys; hide the sidebar |
+| `a` | make it thin, or wide again |
+| `?` `q` | the keys; quit |
 
-Hidden (`q`, or `dwa`), it leaves nothing to see on the tmux server and stays hidden until you run `dwa`
-or restart tmux. No file of yours is changed. If you load your tmux configuration again, it may drop what
-the sidebar set; the next agent you open sets it again.
+After `q` nothing of it is left on the tmux server, and nothing counts, until you run `dwa` or start tmux
+anew. If you load your tmux configuration again, it may drop what the sidebar set; the line of `dwa setup`
+in it sets it again.
 
 ```sh
-dwa                    # in tmux: hide the sidebar, or show it; elsewhere the state, as `dwa status`
+dwa                    # in tmux: make the sidebar thin, or wide; bring it back after `q`; elsewhere the state, as `dwa status`
 dwa target 6           # full circles a day should have (default 8); --today: today only
-dwa config set circle-length 50    # minutes; break-length (10) too, and day-start, an hour (4)
+dwa config set circle-length 50    # minutes; break-length (10) and away-after (5) too, and day-start, an hour (4)
 dwa status --json      # clock, break, day and agents, for status lines and scripts
 ```
 
@@ -132,7 +139,9 @@ dwa setup --remove   # takes them away; what dwa recorded stays
 
 This makes the agents of this machine run `dwa hook <event>`: for Claude Code with a
 plugin in `~/.claude/skills/dwa` (the hooks are those in [`claude/`](claude)), for agy with an entry in
-`~/.gemini/config/hooks.json`. Nothing else of theirs is changed. If you installed the plugin from the
+`~/.gemini/config/hooks.json`. Nothing else of theirs is changed. A line in your tmux configuration, the first
+there is of `~/.tmux.conf` and `~/.config/tmux/tmux.conf`, starts dwa with tmux; one of your own that runs
+`dwa sidebar auto` is left alone. If you installed the plugin from the
 marketplace before, `dwa setup` gives the command that removes it.
 
 The hooks report what the agent does, and in Claude Code they refuse agents started without a route.
@@ -156,10 +165,10 @@ dwa sync init git@github.com:you/dwa-data.git   # first machine pushes, the next
 dwa sync status
 ```
 
-Each machine works on its own copy. While you look at a tmux with dwa in it, it syncs every minute and
-soon after a change; a command that changes something first brings in the repo's changes, then sends its
+Each machine works on its own copy. While a tmux with dwa in it runs, it syncs every minute and
+soon after a change, and a last time when you detach, quit or end tmux; a command that changes something first brings in the repo's changes, then sends its
 own in the background. What either machine added is kept. When the same value changed on both, the
-machine that syncs keeps its own, and the other is in the repo's history. Of two machines, the one you
+machine that syncs last keeps its own, and the other is in the repo's history. Of two machines, the one you
 used last has the clock, so no minute counts twice. `dwa config set machine <name>` names this machine
 (default: its host name).
 
