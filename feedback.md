@@ -1,6 +1,6 @@
 # Redesign: starting, leaving, and the thin sidebar (from 2026-12-24)
 
-Mock: `mock/mock.sh`, the real dwa with made-up data in `~/.cache/dwa-mock`, on a tmux server of its own.
+Mock: `mock/mock.sh`, the real dwa with made-up data in `~/.cache/dwa-thin`, on a tmux server of its own.
 
 ## 1. Leaving dwa
 - **Said:** "what are the ways the user can exit dwa? How is sync handled there? Is there cases we keep counting time when the user doesn't want it?"

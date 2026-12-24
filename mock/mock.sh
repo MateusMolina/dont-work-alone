@@ -7,7 +7,7 @@
 # DWA_MOCK=<name> makes a second copy beside it.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd); repo=$(dirname "$here")
-name=${DWA_MOCK:-dwa-mock}
+name=${DWA_MOCK:-dwa-thin}
 root=${DWA_MOCK_ROOT:-$HOME/.cache/$name}
 export DWA="$root/bin/dwa" DWA_HOME="$root/home"
 export CLAUDE_CONFIG_DIR="$root/claude"
