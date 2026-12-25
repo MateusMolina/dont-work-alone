@@ -101,8 +101,14 @@ fn show(svc: &Svc, bye: &Bye, again: bool, terminal: &mut ratatui::DefaultTermin
             }
         }
         let went = over.clone().or_else(|| sync(off));
-        if off.is_some() && went.as_ref().is_some_and(|s| s.went != Went::GoesOn) {
+        if off.is_some() && over.is_none() && went.as_ref().is_some_and(|s| s.went != Went::GoesOn) {
             over = went.clone();
+            // A key meant for what stood here before does not take away why it failed.
+            (last, still) = (Instant::now(), false);
+        }
+        // Off, and nothing left to say: only a sync that failed stays until a key.
+        if off.is_some() && went.as_ref().is_none_or(|s| s.went == Went::Well) {
+            return Ok(End::Over);
         }
         let x = (start.elapsed().as_secs_f64() / RISE.as_secs_f64()).min(1.0);
         // Fast first, and slower towards the end.
@@ -121,6 +127,8 @@ fn show(svc: &Svc, bye: &Bye, again: bool, terminal: &mut ratatui::DefaultTermin
             continue;
         }
         match k.code {
+            // While it syncs only Esc leaves: one `q` too many would hide that it failed.
+            _ if off.is_some() && over.is_none() && k.code != KeyCode::Esc => {}
             _ if off.is_some() => return Ok(End::Over),
             KeyCode::Char('q') => off = Some(quit()?),
             KeyCode::Char('+' | '=') => return Ok(End::More),
@@ -198,7 +206,12 @@ fn draw(f: &mut Frame, bye: &Bye, asks: bool, sync: Option<&Seen>, risen: f64) {
         lines.push(line);
         lines.push(Line::raw(""));
     }
-    lines.push(Line::styled(if asks { "q  quit   ·   +  5 min more   ·   Esc  stay" } else { "dwa is off: `dwa` brings it back   ·   any key" }, dim));
+    let keys = match sync {
+        _ if asks => "q  quit   ·   +  5 min more   ·   Esc  stay",
+        Some(Seen { went: Went::GoesOn, .. }) => "dwa is off   ·   Esc  don't wait",
+        _ => "dwa is off: `dwa` brings it back   ·   any key",
+    };
+    lines.push(Line::styled(keys, dim));
 
     let area = f.area();
     let height = (lines.len() as u16).min(area.height);
@@ -246,7 +259,7 @@ mod tests {
         let l = lines(&day(true), false, Some(&well), 1.0, 40);
         assert_eq!(l[0], "Thursday 24 December");
         assert_eq!(l[6..9], ["●●○ 2/3".to_string(), format!("api {} 1h00", "━".repeat(24)), format!("web {} 30m", "━".repeat(12))]);
-        assert_eq!(l[9..], ["2 agents are at work, and go on", "↕ syncing", "dwa is off: `dwa` brings it back · any key"]);
+        assert_eq!(l[9..], ["2 agents are at work, and go on", "↕ syncing", "dwa is off · Esc don't wait"]);
         assert_eq!(lines(&day(false), true, None, 0.0, 40)[6], "○○○ 0/3", "it counts up from nothing");
     }
 

@@ -262,10 +262,8 @@ fn r_quit_five_minutes_more_and_who_waits() {
     s.key("q");
     s.until("it asks", || screen().contains("An agent waits for you"));
     press("q");
-    s.until("it is off, and says so", || s.sidebar().is_empty() && !s.runs() && screen().contains("dwa is off"));
+    s.until("it is off, and the screen closes by itself", || s.sidebar().is_empty() && !s.runs() && !screen().contains("5 min more") && !screen().contains("dwa is off"));
     assert_eq!(s.agents(), 1, "quitting closes none");
-    press("x");
-    s.until("the screen closes", || !screen().contains("dwa is off"));
 }
 
 #[test]
