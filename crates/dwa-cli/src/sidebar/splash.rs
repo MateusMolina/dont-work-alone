@@ -40,7 +40,6 @@ pub fn run() -> Result<()> {
 
 pub fn show(svc: &Svc, renewed: &str, terminal: &mut ratatui::DefaultTerminal) -> Result<()> {
     let (mut last, mut still) = (Instant::now(), false);
-    let machine = crate::sync::machine();
     let mut failed = String::new();
     loop {
         let st = svc.status()?;
@@ -63,10 +62,10 @@ pub fn show(svc: &Svc, renewed: &str, terminal: &mut ratatui::DefaultTerminal) -
         }
         let did = match k.code {
             // Any key in tmux ends an overdue one.
-            _ if rest.overdue() => svc.space(&machine),
+            _ if rest.overdue() => svc.end_break(&rest.id),
             KeyCode::Char('+' | '=') => svc.extend(5),
             KeyCode::Char('-') => svc.extend(-5),
-            KeyCode::Char(' ') => svc.space(&machine),
+            KeyCode::Char(' ') => svc.end_break(&rest.id),
             KeyCode::Esc => return Ok(()),
             _ => Ok(()),
         };

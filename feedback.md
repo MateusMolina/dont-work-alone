@@ -16,3 +16,8 @@
 - **Prototype:** after the second `q` the screen closes by itself once the last sync went well, or at once without a sync repository. It stays, with the reason, until a key only when the sync failed.
 - **Chosen by the agent:** while it syncs the screen stays with "syncing", and only Esc leaves then, so that a third `q` out of habit does not hide a failure; once one shows, keys count after 1.5 seconds.
 - **Built:** r-quit and r-sync on the page say it.
+
+## 3. The review of the code (an agent that did not write it, 6 findings)
+- Fixed: a key on the screen of a break that had just ended started a new one; a key just before sleep ended the break at waking; the first 2 seconds could be 1; the screen of `q` closed before the very first sync.
+- Left, from before and rare: when another sync writes over the state of the last one, the screen of `q` says "syncing" up to 150 seconds, until Esc; a break cancelled because the person went on at another machine can hold back that of a full circle.
+- Seen: under load `r_quit_leaves_nothing_until_dwa` and `r_thin_stays_when_tmux_starts_anew` now and then lose a key sent to the sidebar, on main before this too (2 of 24). Cause not found; a failure now prints the terminal.

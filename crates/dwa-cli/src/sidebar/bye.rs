@@ -58,7 +58,12 @@ fn quit() -> Result<i64> {
 
 /// How the last sync went; of a dwa that is off since `off`, the one that sends what is left.
 fn sync(off: Option<i64>) -> Option<Seen> {
-    let mut s = crate::sync::seen()?;
+    let mut s = match crate::sync::seen() {
+        Some(s) => s,
+        // The very first one has not begun yet.
+        None if off.is_some() && crate::paths::location().is_ok_and(|l| crate::sync::enabled(&l)) => Seen { went: Went::GoesOn, began: 0, well_at: 0, last: false },
+        None => return None,
+    };
     if let Some(at) = off.filter(|at| !s.last || s.began < *at) {
         s.went = if seen::millis() - at > LATE { Went::Badly("nothing came of it".into()) } else { Went::GoesOn };
     }

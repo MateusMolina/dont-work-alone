@@ -64,8 +64,9 @@ const LEFT: &str = "away-";
 /// the state stays the same for every machine that syncs.
 const OWN: &str = "own-";
 
-/// Seconds in which what is typed still belongs to the start of a break.
-const GRACE: i64 = 2;
+/// What is typed in the first two seconds of a break still belongs to its start. Times are whole
+/// seconds, so that it takes one more.
+const GRACE: i64 = 3;
 
 /// What the person looks at in tmux, and does.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -369,7 +370,9 @@ impl<S: Store> Service<S> {
             Presence::Here => None,
         };
         if let Some((since, away)) = left {
-            let since = since.min(now);
+            // The machine was last seen up to some seconds before it slept: a key typed in them was
+            // before the break, and does not end it.
+            let since = if (since..since + GRACE).contains(&looks.typed) { looks.typed } else { since }.min(now);
             let starts = running.is_some_and(|s| !taken(s)) && since >= today.start && self.rest(&today, &stretches)?.is_none();
             if away || starts {
                 out.extend(end_all(since));
@@ -465,6 +468,17 @@ impl<S: Store> Service<S> {
             let last = self.store.last_rest()?.map(|r| r.started_at).max(stretches.last().map(|s| s.started_at));
             let started_at = last.map_or(now, |t| now.max(t + 1));
             self.store.put_rest(&Rest { id: format!("{OWN}{}", random_id()), started_at, ended_at: None, extension: 0 })
+        })
+    }
+
+    /// Ends the break `id`, unless something else did already.
+    pub fn end_break(&self, id: &str) -> Result<()> {
+        self.store.atomically(|| {
+            let today = self.today()?;
+            match self.rest(&today, &self.store.stretches_since(today.start)?)? {
+                Some(r) if r.id == id => self.store.put_rest(&Rest { ended_at: Some(self.now()), ..r }),
+                _ => Ok(()),
+            }
         })
     }
 

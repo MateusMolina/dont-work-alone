@@ -137,7 +137,10 @@ impl Server {
     fn until(&self, what: &str, is: impl Fn() -> bool) {
         let start = Instant::now();
         while !is() {
-            assert!(start.elapsed() < Duration::from_secs(20), "not in time: {what}\n{}", self.tmux(&["list-panes", "-a"]));
+            if start.elapsed() >= Duration::from_secs(20) {
+                let screen = if self.tmux(&["list-clients"]).is_empty() { String::new() } else { self.run(&self.outer(), &["capture-pane", "-p"]) };
+                panic!("not in time: {what}\n{}\n{screen}", self.tmux(&["list-panes", "-a"]));
+            }
             std::thread::sleep(Duration::from_millis(100));
         }
     }

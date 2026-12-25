@@ -486,6 +486,34 @@ mod tests {
     }
 
     #[test]
+    fn r_away_a_key_just_before_sleep_does_not_end_the_break() {
+        let mut d = Day::new();
+        d.until(10, "notes", 't');
+        let looks = |typed, presence| Looks { home: repo("notes"), agent: None, typed, used: typed, presence };
+        let slept = d.svc.now();
+        d.clock.advance(600);
+        d.svc.turn("laptop", Some(&looks(slept + 2, dwa_core::service::Presence::Slept(slept)))).unwrap();
+        d.clock.advance(5);
+        d.svc.turn("laptop", Some(&looks(slept + 2, dwa_core::service::Presence::Here))).unwrap();
+        assert!(d.rests());
+        d.svc.turn("laptop", Some(&looks(d.svc.now(), dwa_core::service::Presence::Here))).unwrap();
+        assert_eq!((d.rests(), d.minutes(None)), (false, 10));
+    }
+
+    #[test]
+    fn r_break_end_a_second_key_starts_no_new_one() {
+        let mut d = Day::new();
+        d.until(10, "notes", 't');
+        d.svc.space("laptop").unwrap();
+        let id = d.svc.status().unwrap().rest.unwrap().id;
+        d.clock.advance(60);
+        for _ in 0..2 {
+            d.svc.end_break(&id).unwrap();
+            assert!(!d.rests());
+        }
+    }
+
+    #[test]
     fn r_away_who_goes_on_at_another_machine_has_no_break() {
         let mut d = Day::new();
         d.until(10, "notes", 't');
