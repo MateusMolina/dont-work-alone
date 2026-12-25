@@ -13,7 +13,7 @@ use std::hash::{BuildHasher, Hasher};
 pub mod keys {
     /// Minutes in a circle.
     pub const CIRCLE: &str = "circle-length";
-    /// Minutes a break is meant to last.
+    /// Minutes the break after a full circle is meant to last.
     pub const BREAK: &str = "break-length";
     /// Minutes without input after which the person is away.
     pub const AWAY: &str = "away-after";
@@ -60,7 +60,8 @@ const LOST: i64 = 3 * 60 * 60;
 /// How the id of a break begins that started because the person left a machine.
 const LEFT: &str = "away-";
 
-/// How the id of a break begins that the person started.
+/// How the id of a break begins that the person started. The id says it, so that the format of
+/// the state stays the same for every machine that syncs.
 const OWN: &str = "own-";
 
 /// Seconds in which what is typed still belongs to the start of a break.
@@ -107,11 +108,17 @@ pub struct Opening {
     pub machine: String,
 }
 
+/// Whether a full circle started the break: only then it is meant to last a while. Any other is
+/// overdue from its start.
+fn has_length(r: &Rest) -> bool {
+    !r.id.starts_with(LEFT) && !r.id.starts_with(OWN)
+}
+
 /// The break that lasts.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RestView {
     pub id: String,
-    /// Seconds since it started, and those it is meant to last.
+    /// Seconds since it started, and those it is meant to last: 0 unless a circle was full.
     pub length: i64,
     pub meant: i64,
 }
@@ -310,9 +317,7 @@ impl<S: Store> Service<S> {
     }
 
     fn view(&self, r: &Rest) -> Result<RestView> {
-        // Only a full circle gives a break a length: any other is overdue from its start.
-        let open = r.id.starts_with(LEFT) || r.id.starts_with(OWN);
-        let meant = if open { 0 } else { (i64::from(self.number(keys::BREAK)?) + r.extension) * 60 };
+        let meant = if has_length(r) { (i64::from(self.number(keys::BREAK)?) + r.extension) * 60 } else { 0 };
         Ok(RestView { id: r.id.clone(), length: (self.now() - r.started_at).max(0), meant })
     }
 
@@ -468,6 +473,9 @@ impl<S: Store> Service<S> {
         self.store.atomically(|| {
             let today = self.today()?;
             let Some(r) = self.rest(&today, &self.store.stretches_since(today.start)?)? else { return Err(Error::invalid("there is no break")) };
+            if !has_length(&r) {
+                return Err(Error::invalid("only the break after a full circle has a length"));
+            }
             let extension = r.extension + minutes;
             if i64::from(self.number(keys::BREAK)?) + extension < 1 {
                 return Err(Error::invalid("that would leave less than a minute"));

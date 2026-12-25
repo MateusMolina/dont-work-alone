@@ -418,20 +418,37 @@ mod tests {
     #[test]
     fn r_break_end_only_a_key_in_tmux_ends_an_overdue_one() {
         let mut d = Day::new();
-        d.until(10, "notes", 't');
-        d.svc.space("laptop").unwrap();
-        d.until(15, "notes", 't');
-        assert!(d.rests(), "not overdue yet");
-        d.until(120, "notes", 'o');
+        d.until(50, "notes", 't');
+        assert!(d.rests(), "a circle was full 5 minutes ago");
+        d.until(165, "notes", 'o');
         assert!(d.rests(), "a film");
-        d.until(130, "notes", 't');
-        assert_eq!((d.rests(), d.minutes(None)), (false, 20));
-        d.svc.space("laptop").unwrap();
-        d.until(131, "notes", 't');
+        d.until(175, "notes", 't');
+        assert_eq!((d.rests(), d.minutes(None)), (false, 55));
+        d.until(211, "notes", 't');
+        assert!(d.rests(), "the next circle");
         d.svc.space("laptop").unwrap();
         assert!(!d.rests(), "Space does at once");
-        d.until(140, "notes", 't');
-        assert_eq!(d.minutes(None), 29);
+    }
+
+    #[test]
+    fn r_break_end_only_a_full_circle_gives_a_length() {
+        let mut d = Day::new();
+        let meant = |d: &Day| d.svc.status().unwrap().rest.map(|r| (r.meant / 60, r.overdue()));
+        d.until(20, "notes", 't');
+        d.typed = d.svc.now();
+        d.svc.space("laptop").unwrap();
+        assert_eq!(meant(&d), Some((0, true)));
+        assert!(d.svc.extend(5).is_err());
+        d.until(24, "notes", 'o');
+        assert!(d.rests(), "neither the key that started it nor another app ends it");
+        d.until(25, "notes", 't');
+        assert_eq!((d.rests(), d.minutes(None)), (false, 21));
+        d.until(31, "notes", '-');
+        assert_eq!(meant(&d), Some((0, true)), "away");
+        d.until(60, "notes", 't');
+        assert_eq!(meant(&d), Some((10, false)), "a full circle");
+        d.svc.extend(5).unwrap();
+        assert_eq!(meant(&d), Some((15, false)));
     }
 
     #[test]
@@ -465,9 +482,7 @@ mod tests {
         d.until(10, "notes", 't');
         d.clock.advance(300);
         d.until(17, "notes", 't');
-        assert_eq!((d.rests(), d.minutes(None)), (true, 10), "not overdue: Space ends it");
-        d.until(25, "notes", 't');
-        assert!(!d.rests());
+        assert_eq!((d.rests(), d.minutes(None)), (false, 12), "the sleep was a break, which the first key ended");
     }
 
     #[test]
@@ -575,9 +590,9 @@ mod tests {
         d.until(10, "notes", 't');
         d.svc.space("laptop").unwrap();
         d.machine = "desktop";
-        d.until(15, "shop-api", 't');
+        d.until(15, "shop-api", 'o');
         assert_eq!((d.rests(), d.minutes(None)), (true, 10));
-        d.until(25, "shop-api", 't');
+        d.until(20, "shop-api", 't');
         assert_eq!((d.rests(), d.minutes(None)), (false, 15));
     }
 

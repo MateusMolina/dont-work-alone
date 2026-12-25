@@ -71,7 +71,8 @@ show the same.
 - Agents in the background, in no window, are a number, `+3 in the background`; one that waits for you has
   a line. Those of agy that were given work are not in the number: dwa does not learn when they end.
 - 45 minutes fill a circle, and a break starts, over the whole terminal. After 10 minutes it is overdue
-  (`+`), and anything you do in tmux ends it. The clock goes on where it stood.
+  (`+`), and anything you do in tmux ends it. A break you start with `Space`, or by being away, is overdue from
+  its start. The clock goes on where it stood.
 - After 5 minutes without input to the machine, in whatever app and during a video too, a break starts.
   A locked screen or sleep starts it at once. Off macOS only sleep is noticed.
 - The git line is all grey on the main branch, in the main folder and even with the remote, and has magenta
@@ -96,7 +97,7 @@ There:
 | `?` | the keys, and when it last synced, or why not |
 | `q` | the day on one screen; `q` again quits |
 
-`q` first shows the day, and which agents wait for you: `q` again quits, `+` brings that screen again in 5 minutes, `Esc` stays.
+`q` first shows the day, and which agents wait for you: `q` again quits and closes it, unless the last sync failed: then it says why, until a key. `+` brings that screen again in 5 minutes, `Esc` stays.
 After `q` nothing of it is left on the tmux server, and nothing counts, until you run `dwa` or start tmux
 anew. If you load your tmux configuration again, it may drop what the sidebar set; the line of `dwa setup`
 in it sets it again.

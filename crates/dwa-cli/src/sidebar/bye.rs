@@ -1,6 +1,6 @@
 //! What `q` shows: the day, counted up once more, and the agents that wait for the person.
-//! Only a second `q` quits. Once dwa is off, the mark of the sync says whether the last one went
-//! well (r-quit, r-sync).
+//! Only a second `q` quits. The screen then closes by itself once the last sync went well, and
+//! stays to say why when it did not (r-quit, r-sync).
 
 use super::{splash, tmux, view};
 use crate::sync::seen::{self, Seen, Went};
