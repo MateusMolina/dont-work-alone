@@ -100,10 +100,10 @@ fn draw(f: &mut Frame, st: &Status, failed: &str) {
     let color = if over { Color::Yellow } else { Color::Green };
     let bold = Style::new().fg(color).add_modifier(Modifier::BOLD);
     let dim = Style::new().fg(Color::DarkGray);
-    let mut lines = vec![Line::styled(if over { "The break is over" } else { "Break" }, bold), Line::raw("")];
+    let mut lines = vec![Line::styled(if over && b.meant > 0 { "The break is over" } else { "Break" }, bold), Line::raw("")];
     let secs = (b.meant - b.length).abs();
     lines.extend(large(secs, over).into_iter().map(|l| Line::styled(l, Style::new().fg(color))));
-    let under = if over { format!("over the {} min", b.meant / 60) } else { format!("left of {} min", b.meant / 60) };
+    let under = if b.meant == 0 { String::new() } else if over { format!("over the {} min", b.meant / 60) } else { format!("left of {} min", b.meant / 60) };
     lines.extend([Line::raw(""), Line::styled(under, dim), Line::raw(""), Line::from(view::day_circles(st, Style::new())), Line::raw("")]);
     lines.push(Line::styled(if over { "any key  go on" } else { "+ -  5 min more, less   ·   Space  go on   ·   Esc  hide this" }, dim));
     lines.push(Line::styled(failed.to_string(), Style::new().fg(Color::Red)));

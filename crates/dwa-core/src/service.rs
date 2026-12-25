@@ -60,6 +60,12 @@ const LOST: i64 = 3 * 60 * 60;
 /// How the id of a break begins that started because the person left a machine.
 const LEFT: &str = "away-";
 
+/// How the id of a break begins that the person started.
+const OWN: &str = "own-";
+
+/// Seconds in which what is typed still belongs to the start of a break.
+const GRACE: i64 = 2;
+
 /// What the person looks at in tmux, and does.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Looks {
@@ -304,7 +310,9 @@ impl<S: Store> Service<S> {
     }
 
     fn view(&self, r: &Rest) -> Result<RestView> {
-        let meant = (i64::from(self.number(keys::BREAK)?) + r.extension) * 60;
+        // Only a full circle gives a break a length: any other is overdue from its start.
+        let open = r.id.starts_with(LEFT) || r.id.starts_with(OWN);
+        let meant = if open { 0 } else { (i64::from(self.number(keys::BREAK)?) + r.extension) * 60 };
         Ok(RestView { id: r.id.clone(), length: (self.now() - r.started_at).max(0), meant })
     }
 
@@ -375,7 +383,7 @@ impl<S: Store> Service<S> {
             }
             out.extend(end_all(r.started_at));
             let view = self.view(&r)?;
-            if !view.overdue() || looks.typed < r.started_at + view.meant {
+            if !view.overdue() || looks.typed < r.started_at + view.meant.max(GRACE) {
                 return Ok(out);
             }
             out.push(Change::Rest(Rest { ended_at: Some(now), ..r }));
@@ -451,7 +459,7 @@ impl<S: Store> Service<S> {
             // After whatever began in this very second, so that it lasts.
             let last = self.store.last_rest()?.map(|r| r.started_at).max(stretches.last().map(|s| s.started_at));
             let started_at = last.map_or(now, |t| now.max(t + 1));
-            self.store.put_rest(&Rest { id: random_id(), started_at, ended_at: None, extension: 0 })
+            self.store.put_rest(&Rest { id: format!("{OWN}{}", random_id()), started_at, ended_at: None, extension: 0 })
         })
     }
 

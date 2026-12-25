@@ -7,11 +7,13 @@
 #   mock.sh calm      no agent waits for you;   mock.sh waits    one does
 #   mock.sh offline   no network;   mock.sh refused   the login is refused;   mock.sh online   all well
 #   mock.sh five      the 5 minutes of `+` are over
+#   mock.sh full      the circle is full in 10 seconds
+#   mock.sh away      you are away after 1 minute without input, not 5
 #   mock.sh reset     start over;   mock.sh stop    close it
 # DWA_MOCK=<name> makes a second copy beside it.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd); repo=$(dirname "$here")
-name=${DWA_MOCK:-dwa-quit}
+name=${DWA_MOCK:-dwa-breaks}
 root=${DWA_MOCK_ROOT:-$HOME/.cache/$name}
 export DWA="$root/bin/dwa" DWA_HOME="$root/home"
 export CLAUDE_CONFIG_DIR="$root/claude"
@@ -95,7 +97,14 @@ case ${1:-open} in
   refused) answers "echo 'git@example.com: Permission denied (publickey).' >&2; false" ;;
   online) answers 'sleep 1; git-upload-pack' ;;
   five) t run-shell -b "$DWA sidebar goodbye --again $(t show-options -sqv @dwa-sidebar-more)" ;;
+  full) secs=$("$DWA" status --json | sed -E 's/.*"day":\{[^}]*"seconds":([0-9]+).*/\1/')
+        n=$((2690 - secs % 2700))
+        [ "$(sqlite3 "$DWA_HOME/dwa.db" 'SELECT count(*) FROM stretch WHERE ended_at IS NULL')" = 1 ] || { echo 'the clock stands still: end the break first'; exit 1; }
+        [ $n -gt 0 ] || exit 0
+        # All that was moves back, and the stretch that runs began earlier.
+        sqlite3 "$DWA_HOME/dwa.db" ".timeout 3000" "BEGIN IMMEDIATE; UPDATE stretch SET started_at = started_at - $n, ended_at = ended_at - $n; UPDATE rest SET started_at = started_at - $n, ended_at = ended_at - $n; COMMIT;" ;;
+  away) "$DWA" config set away-after 1 ;;
   reset) down; rm -rf "$root"; exec "$0" open ;;
   stop) down ;;
-  *) sed -n '2,12p' "$0"; exit 1 ;;
+  *) sed -n '2,14p' "$0"; exit 1 ;;
 esac
