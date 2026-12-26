@@ -75,9 +75,10 @@ Each rule has a case with its result, which a test checks.
     [:case] You type ssh in a shell in `shop-web` and work on the server for 15 minutes: `shop-web` gets them, whatever is done there, and no sidebar shows on the server.
 
 [:rule::r-leave]
-    The @clock stops when no terminal shows tmux any more: detached, closed or ended. An @agent whose tmux ended is closed. As long as a terminal shows tmux, other apps count.
+    The @clock stops when no terminal shows tmux any more: detached, closed or ended. An @agent whose tmux ended is closed. One in the background is closed then too, and at `q`, if it is done; one that works or waits stays, and one that was closed is back with your next prompt. As long as a terminal shows tmux, other apps count.
     [:case] You detach at minute 20, watch a film for two hours and attach again: the clock says 20, there and on every machine that syncs.
     [:case] At minute 30 you leave tmux open, watch a film for two hours in the browser and type in tmux: a break started at 35, your key ends it, and the day has no circle more.
+    [:case] On the laptop you send an agent of `notes` to the background, it finishes, and you quit: the desktop does not list it. Had it still been at work, the desktop would.
 
 [:rule::r-quit]
     `q` in the @sidebar quits in that tmux: there nothing shows and nothing counts until `dwa`, or until it starts anew. First a screen shows the time of the @day, its @circle[:pl] and its @repository[:pl], and which @agent[:pl] on the machine wait for the person: only a second `q` quits, and the screen closes once the last sync went well; `+` brings the screen again in 5 minutes, and Esc stays.

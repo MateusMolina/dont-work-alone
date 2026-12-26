@@ -203,6 +203,36 @@ fn r_leave_agents_end_with_tmux_after_quitting_too() {
 }
 
 #[test]
+fn r_leave_a_finished_agent_in_the_background_is_closed() {
+    let Some(s) = Server::new("behind") else { return };
+    s.start();
+    s.until("the sidebar", || s.sidebar().len() == 1);
+    s.attach();
+    s.until("the clock runs", || s.runs());
+    let says = |state: &str, id: &str| assert!(s.dwa(&["agent", state, "--id", id, "--open"]).status.success());
+    let open = || {
+        let mut ids: Vec<String> = s.status()["agents"].as_array().unwrap().iter().map(|a| a["id"].as_str().unwrap().to_string()).collect();
+        ids.sort();
+        ids
+    };
+    // In a window, though done.
+    s.agent();
+    s.inside(&["agent", "done", "--id", "a"]);
+    for (state, id) in [("done", "b"), ("working", "c"), ("waiting", "d")] {
+        says(state, id);
+    }
+    std::thread::sleep(Duration::from_secs(3));
+    assert_eq!(open(), ["a", "b", "c", "d"], "none is closed while dwa is on");
+    s.quit();
+    s.until("the finished one is closed", || open() == ["a", "c", "d"]);
+    says("done", "b");
+    std::thread::sleep(Duration::from_secs(3));
+    assert_eq!(open(), ["a", "b", "c", "d"], "it is back when it goes on");
+    s.tmux(&["kill-server"]);
+    s.until("with tmux too, and that of the window", || open() == ["c", "d"]);
+}
+
+#[test]
 fn r_quit_leaves_nothing_until_dwa() {
     let Some(s) = Server::new("quit") else { return };
     s.start();
