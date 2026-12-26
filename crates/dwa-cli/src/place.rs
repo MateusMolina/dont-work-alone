@@ -81,11 +81,6 @@ pub struct Checkout {
 }
 
 impl Checkout {
-    /// What is known of an agent on another machine: the branch it opened with.
-    pub fn opened_with(branch: &str) -> Checkout {
-        Checkout { branch: branch.into(), main: usual_main(branch), ..Checkout::default() }
-    }
-
     /// Whether there is nothing special about it: the main branch, in the main folder, as the remote has it.
     pub fn plain(&self) -> bool {
         self.main && self.worktree.is_none() && self.ahead == 0 && self.behind == 0

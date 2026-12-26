@@ -75,13 +75,12 @@ Each rule has a case with its result, which a test checks.
     [:case] You type ssh in a shell in `shop-web` and work on the server for 15 minutes: `shop-web` gets them, whatever is done there, and no sidebar shows on the server.
 
 [:rule::r-leave]
-    The @clock stops when no terminal shows tmux any more: detached, closed or ended. An @agent whose tmux ended is closed. One in the background is closed then too, and at `q`, if it is done; one that works or waits stays, and one that was closed is back with your next prompt. As long as a terminal shows tmux, other apps count.
+    The @clock stops when no terminal shows tmux any more: detached, closed or ended. An @agent whose tmux ended is closed. As long as a terminal shows tmux, other apps count.
     [:case] You detach at minute 20, watch a film for two hours and attach again: the clock says 20, there and on every machine that syncs.
     [:case] At minute 30 you leave tmux open, watch a film for two hours in the browser and type in tmux: a break started at 35, your key ends it, and the day has no circle more.
-    [:case] On the laptop you send an agent of `notes` to the background, it finishes, and you quit: the desktop does not list it. Had it still been at work, the desktop would.
 
 [:rule::r-quit]
-    `q` in the @sidebar quits in that tmux: there nothing shows and nothing counts until `dwa`, or until it starts anew. First a screen shows the time of the @day, its @circle[:pl] and its @repository[:pl], and which @agent[:pl] on the machine wait for the person: only a second `q` quits, and the screen closes once the last sync went well; `+` brings the screen again in 5 minutes, and Esc stays.
+    `q` in the @sidebar quits in that tmux: there nothing shows and nothing counts until `dwa`, or until it starts anew. First a screen shows the time of the @day, its @circle[:pl] and its @repository[:pl], and which @agent[:pl] wait for the person: only a second `q` quits, and the screen closes once the last sync went well; `+` brings the screen again in 5 minutes, and Esc stays.
     [:case] You use one machine, press `q` twice at minute 10, work on for half an hour, open a new agent, and run `dwa`: the sidebar is back only then, and the clock says 10, as on every machine that syncs.
     [:case] An agent in `shop-web` waits for you and one in `notes` works. You press `q`, then `+`, answer the first, and go on: 5 minutes later the screen comes by itself and names none. `q` quits, and both agents work on; Esc would have changed nothing.
 
@@ -93,7 +92,7 @@ Each rule has a case with its result, which a test checks.
     [:case] You make it thin at minute 10, restart the machine, and open tmux: it is thin, and shows 10.
 
 [:rule::r-windows]
-    The @sidebar lists every @window of its tmux session, with its number, in their order, but those of one @repository together where the first of them is. One with @agent[:pl] has a line for each, under the @repository of that @agent, with its state: a turning sign while it works, `?` when it waits for the person, `✓` when it is done. The arrows choose a line for the keys. Of other tmux sessions and synced machines it lists only the @agent[:pl], and where they are. Of the @agent[:pl] in the background, in no @window, it shows how many work for a @repository, and lists one only while it waits for the person.
+    The @sidebar lists every @window of its tmux session, with its number, in their order, but those of one @repository together where the first of them is. One with @agent[:pl] has a line for each, under the @repository of that @agent, with its state: a turning sign while it works, `?` when it waits for the person, `✓` when it is done. The arrows choose a line for the keys. Of other tmux sessions it lists only the @agent[:pl], and where they are. Of the @agent[:pl] in the background, in no @window, it shows how many work for a @repository, and lists one only while it waits for the person.
     [:case] Windows 0 `shop-api`, 1 `shop-web`, 2 `notes`, 3 `shop-api` are listed as 0, 3, 1, 2.
     [:case] The agent in window 1 of `notes` gave work to three others, and you open a second one in window 2: `notes` shows 1, 2 and `+3 in the background`, until those finish.
     [:case] You send an agent of `notes` to the background, and it asks for a permission: it has a line with `?` and no number under `notes`, until you answer.
@@ -127,7 +126,7 @@ Each rule has a case with its result, which a test checks.
     [:case] You close an agent after it gave away three pieces of work and judged two: all three stay, one without an outcome, and dwa asks nothing.
 
 [:rule::r-sync]
-    Machines that sync share all of it, over a private git repository, as long as tmux runs, and lose nothing that either added. What could not be sent goes with the next start. While the screen of `q` is open none begins, for a minute at most: the one after the second `q` sends all, if anything is left. Where both changed the same thing, that of the machine that syncs last holds on both. `↕` in the @sidebar, and on the screen of `q`, is grey when the last sync went well, white while one goes on, and yellow when it failed; `?` says when, or why.
+    Machines that sync share the time, the @break[:pl], the @run[:pl] and the settings, over a private git repository, as long as tmux runs, and lose nothing that either added. An @agent stays on its machine: no other lists it. What could not be sent goes with the next start. While the screen of `q` is open none begins, for a minute at most: the one after the second `q` sends all, if anything is left. Where both changed the same thing, that of the machine that syncs last holds on both. `↕` in the @sidebar, and on the screen of `q`, is grey when the last sync went well, white while one goes on, and yellow when it failed; `?` says when, or why.
     [:case] The laptop is offline all morning while you work an hour on it, and half an hour on the desktop: once both have synced, the day says 1h30 on both.
     [:case] You quit with the network down: the screen says `not synced: offline`. With an expired login it says what git said. It stays until a key, while after a sync that went well it closes by itself.
 
@@ -141,6 +140,6 @@ Each rule has a case with its result, which a test checks.
 - **Can be lost:** what is typed at the moment a break starts, and the key that ends it.
 - **Not known:** what agents on a server do that is reached over ssh, and when an agy that was given work ends: it is not in the number of those in the background.
 - **Known to git only since the last fetch:** what `↓` counts. dwa does not fetch. Changed files that are not committed are not shown.
-- **Off by a little:** a `cd`, a commit or a moved window shows after about 4 seconds; another machine, after about a minute, and what an agent does there, such as that it waits, after about 6.
+- **Off by a little:** a `cd`, a commit or a moved window shows after about 4 seconds; the time of another machine, after about a minute.
 - **Not tried yet:** a real sleep of the machine, shutting it down with tmux open, a real ssh, `x` on a real Claude Code or agy.
 - **Only on macOS:** noticing that you are away, other than by sleep.

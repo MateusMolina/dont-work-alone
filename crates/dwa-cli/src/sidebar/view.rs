@@ -48,7 +48,6 @@ pub struct Question<'a> {
 pub struct View<'a> {
     pub status: Option<&'a Status>,
     pub now: Ts,
-    pub machine: &'a str,
     /// The titles of the panes with a mark, by their agent.
     pub titles: HashMap<&'a str, &'a str>,
     /// The windows of this tmux session, and the one this is drawn in.
@@ -142,9 +141,9 @@ impl Row<'_> {
 /// The tiles as they stand (r-windows): by the numbers of the windows, agents that are in none here
 /// last, but those of a repository together, where the first of them is.
 ///
-/// One of this `machine` that is in no window of tmux, such as a background session of Claude Code,
+/// One that is in no window of tmux, such as a background session of Claude Code,
 /// has one only while it waits for the person; one that works is counted, in `background`.
-pub fn rows<'a>(st: &'a Status, windows: &'a [Window], machine: &str, others: Option<&HashMap<String, String>>) -> Vec<Row<'a>> {
+pub fn rows<'a>(st: &'a Status, windows: &'a [Window], others: Option<&HashMap<String, String>>) -> Vec<Row<'a>> {
     let mut all = Vec::new();
     for w in windows {
         let before = all.len();
@@ -153,7 +152,7 @@ pub fn rows<'a>(st: &'a Status, windows: &'a [Window], machine: &str, others: Op
             all.push(Row::Plain(w));
         }
     }
-    all.extend(st.agents.iter().filter(|a| (a.state == AgentState::Waiting || !hidden(a, windows, machine, others)) && !windows.iter().any(|w| w.marks.contains(&a.id))).map(|a| Row::Agent(a, None)));
+    all.extend(st.agents.iter().filter(|a| (a.state == AgentState::Waiting || !hidden(a, windows, others)) && !windows.iter().any(|w| w.marks.contains(&a.id))).map(|a| Row::Agent(a, None)));
     let mut groups: Vec<(Home, Vec<Row>)> = Vec::new();
     for r in all {
         let home = r.home();
@@ -165,14 +164,14 @@ pub fn rows<'a>(st: &'a Status, windows: &'a [Window], machine: &str, others: Op
     groups.into_iter().flat_map(|(_, g)| g).collect()
 }
 
-/// Whether `a` is of this machine and in no window of tmux.
-fn hidden(a: &Agent, windows: &[Window], machine: &str, others: Option<&HashMap<String, String>>) -> bool {
-    a.machine == machine && !others.is_some_and(|o| o.contains_key(&a.id)) && !windows.iter().any(|w| w.marks.contains(&a.id))
+/// Whether `a` is in no window of tmux.
+fn hidden(a: &Agent, windows: &[Window], others: Option<&HashMap<String, String>>) -> bool {
+    !others.is_some_and(|o| o.contains_key(&a.id)) && !windows.iter().any(|w| w.marks.contains(&a.id))
 }
 
 /// How many agents work for `home` in the background: those given work, and sessions in no window.
 fn background(st: &Status, v: &View, home: &Home) -> usize {
-    let alone = |a: &&Agent| a.state == AgentState::Working && a.home() == *home && hidden(a, v.windows, v.machine, v.elsewhere);
+    let alone = |a: &&Agent| a.state == AgentState::Working && a.home() == *home && hidden(a, v.windows, v.elsewhere);
     st.delegates.iter().filter(|h| *h == home).count() + st.agents.iter().filter(alone).count()
 }
 
@@ -208,7 +207,7 @@ fn draw_thin(f: &mut Frame, v: &View, st: &Status) {
         None => (format!("{}", st.total() % st.full / 60), if st.running.is_some() { Style::new().add_modifier(Modifier::BOLD) } else { DIM }),
     };
     let mut lines = vec![Line::styled(text, style), Line::styled(format!("{}●", st.count()), if st.reached() { Style::new().fg(Color::Green) } else { Style::new() })];
-    let tiles = rows(st, v.windows, v.machine, v.elsewhere);
+    let tiles = rows(st, v.windows, v.elsewhere);
     let mut reach = 0;
     for (i, row) in tiles.iter().enumerate() {
         if i == 0 || tiles[i - 1].home() != row.home() {
@@ -367,7 +366,7 @@ fn fold(spans: Vec<Span<'static>>, width: usize) -> Vec<Vec<Span<'static>>> {
 }
 
 fn draw_tiles(f: &mut Frame, area: Rect, v: &View, st: &Status) {
-    let tiles = rows(st, v.windows, v.machine, v.elsewhere);
+    let tiles = rows(st, v.windows, v.elsewhere);
     let width = area.width as usize;
     // As wide as the widest number, and nothing without any.
     let wide = tiles.iter().filter_map(Row::number).map(|n| n.to_string().len() + 1).max().unwrap_or(0);
@@ -483,10 +482,7 @@ fn tile(v: &View, a: &Agent, focused: bool, number: &str, width: usize) -> Vec<L
     let first = title.next().unwrap_or_default();
     let mut below: Vec<Vec<Span>> = title.map(|l| vec![l]).collect();
     if let Some(git) = &v.git {
-        // One on another machine has no folder here.
-        let opened = || a.branch.as_deref().filter(|_| a.machine != v.machine).map(Checkout::opened_with);
-        let checkout = git.get(a.id.as_str()).map(|c| (*c).clone()).or_else(opened);
-        below.extend(checkout.iter().flat_map(|c| branch(c, v.status.and_then(|st| folder(v, st, &a.home(), c)), room)));
+        below.extend(git.get(a.id.as_str()).iter().flat_map(|c| branch(c, v.status.and_then(|st| folder(v, st, &a.home(), c)), room)));
     }
     if let Some(st) = v.status.filter(|_| focused) {
         let secs = st.spent.iter().filter(|s| s.agent.as_ref() == Some(&a.id)).map(|s| s.secs).sum();
@@ -494,9 +490,6 @@ fn tile(v: &View, a: &Agent, focused: bool, number: &str, width: usize) -> Vec<L
     }
     if a.state == AgentState::Waiting {
         below.push(vec![Span::styled(format!("waiting for you · {}", hours(v.now - a.since)), icon_style(a.state))]);
-    }
-    if a.machine != v.machine {
-        below.push(vec![Span::styled(cut(&format!("on {}", a.machine), room), DIM)]);
     }
 
     let mut lines = vec![Line::from(vec![
@@ -522,7 +515,7 @@ fn folder<'a>(v: &View, st: &Status, home: &Home, c: &'a Checkout) -> Option<&'a
         };
         r.home() == *home && v.git.as_ref().and_then(|g| g.get(of)).is_some_and(|o| o.root != c.root)
     };
-    let several = || !c.root.is_empty() && rows(st, v.windows, v.machine, v.elsewhere).iter().any(other);
+    let several = || !c.root.is_empty() && rows(st, v.windows, v.elsewhere).iter().any(other);
     c.worktree.as_deref().or_else(|| c.root.rsplit(['/', '\\']).next().filter(|_| several()))
 }
 
@@ -659,7 +652,7 @@ mod tests {
     }
 
     fn view(st: &Status) -> View<'_> {
-        View { status: Some(st), now: NOW, machine: "here", here: Some(Key::Agent("a".into())), ..View::default() }
+        View { status: Some(st), now: NOW, here: Some(Key::Agent("a".into())), ..View::default() }
     }
 
     const RULE: &str = "  ──────────────────────────";
@@ -703,7 +696,7 @@ mod tests {
         let busy = |id, home| agent(id, home, AgentState::Working);
         let mut st = status(vec![spent(OWN, "a", 30), spent(OWN, "c", 30), spent(OWN, "", 40), spent("z/gone", "", 60)], vec![busy("a", OWN), busy("b", "x/web"), busy("c", OWN), busy("d", "y/web"), busy("e", "/x/notes")]);
         let windows = [window(0, OWN, &["a"]), window(1, "x/web", &["b"]), window(2, OWN, &["c"]), window(3, "y/web", &["d"]), window(4, "/x/notes", &["e"])];
-        assert_eq!(names(&rows(&st, &windows, "here", None)), ["a", "c", "b", "d", "e"], "two of one name are two");
+        assert_eq!(names(&rows(&st, &windows, None)), ["a", "c", "b", "d", "e"], "two of one name are two");
         let l = lines(&View { windows: &windows, ..view(&st) }, 24);
         // The circles are those of the repository, with the time of an agent that is over.
         assert_eq!(l[4..9], [" dont-work-alone  ●●○", " 0 ⠋ b-a", "     30m today", " 2 ⠋ b-c", RULE]);
@@ -718,8 +711,7 @@ mod tests {
         st.delegates = vec![at(OWN), at(OWN), at("x/web")];
         let windows = [window(0, OWN, &["a"])];
         let elsewhere = HashMap::from([("d".into(), "other:0".into())]);
-        assert_eq!(names(&rows(&st, &windows, "here", Some(&elsewhere))), ["a", "d", "e"]);
-        assert_eq!(names(&rows(&st, &[], "another", None)).len(), 5, "of another machine nothing is known");
+        assert_eq!(names(&rows(&st, &windows, Some(&elsewhere))), ["a", "d", "e"]);
         let l = lines(&View { windows: &windows, elsewhere: Some(&elsewhere), ..view(&st) }, 24);
         assert!(l.contains(&"   +3 in the background".to_string()), "two given work, and b: {l:?}");
     }
@@ -728,7 +720,7 @@ mod tests {
     fn r_windows_in_their_order_but_a_repository_together() {
         let st = status(vec![], vec![]);
         let windows = [window(0, "shop-api", &[]), window(1, "shop-web", &[]), window(2, "notes", &[]), window(3, "shop-api", &[])];
-        assert_eq!(names(&rows(&st, &windows, "here", None)), ["@0", "@3", "@1", "@2"]);
+        assert_eq!(names(&rows(&st, &windows, None)), ["@0", "@3", "@1", "@2"]);
 
         let done = |id, home| agent(id, home, AgentState::Done);
         let st = status(vec![spent(OWN, "a", 10)], vec![done("a", OWN), done("c", OWN), done("d", "x/gone")]);
@@ -742,9 +734,7 @@ mod tests {
     fn r_git_the_branch_grey_when_nothing_is_special() {
         let on = |branch: &str, main, worktree: Option<&str>, ahead, behind| Checkout { branch: branch.into(), main, worktree: worktree.map(str::to_string), root: String::new(), ahead, behind };
         let done = |id, home| agent(id, home, AgentState::Done);
-        let mut far = done("far", OWN);
-        (far.machine, far.branch) = ("desk".into(), Some("far-away".into()));
-        let st = status(vec![], vec![done("a", OWN), done("b", OWN), done("c", "x/web"), far]);
+        let st = status(vec![], vec![done("a", OWN), done("b", OWN), done("c", "x/web")]);
         let windows = [window(0, OWN, &["a"]), window(1, OWN, &["b"]), window(2, OWN, &[]), window(3, "x/web", &["c"])];
         let (main, fix, one) = (on("main", true, None, 0, 0), on("fix-login", false, Some("api-login"), 2, 0), on("main", true, None, 1, 0));
         let long = on("feature/keep-the-cart-between-visits", false, None, 1, 3);
@@ -752,10 +742,10 @@ mod tests {
         let titles = HashMap::from([("a", "Limits"), ("b", "Fix the login"), ("c", "Cart")]);
         let v = View { git: Some(git), titles, windows: &windows, ..view(&st) };
         let shown = [
-            " 0 ✓ Limits", "     ⌥ main", " 1 ✓ Fix the login", "     ⌥ fix-login ↑2", "     □ api-login", " 2   zsh", "     ⌥ main ↑1", "   ✓ claude", "     ⌥ far-away", "     on desk",
+            " 0 ✓ Limits", "     ⌥ main", " 1 ✓ Fix the login", "     ⌥ fix-login ↑2", "     □ api-login", " 2   zsh", "     ⌥ main ↑1",
             RULE, " web", " 3 ✓ Cart", "     ⌥ feature/keep-t… ↑1 ↓3",
         ];
-        assert_eq!(lines(&v, 24)[4..18], shown);
+        assert_eq!(lines(&v, 24)[4..15], shown);
         let b = buffer(&v, 24);
         assert_eq!([5, 7, 10].map(|y| b[(5, y)].fg), [Color::DarkGray, Color::Magenta, Color::Magenta]);
         assert!(!lines(&View { git: None, ..v }, 24).concat().contains('⌥'));
@@ -835,13 +825,14 @@ mod tests {
     }
 
     #[test]
-    fn what_is_long_is_cut_or_broken_and_what_is_far_says_where() {
+    fn what_is_long_is_cut_or_broken() {
         let mut st = one();
-        st.agents[0].repository = Some("Me/a-project-with-quite-a-long-name".into());
-        st.agents[0].machine = "desk".into();
+        let long = "Me/a-project-with-quite-a-long-name";
+        st.agents[0].repository = Some(long.into());
+        let windows = [window(0, long, &["a"])];
         let title = "a title of so many words that three lines would not be enough for it";
-        let l = lines(&View { titles: HashMap::from([("a", title)]), ..view(&st) }, 12);
-        assert_eq!(l[4..9], [" a-project-with-quite-a-lon…", " ⠋ a title of so many words", "   that three lines would…", "   18m today", "   on desk"]);
+        let l = lines(&View { titles: HashMap::from([("a", title)]), windows: &windows, ..view(&st) }, 12);
+        assert_eq!(l[4..8], [" a-project-with-quite-a-lon…", " 0 ⠋ a title of so many", "     words that three lines…", "     18m today"]);
         assert_eq!(cut("日本語", 5), "日本…");
         assert_eq!(cells("日本語", 4), ["日本", "語"]);
     }

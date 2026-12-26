@@ -296,9 +296,6 @@ impl Pane {
     /// Ends the program of the agent `id`, which leaves the shell it was started from.
     fn close(&mut self, id: &str) -> Result<String> {
         let Some(agent) = self.svc.agent(id)? else { bail!("it is gone") };
-        if agent.machine != crate::sync::machine() {
-            bail!("it runs on {}: close it there", agent.machine);
-        }
         let name = agent.home().name().to_string();
         // One that crashed did not say so.
         if !tmux::end_agent(&agent.id, &agent.kind)? && running::find(&agent.id).is_some() {

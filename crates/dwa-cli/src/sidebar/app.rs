@@ -86,7 +86,7 @@ impl App {
     }
 
     fn rows(&self) -> Vec<Row<'_>> {
-        self.status.as_ref().map(|st| view::rows(st, &self.windows, &self.machine, Some(&self.elsewhere))).unwrap_or_default()
+        self.status.as_ref().map(|st| view::rows(st, &self.windows, Some(&self.elsewhere))).unwrap_or_default()
     }
 
     /// What has the bar: this window, until an arrow moves it.
@@ -135,7 +135,6 @@ impl App {
         View {
             status: self.status.as_ref(),
             now: self.now,
-            machine: &self.machine,
             titles: s.panes.iter().filter(|p| !p.mark.is_empty()).map(|p| (p.mark.as_str(), p.title.as_str())).collect(),
             windows: &self.windows,
             window: self.window.as_deref(),
@@ -246,6 +245,7 @@ mod tests {
             svc.report(Report { agent, kind: "claude", state: AgentState::Done, open: Some(Opening::default()) }).unwrap();
         }
         let mut app = App::new("here".into());
+        app.elsewhere = agents.iter().map(|a| (a.to_string(), "other:0".to_string())).collect();
         app.read(&svc).unwrap();
         (svc, app)
     }

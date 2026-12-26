@@ -79,8 +79,7 @@ enum End {
 
 fn read(svc: &Svc) -> Result<Bye> {
     let st = svc.status()?;
-    let machine = crate::sync::machine();
-    let here = |state| st.agents.iter().filter(move |a| a.state == state).filter(|a| a.machine == machine);
+    let here = |state| st.agents.iter().filter(move |a| a.state == state);
     let waiting = here(AgentState::Waiting).cloned().collect();
     let working = here(AgentState::Working).count();
     let titles = tmux::snapshot()?.panes.into_iter().filter(|p| !p.mark.is_empty()).map(|p| (p.mark, p.title)).collect();

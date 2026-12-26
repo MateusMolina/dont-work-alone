@@ -13,6 +13,8 @@
 //! | both changed it, `b` exists           | per field: whichever side changed it, this machine's when both did |
 //! | otherwise (added, or removed, on both) | this machine's                                    |
 //!
+//! What agents do is left out: each machine keeps its own (`db::OWN`).
+//!
 //! No two machines give two records one id (`dwa_store`), so what either added is kept. Time that
 //! both counted at once stays recorded twice; `dwa_core::timeline` gives it to one of them.
 //!
@@ -120,8 +122,8 @@ pub fn merge(live: &Path, base: Option<&Path>, remote: &Path) -> Result<Report> 
 
 fn tables(c: &Connection) -> Result<Vec<Table>> {
     let names: Vec<String> = {
-        let mut st = c.prepare("SELECT name FROM main.sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name")?;
-        let rows = st.query_map([], |r| r.get(0))?;
+        let mut st = c.prepare("SELECT name FROM main.sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name <> ?1 ORDER BY name")?;
+        let rows = st.query_map([super::db::OWN], |r| r.get(0))?;
         rows.collect::<rusqlite::Result<_>>()?
     };
     let mut out = Vec::new();
@@ -284,19 +286,19 @@ mod tests {
         (b, l, r)
     }
 
-    const AGENT: &str = "INSERT INTO agent (id, kind, branch, machine, state, since, opened_at) VALUES";
+    const RUN: &str = "INSERT INTO run (id, at, kind, answer, tier, runner) VALUES";
 
     #[test]
     fn edits_to_different_fields_are_all_kept_and_a_clash_keeps_this_machines() {
         let (b, l, r) = three(
             "fields",
-            &format!("{AGENT} ('a', 'claude', 'main', 'm', 'working', 1, 1); INSERT INTO setting VALUES ('circle-length', '45'), ('break-length', '10');"),
-            "UPDATE agent SET state = 'done'; UPDATE setting SET value = '50' WHERE key = 'circle-length';",
-            "UPDATE agent SET branch = 'theirs'; UPDATE setting SET value = '40' WHERE key = 'circle-length';
+            &format!("{RUN} ('a', 1, 'fix', 'settled', 'sonnet', 'agent'); INSERT INTO setting VALUES ('circle-length', '45'), ('break-length', '10');"),
+            "UPDATE run SET tier = 'opus'; UPDATE setting SET value = '50' WHERE key = 'circle-length';",
+            "UPDATE run SET kind = 'build'; UPDATE setting SET value = '40' WHERE key = 'circle-length';
              UPDATE setting SET value = '5' WHERE key = 'break-length'; INSERT INTO day_target VALUES ('2026-12-03', 3);",
         );
         let rep = merge(&l, Some(&b), &r).unwrap();
-        assert_eq!(query(&l, "SELECT branch, state FROM agent"), ["theirs done"]);
+        assert_eq!(query(&l, "SELECT kind, tier FROM run"), ["build opus"]);
         assert_eq!(query(&l, "SELECT key, value FROM setting ORDER BY key"), ["break-length 5", "circle-length 50"]);
         assert_eq!(query(&l, "SELECT * FROM day_target"), ["2026-12-03 3"]);
         assert_eq!(rep.clashes, 1);

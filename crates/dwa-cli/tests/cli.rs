@@ -581,7 +581,7 @@ fn an_update_replaces_the_program_only_by_a_right_one() {
 // ------------------------------------------------------------------ sync
 
 #[test]
-fn two_machines_share_all_of_it() {
+fn two_machines_share_all_but_the_agents() {
     let (a, mut b) = (Machine::new("laptop"), Machine::new("desktop"));
     let remote = a.root.join("remote.git");
     let remote = remote.to_str().unwrap();
@@ -595,8 +595,10 @@ fn two_machines_share_all_of_it() {
     a.dwa(&["sync", "init", remote]).has(&["pushed this machine's data"]);
     a.dwa(&["sync", "init", remote]).fails().has(&["already set up"]);
     b.dwa(&["sync", "init", remote]).has(&["brought in your data"]);
-    assert_eq!(b.agents(), ["a working"]);
-    b.dwa(&["go", "a"]).fails().has(&["runs on laptop"]);
+    assert_eq!(b.agents(), [""; 0], "agents stay on their machine");
+    a.dwa(&["config", "set", "machine", "notebook"]);
+    a.dwa(&["sync"]);
+    assert_eq!(a.agents(), ["a working"], "whatever its name");
     // A command that writes brings in what the other did and sends its own.
     b.dwa(&["outcome", &run, "ok"]);
     a.dwa(&["target", "5"]);

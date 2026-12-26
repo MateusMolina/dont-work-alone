@@ -85,13 +85,11 @@ pub fn own_agent(svc: &Svc) -> Result<Option<String>> {
     }
 }
 
-/// Shows the window of the agent `id`, resuming it in a new one when none has it and it runs on
-/// this machine.
+/// Shows the window of the agent `id`, resuming it in a new one when none has it.
 pub fn go(svc: &Svc, id: &str) -> Result<Agent> {
     let agent = svc.agent(id)?.ok_or_else(|| anyhow!("there is no agent '{id}' (`dwa status --json` lists them)"))?;
     let win = match mux::find_window(&agent.id) {
         Some(w) => w,
-        None if agent.machine != crate::sync::machine() => bail!("this agent runs on {}: go there to look at it", agent.machine),
         None => match running::find(&agent.id) {
             Some(running::Place::Pane(win)) => {
                 mux::mark_pane(&win.pane_target(), &agent.id, false)?;
@@ -112,10 +110,19 @@ pub fn go(svc: &Svc, id: &str) -> Result<Agent> {
     Ok(agent)
 }
 
+/// The agents of this machine, `old` until now, go with its name: sync removes those of any other.
+fn rename_agents(old: &str) -> Result<()> {
+    let db = paths::location()?.db;
+    if db.exists() {
+        crate::open_store(&db)?.connection().execute("UPDATE agent SET machine = ?1 WHERE machine = ?2", [crate::sync::machine().as_str(), old])?;
+    }
+    Ok(())
+}
+
 /// `dwa config get|set|unset machine`
 fn machine_name(c: ConfigCmd) -> Result<()> {
     let file = paths::config_file()?;
-    let key = crate::sync::MACHINE_KEY;
+    let (key, old) = (crate::sync::MACHINE_KEY, crate::sync::machine());
     match c {
         ConfigCmd::Get { .. } => println!("{}", crate::sync::machine()),
         ConfigCmd::Set { value, .. } => {
@@ -124,10 +131,12 @@ fn machine_name(c: ConfigCmd) -> Result<()> {
                 bail!("a machine name is one line, with no `:`");
             }
             paths::write_value(&file, key, Some(name))?;
+            rename_agents(&old)?;
             println!("this machine is {name}");
         }
         ConfigCmd::Unset { .. } => {
             paths::write_value(&file, key, None)?;
+            rename_agents(&old)?;
             println!("this machine is {} (its host name)", crate::sync::host_name());
         }
     }

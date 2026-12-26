@@ -36,23 +36,20 @@ impl Fnv {
     }
 }
 
-/// What the database holds (schema, rows, user_version), not how its pages are laid out: a
-/// snapshot, a restored copy and the live file hash the same when they hold the same data.
+/// The table of what agents do: a machine keeps its own, and sync neither sends nor brings in any
+/// (r-sync).
+pub const OWN: &str = "agent";
+
+/// What the database holds that sync shares (schema, rows, user_version), not how its pages are laid
+/// out: a snapshot, a restored copy and the live file hash the same when they hold the same data.
 /// None if the file doesn't exist.
 pub fn content_hash(path: &Path) -> Result<Option<u64>> {
     hash_but(path, &[])
 }
 
-/// The same, for all but what changes from one moment to the next: what the agents do, and that
-/// the clock still runs.
+/// The same, for all but that the clock still runs, which changes from one moment to the next.
 pub fn hash_but_moments(path: &Path) -> Result<Option<u64>> {
-    hash_but(path, &[("agent", "state"), ("agent", "since"), ("stretch", "seen_at")])
-}
-
-/// The same, for all but what the agents do: that the clock still runs is written every 5 minutes
-/// only, and has to reach the other machines (`dwa_core::timeline::LAPSE`).
-pub fn hash_but_states(path: &Path) -> Result<Option<u64>> {
-    hash_but(path, &[("agent", "state"), ("agent", "since")])
+    hash_but(path, &[("stretch", "seen_at")])
 }
 
 /// All but these columns: (table, column).
@@ -75,7 +72,7 @@ fn hash_but(path: &Path, but: &[(&str, &str)]) -> Result<Option<u64>> {
             h.field(b's', kind.as_bytes());
             h.field(b'n', name.as_bytes());
             h.field(b'q', sql.as_bytes());
-            if kind == "table" {
+            if kind == "table" && name != OWN {
                 tables.push(name);
             }
         }
@@ -113,6 +110,33 @@ fn hash_but(path: &Path, but: &[(&str, &str)]) -> Result<Option<u64>> {
     Ok(Some(h.0))
 }
 
+fn has_own(c: &Connection) -> Result<bool> {
+    Ok(c.query_row("SELECT EXISTS(SELECT 1 FROM main.sqlite_master WHERE type = 'table' AND name = ?1)", [OWN], |r| r.get(0))?)
+}
+
+/// Removes the agents of other machines, which an older dwa brought in.
+pub fn drop_others(live: &Path, machine: &str) -> Result<()> {
+    if !live.exists() {
+        return Ok(());
+    }
+    let c = open(live)?;
+    if has_own(&c)? && c.query_row(&format!("SELECT EXISTS(SELECT 1 FROM {OWN} WHERE machine <> ?1)"), [machine], |r| r.get(0))? {
+        c.execute(&format!("DELETE FROM {OWN} WHERE machine <> ?1"), [machine])?;
+    }
+    Ok(())
+}
+
+/// `snapshot` without the agents, for the repo.
+pub fn snapshot_to_send(live: &Path, out: &Path) -> Result<()> {
+    snapshot(live, out)?;
+    let c = Connection::open(out)?;
+    if has_own(&c)? {
+        // The file is made anew, so that none stays in its free pages.
+        c.execute_batch(&format!("DELETE FROM {OWN}; VACUUM;"))?;
+    }
+    Ok(())
+}
+
 /// A consistent copy of `live` (open in other processes, in WAL mode) as one plain file at `out`.
 pub fn snapshot(live: &Path, out: &Path) -> Result<()> {
     let tmp = out.with_extension("db-snapshot");
@@ -129,24 +153,35 @@ pub fn snapshot(live: &Path, out: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Replaces the data in `live` with `from`'s, through SQLite (its -wal stays coherent).
+/// Replaces the data in `live` with `from`'s, through SQLite (its -wal stays coherent), but for the
+/// agents, which stay.
 /// The caller makes sure nothing else has `live` open.
 pub fn restore(live: &Path, from: &Path) -> Result<()> {
     let mut c = Connection::open(live).with_context(|| format!("opening {}", live.display()))?;
     c.busy_timeout(Duration::from_secs(5))?;
+    let kept = has_own(&c)?;
+    if kept {
+        c.execute_batch(&format!("CREATE TEMP TABLE kept AS SELECT * FROM main.{OWN}"))?;
+    }
     c.restore(DatabaseName::Main, from, None::<fn(rusqlite::backup::Progress)>)
         .with_context(|| format!("replacing {}", live.display()))?;
+    if has_own(&c)? {
+        c.execute_batch(&format!("DELETE FROM main.{OWN}"))?;
+        if kept {
+            c.execute_batch(&format!("INSERT INTO main.{OWN} SELECT * FROM temp.kept"))?;
+        }
+    }
     let _: String = c.query_row("PRAGMA journal_mode = WAL", [], |r| r.get(0))?;
     Ok(())
 }
 
-/// Whether the database at `path` holds any record of this format: time, an agent or a run.
+/// Whether the database at `path` holds any record of this format that sync shares: time or a run.
 pub fn has_records(path: &Path) -> Result<bool> {
     if !path.exists() {
         return Ok(false);
     }
     let c = open(path)?;
-    for table in ["stretch", "agent", "run"] {
+    for table in ["stretch", "run"] {
         let there = |sql: &str| c.query_row(sql, [], |r| r.get::<_, bool>(0));
         if there(&format!("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '{table}')"))?
             && there(&format!("SELECT EXISTS(SELECT 1 FROM {table})"))?

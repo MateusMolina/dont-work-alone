@@ -7,13 +7,12 @@ use super::away::Watch;
 use super::tmux::{self, Client, Snapshot};
 use super::{notice, nudged, view};
 use crate::place;
-use crate::running::{self, Place};
 use crate::sync::lock::{self, Lock};
 use crate::sync::Live;
 use crate::{notify, paths, programs, update, Svc};
 use anyhow::Result;
-use dwa_core::model::{Agent, AgentState, Home};
-use dwa_core::service::{keys, Looks, Report};
+use dwa_core::model::{AgentState, Home};
+use dwa_core::service::{Looks, Report};
 use dwa_core::time::Ts;
 use std::collections::HashMap;
 use std::path::Path;
@@ -44,8 +43,6 @@ struct Tracker {
     keys: Keys,
     /// The agents in the panes of this server, which end with it.
     marks: Vec<String>,
-    /// Whether dwa was on here at the last turn.
-    on: bool,
 }
 
 /// When something was last typed. tmux takes that a terminal gains or loses the focus for
@@ -180,7 +177,7 @@ fn marks(s: &Snapshot) -> Vec<String> {
 
 impl Tracker {
     fn open() -> Result<Tracker> {
-        Ok(Tracker { svc: programs::open()?, machine: crate::sync::machine(), away: Watch::default(), sync: None, splash: (None, Vec::new()), looked: None, places: HashMap::new(), used: HashMap::new(), placed: Instant::now(), keys: Keys::default(), marks: Vec::new(), on: false })
+        Ok(Tracker { svc: programs::open()?, machine: crate::sync::machine(), away: Watch::default(), sync: None, splash: (None, Vec::new()), looked: None, places: HashMap::new(), used: HashMap::new(), placed: Instant::now(), keys: Keys::default(), marks: Vec::new() })
     }
 
     fn turn(&mut self, mut s: Snapshot) -> Result<()> {
@@ -188,7 +185,6 @@ impl Tracker {
         s.clients.retain(|c| !c.ssh);
         programs::close_ended(&self.svc, true)?;
         self.marks = marks(&s);
-        self.on = true;
         let looks = self.looks(&s)?;
         let rested = self.svc.status()?.rest.is_some();
         let alive = |server: &str| tmux::dir().is_ok_and(|d| lock::try_exclusive(&d.join(server)).is_none());
@@ -220,25 +216,7 @@ impl Tracker {
     fn close_all(&self) -> Result<()> {
         for id in &self.marks {
             if let Some(a) = self.svc.agent(id)?.filter(|a| a.state != AgentState::Closed) {
-                self.close(&a)?;
-            }
-        }
-        self.close_finished(&[])
-    }
-
-    fn close(&self, a: &Agent) -> Result<()> {
-        self.svc.report(Report { agent: &a.id, kind: &a.kind, state: AgentState::Closed, open: None })?;
-        Ok(())
-    }
-
-    /// Those of Claude Code that are done, in the background or without a program any more, and
-    /// not `shown` in a pane: nothing else says that they end, and other machines would list them
-    /// for ever (r-leave). The next prompt opens one again.
-    fn close_finished(&self, shown: &[&str]) -> Result<()> {
-        for a in self.svc.status()?.agents {
-            let finished = a.state == AgentState::Done && a.kind == keys::CLAUDE && a.machine == self.machine;
-            if finished && !shown.contains(&a.id.as_str()) && matches!(running::find(&a.id), None | Some(Place::Background(_))) {
-                self.close(&a)?;
+                self.svc.report(Report { agent: &a.id, kind: &a.kind, state: AgentState::Closed, open: None })?;
             }
         }
         Ok(())
@@ -248,10 +226,6 @@ impl Tracker {
     fn rest(&mut self, s: &Snapshot) -> Result<()> {
         self.marks = marks(s);
         (self.away, self.keys) = (Watch::default(), Keys::default());
-        if std::mem::take(&mut self.on) {
-            let shown: Vec<&str> = s.panes.iter().flat_map(|p| [p.mark.as_str(), p.parked.as_str()]).filter(|id| !id.is_empty()).collect();
-            self.close_finished(&shown)?;
-        }
         if let Some(sync) = self.sync.take() {
             self.stop()?;
             std::thread::spawn(move || sync.finish());

@@ -228,21 +228,6 @@ impl Syncer {
         Ok(out)
     }
 
-    /// Whether `files` differ from `commit`'s in nothing but what the agents do.
-    fn only_states(&self, commit: Option<&str>, files: &[&'static str]) -> Result<bool> {
-        let blobs = self.blobs(commit)?;
-        for name in files {
-            let Some(sha) = blobs.get(*name) else { return Ok(false) };
-            let tmp = self.blob_file(sha, &format!("dwa-states-{name}"))?;
-            let theirs = db::hash_but_states(&tmp);
-            remove_db(&tmp);
-            if theirs? != db::hash_but_states(self.live(name))? {
-                return Ok(false);
-            }
-        }
-        Ok(true)
-    }
-
     /// Whether the live data changed since the base: changes not sent yet (no network).
     pub fn local_changed(&self) -> Result<bool> {
         Ok(!self.differing(self.base()?.as_deref())?.is_empty())
@@ -285,7 +270,7 @@ impl Syncer {
         }
         self.git.run(&["clean", "-f", "-d", "-q"])?;
         for name in files {
-            db::snapshot(self.live(name), &self.mirror.join(name))?;
+            db::snapshot_to_send(self.live(name), &self.mirror.join(name))?;
         }
         self.git.run(&["add", "-A", "."])?;
         if self.git.exec(&["diff", "--cached", "--quiet"], Duration::from_secs(30))?.ok {
@@ -299,27 +284,22 @@ impl Syncer {
 
     /// One sync: bring the remote's edits in, then send this machine's data.
     pub fn sync(&self) -> Result<Outcome> {
-        self.sync_but(false)
+        self.run(false)
     }
 
     /// The one that sends what is left; without anything left it does not ask the remote.
     pub fn last_sync(&self) -> Result<Outcome> {
-        self.run(false, true)
+        self.run(true)
     }
 
-    /// The same; with `states_wait` nothing is sent when only what the agents do changed.
-    pub fn sync_but(&self, states_wait: bool) -> Result<Outcome> {
-        self.run(states_wait, false)
-    }
-
-    fn run(&self, states_wait: bool, last: bool) -> Result<Outcome> {
+    fn run(&self, last: bool) -> Result<Outcome> {
         let _op = lock::exclusive(&self.op_lock())?;
         if last && self.base().is_ok_and(|b| b.is_some()) && self.local_changed().is_ok_and(|changed| !changed) {
             super::seen::nothing_left(&self.mirror);
             return Ok(Outcome::Synced { pushed: false, merged: None });
         }
         let began = super::seen::began(&self.mirror, last);
-        let done = self.exchange(states_wait);
+        let done = self.exchange();
         let why = match &done {
             Ok(Outcome::Synced { .. }) => None,
             Ok(Outcome::Offline(why)) => Some(super::in_short(why)),
@@ -330,7 +310,10 @@ impl Syncer {
         done
     }
 
-    fn exchange(&self, states_wait: bool) -> Result<Outcome> {
+    fn exchange(&self) -> Result<Outcome> {
+        for (_, live) in &self.files {
+            db::drop_others(live, &self.machine)?;
+        }
         let mut merged: Option<Report> = None;
         for _ in 0..3 {
             if let Err(e) = self.fetch() {
@@ -348,7 +331,7 @@ impl Syncer {
                 self.set_base(r)?;
             }
             let changed = self.differing(remote.as_deref())?;
-            if changed.is_empty() || states_wait && self.only_states(remote.as_deref(), &changed)? {
+            if changed.is_empty() {
                 return Ok(Outcome::Synced { pushed: false, merged });
             }
             if self.held(remote.as_deref())? {
@@ -540,12 +523,12 @@ mod tests {
         let (root, _, a, b) = two("merge");
         a.sql(&time("laptop", 20, 30));
         pushed(a.s.sync().unwrap());
-        b.sql("INSERT INTO agent (id, kind, machine, state, since, opened_at) VALUES ('x', 'claude', 'desktop', 'waiting', 250, 250);");
+        b.sql(&time("desktop", 40, 50));
         let report = pushed(b.s.sync().unwrap()).expect("the laptop's came in");
         assert_eq!(report, Report { applied: 1, clashes: 0 });
         assert_eq!(a.s.sync().unwrap(), Outcome::Synced { pushed: false, merged: Some(Report { applied: 1, clashes: 0 }) });
         for m in [&a, &b] {
-            assert_eq!(m.holds(), ["agent x", "stretch laptop0", "stretch laptop20"], "{}", m.s.machine);
+            assert_eq!(m.holds(), ["stretch desktop40", "stretch laptop0", "stretch laptop20"], "{}", m.s.machine);
         }
         assert!(!a.s.local_changed().unwrap() && !b.s.local_changed().unwrap());
         let _ = std::fs::remove_dir_all(root);
@@ -578,24 +561,36 @@ mod tests {
     }
 
     #[test]
-    fn r_sync_what_agents_do_waits_and_time_does_not() {
-        let (root, _, a, b) = two("states");
-        a.sql("INSERT INTO agent (id, kind, machine, state, since, opened_at) VALUES ('x', 'claude', 'laptop', 'working', 250, 250);");
-        let sent = |m: &Machine, wait| matches!(m.s.sync_but(wait).unwrap(), Outcome::Synced { pushed: true, .. });
-        assert!(sent(&a, true), "a new agent goes out at once");
-        a.sql("UPDATE agent SET state = 'waiting', since = 300;");
-        assert!(!sent(&a, true));
-        a.sql("UPDATE stretch SET seen_at = seen_at + 300;");
-        assert!(sent(&a, true), "that the clock runs goes out, and the state with it");
-        a.sql("UPDATE agent SET state = 'done', since = 400;");
-        assert!(!sent(&a, true));
+    fn r_sync_what_agents_do_stays_on_their_machine() {
+        let (root, remote, a, b) = two("agents");
+        let agent = |id: &str, of: &str| format!("INSERT INTO agent (id, kind, machine, state, since, opened_at) VALUES ('{id}', 'claude', '{of}', 'working', 250, 250);");
+        a.sql(&agent("x", "laptop"));
+        assert_eq!(a.s.sync().unwrap(), Outcome::Synced { pushed: false, merged: None }, "an agent is nothing to send");
+        assert!(!a.s.local_changed().unwrap());
+        // What an older dwa brought in goes, and what it still sends does not come in.
+        a.sql(&agent("old", "desktop"));
+        b.sql(&agent("y", "desktop"));
         b.sql(&time("desktop", 40, 50));
-        assert!(sent(&b, true));
-        assert!(!sent(&a, true), "what came in is no reason to send");
-        assert_eq!(a.holds().len(), 3);
-        assert!(sent(&a, false), "the last one sends all");
+        db::snapshot(&b.db(), &b.s.mirror.join("dwa.db")).unwrap();
+        b.s.git.run(&["add", "-A", "."]).unwrap();
+        b.s.git.run(&["-c", "user.name=x", "-c", "user.email=x@x", "commit", "-q", "-m", "desktop: older"]).unwrap();
+        assert!(b.s.push().unwrap());
+        a.s.sync().unwrap();
+        assert_eq!(a.holds(), ["agent x", "stretch desktop40", "stretch laptop0"]);
+        // The next one that goes out holds none, and takes none from the other.
+        a.sql(&time("laptop", 60, 70));
+        pushed(a.s.sync().unwrap());
+        let blob = a.s.blobs(a.s.remote().unwrap().as_deref()).unwrap()["dwa.db"].clone();
+        let sent = a.s.blob_file(&blob, "sent.db").unwrap();
+        assert_eq!(Connection::open(&sent).unwrap().query_row("SELECT count(*) FROM agent", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
         b.s.sync().unwrap();
+        assert_eq!(b.holds(), ["agent y", "stretch desktop40", "stretch laptop0", "stretch laptop60"]);
         settled(&a, &b);
+        // Taking all of the repo leaves the agents too.
+        let c = machine(&root, &remote, "third");
+        c.sql(&agent("z", "third"));
+        c.s.take_remote("x").unwrap();
+        assert_eq!(c.holds(), ["agent z", "stretch desktop40", "stretch laptop0", "stretch laptop60"]);
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -622,7 +617,8 @@ mod tests {
         std::fs::rename(&remote, &gone).unwrap();
         assert_eq!(a.s.last_sync().unwrap(), Outcome::Synced { pushed: false, merged: None });
         let after = read(&a.s.mirror).unwrap();
-        assert!(after.last && after.went == Went::Well && after.began >= before.began);
+        // Not by when it began: the wall clock may be set back meanwhile.
+        assert!(!before.last && after.last && after.went == Went::Well, "{before:?} {after:?}");
         assert_eq!(after.well_at, before.well_at, "it did not sync");
         a.sql(&time("laptop", 20, 30));
         assert!(matches!(a.s.last_sync().unwrap(), Outcome::Offline(_)), "with something left it does");

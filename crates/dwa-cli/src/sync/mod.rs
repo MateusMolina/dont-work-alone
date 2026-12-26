@@ -149,10 +149,6 @@ fn notes(r: &Report) -> Vec<String> {
 const LOCAL_EVERY: Duration = Duration::from_secs(8);
 /// ...and the repo's this often: at least once a minute, the sync itself included.
 const REMOTE_EVERY: Duration = Duration::from_secs(50);
-/// What the agents do changes all the time: alone it is sent only this long after the last time
-/// something was, so that the repo does not get a commit each minute.
-const STATES_EVERY: Duration = Duration::from_secs(5 * 60);
-
 /// The screen of `q` holds a sync back no longer than this: it may be left open.
 const HOLD: Duration = Duration::from_secs(60);
 
@@ -218,7 +214,6 @@ fn work(loc: &Location, stop: &AtomicBool, said: &Mutex<Option<String>>) {
     let holds = || db::hash_but_moments(&loc.db).ok().flatten();
     let (mut seen, mut held, mut trouble) = (None, None, None);
     let (mut looked, mut synced) = (Instant::now(), None::<SystemTime>);
-    let mut sent = None::<SystemTime>;
     let (mut due, mut held_back) = (false, None::<Instant>);
     while !stop.load(Ordering::Relaxed) {
         // The wall clock, which goes on while the machine sleeps.
@@ -242,13 +237,8 @@ fn work(loc: &Location, stop: &AtomicBool, said: &Mutex<Option<String>>) {
         if due {
             due = false;
             let said_of = |merged: Option<Report>| merged.map(|r| notes(&r)).filter(|n| !n.is_empty()).map(|n| n.join("; "));
-            let (say, failed) = match newer(s.sync_but(sent.is_some_and(|t| t.elapsed().is_ok_and(|e| e < STATES_EVERY)))) {
-                Ok(Outcome::Synced { merged, pushed }) => {
-                    if pushed {
-                        sent = Some(SystemTime::now());
-                    }
-                    (said_of(merged), None)
-                }
+            let (say, failed) = match newer(s.sync()) {
+                Ok(Outcome::Synced { merged, .. }) => (said_of(merged), None),
                 Ok(Outcome::Held { merged }) => (said_of(merged), Some(format!("sync: {HELD}"))),
                 Ok(Outcome::Offline(why)) => (None, Some(format!("sync: {}", in_short(&why)))),
                 Err(e) => (None, Some(format!("sync: {e:#}"))),
@@ -266,7 +256,7 @@ fn work(loc: &Location, stop: &AtomicBool, said: &Mutex<Option<String>>) {
         }
         std::thread::sleep(Duration::from_millis(500));
     }
-    // r-leave: what changed last, such as that the clock stopped or an agent ended, goes out too.
+    // r-leave: what changed last, such as that the clock stopped, goes out too.
     let _ = newer(s.last_sync());
 }
 
