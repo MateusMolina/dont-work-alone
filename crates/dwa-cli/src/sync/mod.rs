@@ -153,6 +153,21 @@ const REMOTE_EVERY: Duration = Duration::from_secs(50);
 /// something was, so that the repo does not get a commit each minute.
 const STATES_EVERY: Duration = Duration::from_secs(5 * 60);
 
+/// The screen of `q` holds a sync back no longer than this: it may be left open.
+const HOLD: Duration = Duration::from_secs(60);
+
+fn hold_file(loc: &Location) -> PathBuf {
+    mirror(loc).join(".git").join("dwa-hold.lock")
+}
+
+/// Until it is dropped `Live` begins no sync but the last one, which sends all there is: the
+/// screen of `q` would show two in a row. None without a sync repository.
+pub fn hold() -> Option<lock::Lock> {
+    let loc = paths::location().ok().filter(enabled)?;
+    // `Live` has it for a moment when it looks whether it is free.
+    (0..10).find_map(|_| lock::try_exclusive(&hold_file(&loc)).or_else(|| { std::thread::sleep(Duration::from_millis(5)); None }))
+}
+
 /// Syncs in a thread of its own until it is dropped, so that nothing waits for it.
 /// What counts (`sidebar::track`) has it.
 pub struct Live {
@@ -204,9 +219,10 @@ fn work(loc: &Location, stop: &AtomicBool, said: &Mutex<Option<String>>) {
     let (mut seen, mut held, mut trouble) = (None, None, None);
     let (mut looked, mut synced) = (Instant::now(), None::<SystemTime>);
     let mut sent = None::<SystemTime>;
+    let (mut due, mut held_back) = (false, None::<Instant>);
     while !stop.load(Ordering::Relaxed) {
         // The wall clock, which goes on while the machine sleeps.
-        let mut due = synced.is_none_or(|t| t.elapsed().map_or(true, |e| e >= REMOTE_EVERY));
+        due |= synced.is_none_or(|t| t.elapsed().map_or(true, |e| e >= REMOTE_EVERY));
         if due || looked.elapsed() >= LOCAL_EVERY {
             looked = Instant::now();
             let now = written();
@@ -217,7 +233,14 @@ fn work(loc: &Location, stop: &AtomicBool, said: &Mutex<Option<String>>) {
                 held = holds;
             }
         }
+        if !due || lock::try_exclusive(&hold_file(loc)).is_some() {
+            held_back = None;
+        } else if held_back.get_or_insert_with(Instant::now).elapsed() < HOLD {
+            std::thread::sleep(Duration::from_millis(500));
+            continue;
+        }
         if due {
+            due = false;
             let said_of = |merged: Option<Report>| merged.map(|r| notes(&r)).filter(|n| !n.is_empty()).map(|n| n.join("; "));
             let (say, failed) = match newer(s.sync_but(sent.is_some_and(|t| t.elapsed().is_ok_and(|e| e < STATES_EVERY)))) {
                 Ok(Outcome::Synced { merged, pushed }) => {

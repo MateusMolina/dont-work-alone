@@ -126,7 +126,7 @@ Each rule has a case with its result, which a test checks.
     [:case] You close an agent after it gave away three pieces of work and judged two: all three stay, one without an outcome, and dwa asks nothing.
 
 [:rule::r-sync]
-    Machines that sync share all of it, over a private git repository, as long as tmux runs, and lose nothing that either added. What could not be sent goes with the next start. Where both changed the same thing, that of the machine that syncs last holds on both. `↕` in the @sidebar, and on the screen of `q`, is grey when the last sync went well, white while one goes on, and yellow when it failed; `?` says when, or why.
+    Machines that sync share all of it, over a private git repository, as long as tmux runs, and lose nothing that either added. What could not be sent goes with the next start. While the screen of `q` is open none begins, for a minute at most: the one after the second `q` sends all, if anything is left. Where both changed the same thing, that of the machine that syncs last holds on both. `↕` in the @sidebar, and on the screen of `q`, is grey when the last sync went well, white while one goes on, and yellow when it failed; `?` says when, or why.
     [:case] The laptop is offline all morning while you work an hour on it, and half an hour on the desktop: once both have synced, the day says 1h30 on both.
     [:case] You quit with the network down: the screen says `not synced: offline`. With an expired login it says what git said. It stays until a key, while after a sync that went well it closes by itself.
 

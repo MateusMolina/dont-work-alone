@@ -38,6 +38,7 @@ struct Bye {
 
 /// `again`: it comes by itself, after the minutes the person asked for.
 pub fn run(again: bool) -> Result<()> {
+    let _hold = crate::sync::hold();
     let svc = programs::open()?;
     let bye = read(&svc)?;
     let mut terminal = ratatui::init();

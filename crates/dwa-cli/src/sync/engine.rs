@@ -302,7 +302,7 @@ impl Syncer {
         self.sync_but(false)
     }
 
-    /// The one that sends what is left.
+    /// The one that sends what is left; without anything left it does not ask the remote.
     pub fn last_sync(&self) -> Result<Outcome> {
         self.run(false, true)
     }
@@ -314,6 +314,10 @@ impl Syncer {
 
     fn run(&self, states_wait: bool, last: bool) -> Result<Outcome> {
         let _op = lock::exclusive(&self.op_lock())?;
+        if last && self.base().is_ok_and(|b| b.is_some()) && self.local_changed().is_ok_and(|changed| !changed) {
+            super::seen::nothing_left(&self.mirror);
+            return Ok(Outcome::Synced { pushed: false, merged: None });
+        }
         let began = super::seen::began(&self.mirror, last);
         let done = self.exchange(states_wait);
         let why = match &done {
@@ -606,6 +610,24 @@ mod tests {
         let badly = read(&a.s.mirror).unwrap();
         assert!(matches!(&badly.went, Went::Badly(why) if why != "offline"), "{badly:?}");
         assert_eq!(badly.well_at, well.well_at, "when it last went well stays");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn r_sync_the_last_one_asks_nothing_when_all_was_sent() {
+        use super::super::seen::{read, Went};
+        let (root, remote, a, _) = two("nothing");
+        let before = read(&a.s.mirror).unwrap();
+        let gone = root.join("gone.git");
+        std::fs::rename(&remote, &gone).unwrap();
+        assert_eq!(a.s.last_sync().unwrap(), Outcome::Synced { pushed: false, merged: None });
+        let after = read(&a.s.mirror).unwrap();
+        assert!(after.last && after.went == Went::Well && after.began >= before.began);
+        assert_eq!(after.well_at, before.well_at, "it did not sync");
+        a.sql(&time("laptop", 20, 30));
+        assert!(matches!(a.s.last_sync().unwrap(), Outcome::Offline(_)), "with something left it does");
+        std::fs::rename(&gone, &remote).unwrap();
+        assert!(matches!(a.s.last_sync().unwrap(), Outcome::Synced { pushed: true, .. }));
         let _ = std::fs::remove_dir_all(root);
     }
 

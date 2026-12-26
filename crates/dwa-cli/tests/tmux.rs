@@ -227,6 +227,34 @@ fn r_quit_leaves_nothing_until_dwa() {
 }
 
 #[test]
+fn r_sync_once_when_quitting() {
+    let Some(s) = Server::new("once") else { return };
+    let remote = s.root.join("remote.git");
+    let remote = remote.to_str().unwrap();
+    assert!(s.command("git").args(["init", "-q", "--bare", "-b", "main", remote]).status().unwrap().success());
+    assert!(s.dwa(&["sync", "init", remote]).status.success());
+    let seen = || std::fs::read_to_string(s.root.join("home/.sync/.git/dwa-seen")).unwrap_or_default();
+    let commits = || String::from_utf8_lossy(&s.command("git").args(["-C", remote, "rev-list", "--count", "main"]).output().unwrap().stdout).trim().parse::<u32>().unwrap_or(0);
+    let screen = || s.run(&s.outer(), &["capture-pane", "-p"]);
+    s.start();
+    s.attach();
+    s.until("the clock runs", || s.runs());
+    // Until the stretch that began was sent.
+    std::thread::sleep(Duration::from_secs(11));
+    s.key("q");
+    s.until("the screen of q", || screen().contains("5 min more"));
+    let (before, sent) = (seen(), commits());
+    assert!(before.contains("well") && sent > 0, "{before}");
+    // A change that would go out within 8 seconds.
+    assert!(s.dwa(&["agent", "waiting", "--id", "b", "--open"]).status.success());
+    std::thread::sleep(Duration::from_secs(11));
+    assert_eq!((seen(), commits()), (before, sent), "none begins while it asks");
+    s.run(&s.outer(), &["send-keys", "q"]);
+    s.until("the last one sent it", || seen().contains("last") && seen().contains("well"));
+    assert_eq!(commits(), sent + 1);
+}
+
+#[test]
 fn r_quit_five_minutes_more_and_who_waits() {
     let Some(s) = Server::new("asks") else { return };
     s.start();

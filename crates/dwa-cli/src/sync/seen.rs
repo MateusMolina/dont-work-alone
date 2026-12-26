@@ -63,6 +63,11 @@ pub fn began(mirror: &Path, last: bool) -> i64 {
     now
 }
 
+/// The last one had nothing to send, and did not sync.
+pub fn nothing_left(mirror: &Path) {
+    write(mirror, &Seen { went: Went::Well, began: millis(), well_at: read(mirror).map_or(0, |s| s.well_at), last: true });
+}
+
 pub fn ended(mirror: &Path, began: i64, last: bool, why: Option<String>) {
     let well_at = if why.is_none() { millis() / 1000 } else { read(mirror).map_or(0, |s| s.well_at) };
     write(mirror, &Seen { went: why.map_or(Went::Well, Went::Badly), began, well_at, last });
