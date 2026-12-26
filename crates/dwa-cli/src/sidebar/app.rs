@@ -152,8 +152,7 @@ impl App {
     }
 
     pub fn key(&mut self, svc: &Svc, code: KeyCode, mods: KeyModifiers) -> Then {
-        // AltGr comes as Ctrl+Alt on Windows: it types characters such as `@` on many layouts.
-        let types = !mods.contains(KeyModifiers::CONTROL) || mods.contains(KeyModifiers::ALT);
+        let types = !mods.contains(KeyModifiers::CONTROL);
         if let Some(answer) = &mut self.ask {
             match code {
                 KeyCode::Esc => self.ask = None,

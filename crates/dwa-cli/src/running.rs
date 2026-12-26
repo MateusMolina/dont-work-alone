@@ -20,9 +20,6 @@ pub enum Place {
 /// Where the program that runs `agent_session_id` is, when Claude Code records one that still
 /// runs. When it runs twice, one that is in a pane.
 pub fn find(agent_session_id: &str) -> Option<Place> {
-    if cfg!(windows) {
-        return None; // it does not tell the terminal of a program
-    }
     let running: Vec<(Recorded, String)> = recorded(&config_dir()?.join("sessions"), agent_session_id)
         .into_iter()
         .filter_map(|r| claude_tty(r.pid).map(|tty| (r, tty)))

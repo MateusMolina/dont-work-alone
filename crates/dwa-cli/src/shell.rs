@@ -329,8 +329,7 @@ fn assigns(w: &Word) -> bool {
 
 /// The name of the program at `path`.
 fn base(path: &str) -> &str {
-    let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
-    name.strip_suffix(".exe").unwrap_or(name)
+    path.rsplit('/').next().unwrap_or(path)
 }
 
 fn joined(words: &[Word]) -> String {

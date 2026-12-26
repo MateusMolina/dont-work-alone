@@ -43,11 +43,7 @@ jobs:
           # the oldest Linux there is a runner for, so that the program runs on newer ones
           - { os: ubuntu-22.04, name: dwa-linux-x86_64 }
           - { os: ubuntu-22.04-arm, name: dwa-linux-aarch64 }
-          - { os: windows-latest, name: dwa-windows-x86_64.exe }
     runs-on: ${{ matrix.os }}
-    defaults:
-      run:
-        shell: bash
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install stable --profile minimal && rustup default stable
@@ -56,7 +52,7 @@ jobs:
           DWA_RELEASE: ${{ needs.version.outputs.tag }}
       - run: |
           mkdir dist
-          cp "target/release/dwa${{ runner.os == 'Windows' && '.exe' || '' }}" "dist/${{ matrix.name }}"
+          cp target/release/dwa "dist/${{ matrix.name }}"
           test "$("dist/${{ matrix.name }}" --version)" = "dwa ${TAG#v}"
         env:
           TAG: ${{ needs.version.outputs.tag }}

@@ -107,7 +107,6 @@ pub fn host_name() -> String {
             .filter(|s| !s.is_empty())
     };
     let name = if cfg!(target_os = "macos") { run("scutil", &["--get", "LocalHostName"]) } else { None }
-        .or_else(|| std::env::var("COMPUTERNAME").ok().filter(|s| !s.is_empty()))
         .or_else(|| run("hostname", &[]))
         .unwrap_or_else(|| "this-machine".into());
     let name = name.split('.').next().unwrap_or(&name).trim();
@@ -284,15 +283,6 @@ pub fn spawn_detached(args: &[&str]) -> Result<()> {
     use std::process::Stdio;
     let mut cmd = std::process::Command::new(update::exe()?);
     cmd.args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        // A hidden console of its own: with none at all (DETACHED_PROCESS), every `git` it runs
-        // would open a console window. Its own process group: Ctrl+C in the terminal spares it.
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
-        cmd.creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP);
-    }
     cmd.spawn()?;
     Ok(())
 }

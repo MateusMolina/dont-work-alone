@@ -35,8 +35,7 @@ pub struct Setup {
 
 /// The folder of the person, where the agents look for it too: by the environment first.
 pub fn home() -> Option<PathBuf> {
-    let var = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
-    mux::env_nonempty(var).map(PathBuf::from).or_else(|| directories::BaseDirs::new().map(|b| b.home_dir().to_path_buf()))
+    mux::env_nonempty("HOME").map(PathBuf::from).or_else(|| directories::BaseDirs::new().map(|b| b.home_dir().to_path_buf()))
 }
 
 fn program() -> Result<String> {
@@ -202,12 +201,10 @@ impl Entries {
     }
 }
 
-/// `program` as a word of the shell agy hands a command to: `sh`, or `cmd.exe` on Windows.
+/// `program` as a word of the shell agy hands a command to.
 fn shell_word(program: &str) -> String {
-    if program.chars().all(|c| c.is_ascii_alphanumeric() || "/\\:._-".contains(c)) {
+    if program.chars().all(|c| c.is_ascii_alphanumeric() || "/:._-".contains(c)) {
         program.to_string()
-    } else if cfg!(windows) {
-        format!("\"{program}\"")
     } else {
         format!("'{}'", program.replace('\'', r"'\''"))
     }
@@ -234,9 +231,8 @@ fn runs_dwa_hook(raw: &RawValue) -> bool {
     }
     let trimmed = cmd.trim_start();
     let first = trimmed.split_whitespace().next().unwrap_or("");
-    let base = first.rsplit(['/', '\\']).next().unwrap_or("");
-    let name = base.strip_suffix(".exe").unwrap_or(base);
-    name == "dwa" && trimmed[first.len()..].trim_start().starts_with("hook")
+    let base = first.rsplit('/').next().unwrap_or("");
+    base == "dwa" && trimmed[first.len()..].trim_start().starts_with("hook")
 }
 
 fn agy_dir() -> Option<PathBuf> {
@@ -314,7 +310,7 @@ fn tmux() -> Result<Connection> {
             held.push((f, text));
         }
     }
-    let there = !cfg!(windows) && (!held.is_empty() || std::process::Command::new(TMUX).arg("-V").output().is_ok_and(|o| o.status.success()));
+    let there = !held.is_empty() || std::process::Command::new(TMUX).arg("-V").output().is_ok_and(|o| o.status.success());
     let of = |now, files| Ok(Connection { kind: TMUX, now, files, note: None });
     if !there {
         return of(Now::NoAgent, Vec::new());
@@ -548,7 +544,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg(not(windows))]
     fn a_path_is_one_word() {
         assert_eq!(shell_word("/usr/bin/dwa"), "/usr/bin/dwa");
         assert_eq!(shell_word("/it's here/dwa"), r"'/it'\''s here/dwa'");

@@ -38,7 +38,7 @@ fn repository() -> &'static str {
 
 /// The name of the program for this platform in a release, such as `dwa-macos-aarch64`.
 fn asset() -> String {
-    format!("dwa-{}-{}{}", std::env::consts::OS, std::env::consts::ARCH, std::env::consts::EXE_SUFFIX)
+    format!("dwa-{}-{}", std::env::consts::OS, std::env::consts::ARCH)
 }
 
 fn numbers(version: &str) -> Option<Vec<u64>> {
@@ -123,36 +123,8 @@ fn update() -> Result<Option<String>> {
     if version_of(&new).as_deref() != Some(version) {
         bail!("the program of the release {tag} does not run here. Nothing was changed");
     }
-    replace(&program, &new)?;
+    std::fs::rename(&new, &program).with_context(|| format!("replacing {}", program.display()))?;
     Ok(Some(version.to_string()))
-}
-
-#[cfg(not(windows))]
-fn replace(program: &Path, new: &Path) -> Result<()> {
-    std::fs::rename(new, program).with_context(|| format!("replacing {}", program.display()))
-}
-
-/// Windows lets a program that runs be renamed, not replaced.
-#[cfg(windows)]
-fn replace(program: &Path, new: &Path) -> Result<()> {
-    let old = program.with_extension(format!("old-{}", std::process::id()));
-    std::fs::rename(program, &old).with_context(|| format!("replacing {}", program.display()))?;
-    if let Err(e) = std::fs::rename(new, program) {
-        let _ = std::fs::rename(&old, program);
-        return Err(e).with_context(|| format!("replacing {}", program.display()));
-    }
-    Ok(())
-}
-
-/// On Windows, removes the programs earlier updates replaced, once they no longer run.
-fn clear_old(program: &Path) {
-    let (Some(dir), Some(stem)) = (program.parent(), program.file_stem()) else { return };
-    let old = format!("{}.old-", stem.to_string_lossy());
-    for f in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-        if f.file_name().to_string_lossy().starts_with(&old) {
-            let _ = std::fs::remove_file(f.path());
-        }
-    }
 }
 
 /// `dwa update`
@@ -174,9 +146,6 @@ pub fn command(background: bool) -> Result<()> {
 
 /// `dwa updated`, which the program an update replaced runs.
 pub fn updated() -> Result<()> {
-    if cfg!(windows) {
-        clear_old(&exe()?);
-    }
     if sidebar::watched() {
         notice::add(&format!("dwa is now {VERSION}"));
     }

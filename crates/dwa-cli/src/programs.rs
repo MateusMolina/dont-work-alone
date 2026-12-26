@@ -83,7 +83,7 @@ mod tests {
         let of = |cmd: &[&str]| args_of(&cmd.iter().map(OsString::from).collect::<Vec<_>>(), "agy");
         assert_eq!(of(&["agy", "-p", "hi"]).unwrap(), ["-p", "hi"]);
         assert_eq!(of(&["/bin/sh", "/x/agy", "-i"]).unwrap(), ["-i"]);
-        assert_eq!(of(&["/x/agy.exe"]).unwrap(), Vec::<String>::new());
+        assert_eq!(of(&["/x/agy"]).unwrap(), Vec::<String>::new());
         assert_eq!(of(&["vim", "notes", "agy"]), None);
         assert_eq!(of(&[]), None);
     }

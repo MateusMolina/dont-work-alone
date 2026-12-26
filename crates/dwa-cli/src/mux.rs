@@ -1,4 +1,4 @@
-//! The terminal multiplexer (`tmux` / `psmux`) and agent command templates.
+//! The terminal multiplexer (`tmux`) and agent command templates.
 
 use anyhow::{bail, Context, Result};
 use std::process::{Command, Stdio};
@@ -11,8 +11,7 @@ pub const MARK: &str = "@dwa-agent-session";
 /// The multiplexer session dwa opens windows in when it runs in none.
 pub const DEFAULT_SESSION: &str = "dwa";
 
-/// A window of the terminal multiplexer, addressed by session name and window index so it
-/// stays unique even on multiplexers (such as psmux) whose ids are per-session.
+/// A window of the terminal multiplexer, addressed by session name and window index.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Window {
     pub session: String,
@@ -71,7 +70,7 @@ pub fn tmux(args: &[&str]) -> Result<String> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .context("running `tmux` (is tmux or psmux installed and on PATH?)")?;
+        .context("running `tmux` (is tmux installed and on PATH?)")?;
     let (send, answer) = mpsc::channel();
     std::thread::spawn(move || send.send(child.wait_with_output()));
     let Ok(out) = answer.recv_timeout(Duration::from_millis(limit)) else {
@@ -202,7 +201,7 @@ pub const RUN_AGENT: &str = "run-agent";
 
 /// The one command line a new window runs for `cmd`: `dwa run-agent <hex>`, the hex encoding
 /// `cmd` as a JSON array. A multiplexer may join a window's command into one line and hand it to
-/// a shell, and which shell (sh, bash, PowerShell) depends on the multiplexer and on who called
+/// a shell, and which shell (sh, bash, fish) depends on the multiplexer and on who called
 /// dwa, so `cmd` itself is never put on that line: the line holds only characters no shell
 /// interprets, and `run_agent` starts `cmd` with its arguments exactly as `fill` made them
 pub fn window_command(cmd: &[String]) -> String {
@@ -211,12 +210,11 @@ pub fn window_command(cmd: &[String]) -> String {
     format!("{} {RUN_AGENT} {hex}", self_command())
 }
 
-/// How the window names this executable: its path with forward slashes, which every shell
-/// takes as it is, or `dwa` from `PATH` when the path holds a space or cannot be read.
+/// How the window names this executable: its path, or `dwa` from `PATH` when the path holds a space or cannot be read.
 fn self_command() -> String {
     crate::update::exe()
         .ok()
-        .and_then(|p| p.to_str().map(|s| s.replace('\\', "/")))
+        .and_then(|p| p.to_str().map(str::to_string))
         .filter(|s| !s.contains(' ') && !s.contains(['\'', '"', '$', '`', '(', ')', '&', ';', '#']))
         .unwrap_or_else(|| "dwa".to_string())
 }
