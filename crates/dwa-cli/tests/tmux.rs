@@ -60,8 +60,12 @@ impl Server {
         format!("{}-outer", self.name)
     }
 
+    /// A server that was just ended refuses it until it is gone.
     fn start(&self) {
-        self.tmux(&["new-session", "-d", "-s", "work", "-x", "160", "-y", "40"]);
+        let mut new = self.command("tmux");
+        new.args(["-L", &self.name, "-f"]).arg(self.root.join("tmux.conf")).args(["new-session", "-d", "-s", "work", "-x", "160", "-y", "40"]);
+        let new = std::cell::RefCell::new(new);
+        self.until("tmux starts", || new.borrow_mut().output().is_ok_and(|o| o.status.success()));
     }
 
     /// A terminal that shows it.
