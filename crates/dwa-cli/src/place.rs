@@ -16,17 +16,8 @@ fn git(dir: &Path, args: &[&str]) -> Option<String> {
     (!s.is_empty()).then_some(s)
 }
 
-/// Strips Windows' `\\?\` verbatim prefix from a normal drive path returned by `canonicalize`,
-/// so paths match `current_dir()` and what people and scripts write.
-fn clean(p: PathBuf) -> String {
-    let s = p.to_string_lossy().into_owned();
-    #[cfg(windows)]
-    if let Some(rest) = s.strip_prefix(r"\\?\") {
-        if !rest.starts_with(r"UNC\") {
-            return rest.to_string();
-        }
-    }
-    s
+fn text(p: PathBuf) -> String {
+    p.to_string_lossy().into_owned()
 }
 
 /// An existing folder as an absolute path, resolved relative to the working directory.
@@ -50,7 +41,7 @@ pub fn cwd() -> Result<PathBuf> {
 }
 
 pub fn cwd_string() -> Result<String> {
-    Ok(clean(cwd()?))
+    Ok(text(cwd()?))
 }
 
 /// The name of the innermost git repository holding `dir`: named after its remote `origin`, or
@@ -63,7 +54,7 @@ pub fn repository_of(dir: &Path) -> Option<String> {
     }
     let common = git(root, &["rev-parse", "--path-format=absolute", "--git-common-dir"])?;
     let main = Path::new(&common);
-    Some(clean(if main.ends_with(".git") { main.parent()? } else { main }.to_path_buf()))
+    Some(text(if main.ends_with(".git") { main.parent()? } else { main }.to_path_buf()))
 }
 
 /// The git branch checked out in `dir`, or `None` outside a git repository or on detached HEAD.
@@ -132,7 +123,7 @@ fn opening(folder: Option<String>) -> Result<Opening> {
         Some(f) => existing_folder(&f)?,
         None => cwd()?,
     };
-    Ok(Opening { repository: repository_of(&path), branch: branch_of(&path), folder: Some(clean(path)), machine: crate::sync::machine() })
+    Ok(Opening { repository: repository_of(&path), branch: branch_of(&path), folder: Some(text(path)), machine: crate::sync::machine() })
 }
 
 /// The same, when the agent `id` opens with its report: dwa does not know it, or as closed.
@@ -144,7 +135,7 @@ pub fn opening_of(svc: &Svc, id: &str, folder: Option<String>) -> Result<Option<
 /// What the time in a window belongs to whose folder is `folder`.
 pub fn home(folder: &str) -> Home {
     let path = existing_folder(folder).unwrap_or_else(|_| folder.into());
-    Home::of(repository_of(&path), Some(clean(path)))
+    Home::of(repository_of(&path), Some(text(path)))
 }
 
 #[cfg(test)]
@@ -161,7 +152,6 @@ mod tests {
         assert!(existing_folder(&root.join("nope").to_string_lossy()).is_err());
         let resolved = existing_folder(&sub.to_string_lossy()).unwrap();
         assert!(resolved.is_absolute());
-        assert!(!clean(resolved).starts_with(r"\\?\"));
         let _ = std::fs::remove_dir_all(&root);
     }
 

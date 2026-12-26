@@ -1,6 +1,5 @@
 //! What dwa does to a real tmux: each test has a server of its own, and a second one whose window
 //! is the terminal that shows it. Where there is no tmux they say so and pass.
-#![cfg(unix)]
 
 use serde_json::Value;
 use std::path::PathBuf;

@@ -9,8 +9,8 @@ that a test checks, and what you cannot see.
 ## Install
 
 With the program [`gh`](https://cli.github.com), logged in (`gh auth login`), take the program for your
-machine from the latest release: `dwa-macos-aarch64`, `dwa-macos-x86_64`, `dwa-linux-x86_64`,
-`dwa-linux-aarch64` or `dwa-windows-x86_64.exe`. Put it in a folder of your PATH that you can write to:
+machine from the latest release: `dwa-macos-aarch64`, `dwa-macos-x86_64`, `dwa-linux-x86_64` or
+`dwa-linux-aarch64`. Put it in a folder of your PATH that you can write to:
 
 ```sh
 gh release download --repo MateusMolina/dont-work-alone --pattern dwa-macos-aarch64 --output ~/.local/bin/dwa
@@ -18,12 +18,7 @@ chmod +x ~/.local/bin/dwa
 dwa setup              # connects Claude Code and agy to it, and starts it with tmux (below)
 ```
 
-On Windows, in PowerShell:
-
-```powershell
-gh release download --repo MateusMolina/dont-work-alone --pattern dwa-windows-x86_64.exe --output "$HOME\bin\dwa.exe"
-dwa setup
-```
+On Windows, use it in WSL: dwa does not run on Windows itself. It needs a tmux newer than 3.2.
 
 From then on it updates itself (see Updates). A new version in `Cargo.toml` on `main` makes a release
 ([`release.yml`](.github/workflows/release.yml)).

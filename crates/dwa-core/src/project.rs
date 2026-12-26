@@ -3,13 +3,13 @@
 /// The name of the repository with that remote URL: its last two path segments joined by `/`, without a
 /// `.git` suffix, for HTTPS, SSH and `host:path` URLs alike. `None` when it has no path.
 pub fn name_from_url(url: &str) -> Option<String> {
-    let url = url.trim().replace('\\', "/");
+    let url = url.trim().to_string();
     let path = if let Some((_, rest)) = url.split_once("://") {
         // scheme://[user@]host[:port]/path
         rest.split_once('/').map(|(_, p)| p.to_string()).unwrap_or_default()
-    } else if let Some((host, rest)) = url.split_once(':') {
-        // [user@]host:path, but not a Windows drive (C:/...)
-        if host.len() == 1 { url.clone() } else { rest.to_string() }
+    } else if let Some((_, rest)) = url.split_once(':') {
+        // [user@]host:path
+        rest.to_string()
     } else {
         url.clone()
     };
@@ -39,7 +39,6 @@ mod tests {
         assert_eq!(n("git@github.com:alice/notes.git").as_deref(), Some("alice/notes"));
         assert_eq!(n("git@host:notes.git").as_deref(), Some("notes"));
         assert_eq!(n("/srv/git/group/notes.git").as_deref(), Some("group/notes"));
-        assert_eq!(n(r"C:\repos\group\notes").as_deref(), Some("group/notes"));
         assert_eq!(n("https://host"), None);
     }
 }

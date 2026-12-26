@@ -80,10 +80,9 @@ impl Machine {
         std::fs::read_to_string(self.root.join(path)).ok()
     }
 
-    /// A program on the PATH, where there are scripts.
+    /// A program on the PATH.
     fn script(&self, name: &str, body: &str) -> PathBuf {
         let p = self.file(&format!("bin/{name}"), &format!("#!/bin/sh\n{body}\n"));
-        #[cfg(unix)]
         std::fs::set_permissions(&p, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
         p
     }
@@ -114,7 +113,7 @@ impl Machine {
         // One that reads nothing may have ended before.
         let _ = child.stdin.take().unwrap().write_all(stdin.as_bytes());
         let o = child.wait_with_output().unwrap();
-        let text = |b: Vec<u8>| String::from_utf8(b).unwrap().replace("\r\n", "\n");
+        let text = |b: Vec<u8>| String::from_utf8(b).unwrap();
         Said { ok: o.status.success(), out: text(o.stdout), err: text(o.stderr) }
     }
 
@@ -290,13 +289,11 @@ fn a_hook_fails_in_silence_and_leaves_agents_of_programs_alone() {
 
 /// Within agy: `h <event> <conversation> [<fully idle>]` and `t <conversation> <state> <pending>`
 /// run its hook and its title command as agy does.
-#[cfg(unix)]
 const AGY: &str = r#"h() { printf '{"conversationId":"%s","rootConversationId":"%s","fullyIdle":%s}' "$2" "${ROOT:-$2}" "${3:-false}" | "$DWA" hook --agent agy "$1"; }
 t() { printf '{"conversation_id":"%s","agent_state":"%s","tool_confirmation_pending":%s}' "$1" "$2" "$3" | "$DWA" hook --agent agy title; }
 s() { "$DWA" status --json | grep -o '"state":"[a-z]*"'; }
 eval "$DO""#;
 
-#[cfg(unix)]
 #[test]
 fn agy_says_less_and_is_understood() {
     let m = Machine::new("agy");
@@ -471,7 +468,6 @@ fn an_agent_that_goes_on_counts_only_what_it_adds() {
     assert_eq!((of(0, &m), of(1, &m)), ((json!(1), json!(500), json!(10)), (json!(1), json!(750), json!(3))));
 }
 
-#[cfg(unix)]
 #[test]
 fn r_route_by_what_is_left_and_what_agy_offers() {
     let mut m = Machine::new("quota");
@@ -499,7 +495,6 @@ fn r_route_by_what_is_left_and_what_agy_offers() {
 
 // ------------------------------------------------------------------ setup and updates
 
-#[cfg(unix)]
 #[test]
 fn setup_connects_the_agents_that_are_there_and_leaves_the_rest() {
     let m = Machine::new("setup");
@@ -548,7 +543,6 @@ fn setup_connects_the_agents_that_are_there_and_leaves_the_rest() {
     assert_eq!(m.text(agy).as_deref(), Some("{ // mine\n}"));
 }
 
-#[cfg(unix)]
 #[test]
 fn an_update_replaces_the_program_only_by_a_right_one() {
     let m = Machine::new("update");

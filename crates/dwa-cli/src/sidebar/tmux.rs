@@ -91,12 +91,6 @@ pub fn renewed() -> String {
     dir().ok().and_then(|d| std::fs::read_to_string(d.join("renewed")).ok()).unwrap_or_default()
 }
 
-/// Starts the sidebar anew in its pane `me`, ending this process.
-#[cfg(not(unix))]
-pub fn respawn(me: &str) -> Result<()> {
-    tmux(&["respawn-pane", "-k", "-t", me, &command("run")]).map(|_| ())
-}
-
 /// Tells every pane of the sidebar to look at tmux again.
 pub fn nudge() {
     if let Ok(d) = dir() {
@@ -319,7 +313,7 @@ pub fn server() -> String {
 /// Whether that process runs.
 pub fn server_lives() -> bool {
     let pid = server();
-    cfg!(unix) && !pid.is_empty() && std::process::Command::new("ps").args(["-o", "pid=", "-p", &pid]).output().is_ok_and(|o| o.status.success())
+    !pid.is_empty() && std::process::Command::new("ps").args(["-o", "pid=", "-p", &pid]).output().is_ok_and(|o| o.status.success())
 }
 
 /// Quits on this tmux server: leaves nothing of it there but that it is off, until `dwa` or a new

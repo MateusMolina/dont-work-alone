@@ -142,4 +142,4 @@ Each rule has a case with its result, which a test checks.
 - **Known to git only since the last fetch:** what `↓` counts. dwa does not fetch. Changed files that are not committed are not shown.
 - **Off by a little:** a `cd`, a commit or a moved window shows after about 4 seconds; another machine, after about a minute, and what an agent does there, such as that it waits, after about 6.
 - **Not tried yet:** a real sleep of the machine, shutting it down with tmux open, a real ssh, `x` on a real Claude Code or agy.
-- **Only on macOS:** noticing that you are away, other than by sleep. In psmux on Windows the sidebar draws nothing.
+- **Only on macOS:** noticing that you are away, other than by sleep.

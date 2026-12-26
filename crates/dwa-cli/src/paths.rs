@@ -105,8 +105,8 @@ pub fn location() -> Result<Location> {
     Ok(resolve(None, configured, default_dir()?))
 }
 
-// The config file: `key = value` lines, `#` comments. Values are taken literally (no escapes),
-// so Windows paths need no quoting; surrounding quotes are dropped.
+// The config file: `key = value` lines, `#` comments. Values are taken literally (no escapes);
+// surrounding quotes are dropped.
 
 fn parse_line(line: &str) -> Option<(&str, &str)> {
     let line = line.trim();

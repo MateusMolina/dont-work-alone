@@ -149,14 +149,9 @@ pub fn renew() -> Result<()> {
 /// Runs the program that is now in the place of this one, in the same pane; returns when it
 /// cannot.
 fn replace_myself() {
-    #[cfg(unix)]
     if let Ok(exe) = update::exe() {
         use std::os::unix::process::CommandExt;
         let _ = std::process::Command::new(exe).args(["sidebar", "run"]).exec();
-    }
-    #[cfg(not(unix))]
-    if tmux::respawn(&me()).is_ok() {
-        std::thread::sleep(SLOW);
     }
 }
 
