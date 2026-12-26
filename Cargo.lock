@@ -367,7 +367,7 @@ dependencies = [
 
 [[package]]
 name = "dwa-cli"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "chrono",
@@ -387,7 +387,7 @@ dependencies = [
 
 [[package]]
 name = "dwa-core"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "chrono",
  "serde",
@@ -397,7 +397,7 @@ dependencies = [
 
 [[package]]
 name = "dwa-store"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "dwa-core",
  "rusqlite",
