@@ -76,8 +76,47 @@ impl Server {
         self.until("a terminal shows it", || !self.tmux(&["list-clients"]).is_empty());
     }
 
+    /// A second terminal, that shows the session `session`.
+    fn attach_to(&self, session: &str) {
+        std::fs::write(self.root.join("none"), "").unwrap();
+        let show = format!("env -u TMUX tmux -L {} attach -t {session}", self.name);
+        self.run(&format!("{}2", self.outer()), &["new-session", "-d", "-x", "160", "-y", "40", &show]);
+        self.until("a second terminal shows it", || self.tmux(&["list-clients"]).lines().count() == 2);
+    }
+
+    /// Two terminals that show the windows 0 and 1 of two grouped sessions, with a third window:
+    /// their names, and the ids of the windows.
+    fn two(&self) -> (Vec<String>, Vec<String>) {
+        self.start();
+        self.tmux(&["new-window", "-d", "-t", "work"]);
+        self.tmux(&["new-window", "-d", "-t", "work"]);
+        self.attach();
+        self.tmux(&["new-session", "-d", "-t", "work", "-s", "other"]);
+        self.until("a sidebar in each window", || self.sidebar().len() == 6);
+        self.attach_to("other");
+        self.tmux(&["select-window", "-t", "other:1"]);
+        let clients = self.tmux(&["list-clients", "-F", "#{client_session} #{client_name}"]);
+        let name = |session: &str| clients.lines().find_map(|l| l.strip_prefix(session)?.strip_prefix(' ')).unwrap().to_string();
+        let windows = self.tmux(&["list-windows", "-t", "work", "-F", "#{window_id}"]);
+        (vec![name("work"), name("other")], windows.lines().map(str::to_string).collect())
+    }
+
+    /// The session and the window each terminal shows.
+    fn shown(&self, clients: &[String]) -> Vec<String> {
+        let all = self.tmux(&["list-clients", "-F", "#{client_name} #{client_session} #{window_id}"]);
+        clients.iter().filter_map(|c| all.lines().find_map(|l| l.strip_prefix(c.as_str())?.strip_prefix(' '))).map(str::to_string).collect()
+    }
+
+    /// A key typed in the terminal `n`, which counts as used then, a second apart.
+    fn used(&self, n: usize) {
+        let outer = if n == 0 { self.outer() } else { format!("{}2", self.outer()) };
+        self.run(&outer, &["send-keys", "C-l"]);
+        std::thread::sleep(Duration::from_secs(2));
+    }
+
     fn detach(&self) {
         self.run(&self.outer(), &["kill-server"]);
+        self.run(&format!("{}2", self.outer()), &["kill-server"]);
     }
 
     /// The widths of the panes of the sidebar.
@@ -346,4 +385,55 @@ fn r_one_clock_none_in_a_tmux_reached_over_ssh() {
     let said = s.inside(&[]);
     assert!(!said.status.success() && String::from_utf8_lossy(&said.stderr).contains("over ssh"));
     assert!(s.sidebar().is_empty());
+}
+
+/// Of two terminals, the one used last is `last`; the other one is where it is done.
+fn only_the_terminal_of_the_choice_changes(name: &str, last: usize, go: bool) {
+    let Some(s) = Server::new(name) else { return };
+    let (clients, windows) = s.two();
+    let (chosen, target) = (1 - last, &windows[2]);
+    let before = s.shown(&clients);
+    assert_eq!(before, [format!("work {}", windows[0]), format!("other {}", windows[1])]);
+    s.used(chosen);
+    s.used(last);
+    let panes = |window: &str, flag: &str| {
+        let all = s.tmux(&["list-panes", "-t", window, "-F", "#{@dwa-sidebar-pane} #{pane_id}"]);
+        all.lines().find_map(|l| l.strip_prefix(flag)).unwrap().to_string()
+    };
+    if go {
+        // An agent in the third window, that dwa runs `go` for from the window of the terminal.
+        let (here, agent) = (panes(&windows[chosen], " "), panes(target, " "));
+        let at = s.tmux(&["display-message", "-p", "-t", "work", "#{socket_path},#{pid},0"]);
+        let dwa = |pane: &str, args: &[&str]| s.command(DWA).env("TMUX", &at).env("TMUX_PANE", pane).args(args).output().unwrap();
+        assert!(dwa(&agent, &["agent", "waiting", "--id", "a", "--open"]).status.success());
+        assert!(dwa(&here, &["go", "a"]).status.success());
+        assert_eq!(s.tmux(&["display-message", "-p", "-t", target, "#{pane_id}"]), agent, "the pane of the agent is the active one");
+    } else {
+        let sidebar = panes(&windows[chosen], "1 ");
+        // The person is at the sidebar, and chooses from the top, whatever line it began at.
+        s.tmux(&["select-pane", "-t", &sidebar]);
+        std::thread::sleep(Duration::from_secs(1));
+        for key in ["Up", "Up", "Up", "Down", "Down"] {
+            s.tmux(&["send-keys", "-t", &sidebar, key]);
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        s.tmux(&["send-keys", "-t", &sidebar, "Enter"]);
+    }
+    let mut now = before.clone();
+    now[chosen] = format!("{} {target}", ["work", "other"][chosen]);
+    s.until("the terminal of the choice changes", || s.shown(&clients)[chosen] == now[chosen]);
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!(s.shown(&clients), now, "and the other one does not");
+}
+
+#[test]
+fn r_windows_a_window_chosen_in_one_terminal_changes_only_it_whichever_was_used_last() {
+    only_the_terminal_of_the_choice_changes("choose0", 0, false);
+    only_the_terminal_of_the_choice_changes("choose1", 1, false);
+}
+
+#[test]
+fn r_windows_going_to_an_agent_changes_only_the_terminal_that_asks_whichever_was_used_last() {
+    only_the_terminal_of_the_choice_changes("go0", 0, true);
+    only_the_terminal_of_the_choice_changes("go1", 1, true);
 }
