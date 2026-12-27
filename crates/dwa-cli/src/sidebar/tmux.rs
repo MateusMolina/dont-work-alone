@@ -11,11 +11,11 @@
 
 use super::layout;
 use super::view::Window;
-use crate::mux::{env_nonempty, self_command_path, tmux, MARK};
+pub use crate::mux::Client;
+use crate::mux::{client, env_nonempty, self_command_path, tmux, CLIENTS, MARK};
 use crate::sync::lock::{self, Lock};
 use anyhow::{Context, Result};
 use dwa_core::model::Home;
-use dwa_core::time::Ts;
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 
@@ -159,6 +159,9 @@ fn agent_among(ps: &str, kind: &str) -> Option<String> {
 
 /// Goes to a window of this tmux session.
 pub fn select(window: &str) -> Result<()> {
+    if crate::mux::switch(window)? {
+        return Ok(());
+    }
     tmux(&["select-window", "-t", window]).map(|_| ())
 }
 
@@ -545,20 +548,6 @@ pub struct Snapshot {
     pub server: String,
 }
 
-/// A terminal that shows a tmux session.
-#[derive(Clone, Debug, Default)]
-pub struct Client {
-    /// The window it shows.
-    pub window: String,
-    pub name: String,
-    /// When something was last done in it, and whether it has the focus of the desktop, where
-    /// the terminal tells.
-    pub active: Ts,
-    pub focused: bool,
-    /// Whether it came over ssh: the person sits at another machine (r-one-clock).
-    pub ssh: bool,
-}
-
 impl Snapshot {
     pub fn pane(&self, id: &str) -> Option<&Pane> {
         self.panes.iter().find(|p| p.id == id)
@@ -623,7 +612,7 @@ pub fn snapshot() -> Result<Snapshot> {
         "#{{pane_id}}\t#{{window_id}}\t#{{session_name}}:#{{window_index}}\t#{{window_active}}\t#{{?pane_active,active,#{{?pane_last,last,}}}}\t#{{session_attached}}\t#{{{PANE}}}\t#{{window_zoomed_flag}}\t#{{{MARK}}}\t#{{{ICON}}}\t#{{?automatic-rename,#{{pane_current_command}},#{{window_name}}}}\t#{{pane_current_path}}\t#{{?#{{==:#{{pane_title}},#{{host}}}},,#{{pane_title}}}}"
     );
     let key = format!("prefix #{{?{BOUND},#{{prefix}},}}");
-    let out = tmux(&["show-options", "-sqv", STATE, ";", "display-message", "-p", &key, ";", "display-message", "-p", "server #{pid}", ";", "list-panes", "-a", "-F", &format, ";", "list-clients", "-F", "client #{client_control_mode} #{window_id} #{client_activity} #{?#{m:*focused*,#{client_flags}},1,0} #{?SSH_CONNECTION,1,0} #{client_name}"])?;
+    let out = tmux(&["show-options", "-sqv", STATE, ";", "display-message", "-p", &key, ";", "display-message", "-p", "server #{pid}", ";", "list-panes", "-a", "-F", &format, ";", "list-clients", "-F", CLIENTS])?;
     let mut s = parse_snapshot(&out);
     // Its own conversation, gone on in the background, is still that of the pane (r-focus).
     if s.panes.iter().any(|p| !p.mark.is_empty()) {
@@ -649,10 +638,7 @@ fn parse_snapshot(out: &str) -> Snapshot {
             if let Some(pid) = line.strip_prefix("server ") {
                 s.server = pid.trim().to_string();
             }
-            let client: Vec<&str> = line.strip_prefix("client 0 ").unwrap_or_default().splitn(5, ' ').collect();
-            if let [window, active, focused, ssh, name] = client[..] {
-                s.clients.push(Client { window: window.into(), active: active.parse().unwrap_or(0), focused: focused == "1", ssh: ssh == "1", name: name.into() });
-            }
+            s.clients.extend(client(line));
             continue;
         };
         let attached = !matches!(clients, "" | "0");
@@ -877,7 +863,7 @@ mod tests {
         let row = |id: &str, window: &str, number: &str, current: u8, clients: u8, sidebar: &str| {
             format!("{id}\t{window}\t{number}\t{current}\tactive\t{clients}\t{sidebar}\t0\tm-{id}\t\tn-{id}\t/x\ta\ttitle")
         };
-        let s = parse_snapshot(&["shown".into(), "prefix C-b".into(), row("%1", "@1", "a:4", 1, 0, ""), row("%1", "@1", "b:7", 0, 1, ""), row("%2", "@2", "b:2", 1, 1, "1"), row("%3", "@3", "c:0", 1, 0, ""), "client 0 @1 17 1 0 /dev/ttys1".into(), "client 1 @2 18 0 0 /dev/ttys2".into()].join("\n"));
+        let s = parse_snapshot(&["shown".into(), "prefix C-b".into(), row("%1", "@1", "a:4", 1, 0, ""), row("%1", "@1", "b:7", 0, 1, ""), row("%2", "@2", "b:2", 1, 1, "1"), row("%3", "@3", "c:0", 1, 0, ""), "client 0 @1 17 1 0 /dev/ttys1 a b".into(), "client 1 @2 18 0 0 /dev/ttys2 b".into()].join("\n"));
         assert_eq!(s.prefix, "C-b");
         assert!(s.shown && s.alone("%2") && !s.alone("%1"));
         let p = s.pane("%1").unwrap();

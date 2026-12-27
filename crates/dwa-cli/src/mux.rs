@@ -1,6 +1,7 @@
 //! The terminal multiplexer (`tmux`) and agent command templates.
 
 use anyhow::{bail, Context, Result};
+use dwa_core::time::Ts;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
@@ -276,10 +277,56 @@ fn hold(what: &str) {
     let _ = std::io::stdin().read_line(&mut String::new());
 }
 
+/// What `list-clients` says of a terminal, for `client`.
+pub const CLIENTS: &str = "client #{client_control_mode} #{window_id} #{client_activity} #{?#{m:*focused*,#{client_flags}},1,0} #{?SSH_CONNECTION,1,0} #{client_name} #{client_session}";
+
+/// A terminal that shows a tmux session.
+#[derive(Clone, Debug, Default)]
+pub struct Client {
+    /// The window it shows.
+    pub window: String,
+    pub name: String,
+    /// When something was last done in it, and whether it has the focus of the desktop, where
+    /// the terminal tells.
+    pub active: Ts,
+    pub focused: bool,
+    /// Whether it came over ssh: the person sits at another machine (r-one-clock).
+    pub ssh: bool,
+    pub session: String,
+}
+
+/// A line of `list-clients` in the format of `CLIENTS`, but not of a control client.
+pub fn client(line: &str) -> Option<Client> {
+    let f: Vec<&str> = line.strip_prefix("client 0 ")?.splitn(6, ' ').collect();
+    let [window, active, focused, ssh, name, session] = f[..] else { return None };
+    Some(Client { window: window.into(), active: active.parse().unwrap_or(0), focused: focused == "1", ssh: ssh == "1", name: name.into(), session: session.into() })
+}
+
+/// Goes to the window `window` (its id) in the terminal that shows the window of the pane dwa
+/// runs in, the one used last if several do, in its own session if the window is in it: no
+/// other terminal changes. False, with nothing done, when no terminal is known to show it.
+pub fn switch(window: &str) -> Result<bool> {
+    let Some(pane) = env_nonempty("TMUX_PANE") else { return Ok(false) };
+    let here = tmux(&["display-message", "-p", "-t", &pane, "#{window_id}"])?;
+    let clients = tmux(&["list-clients", "-F", CLIENTS])?;
+    let Some(c) = clients.lines().filter_map(client).filter(|c| c.window == here).max_by_key(|c| (c.active, c.focused)) else {
+        return Ok(false);
+    };
+    let all = tmux(&["list-windows", "-a", "-F", "#{window_id}\t#{session_name}"])?;
+    let sessions: Vec<&str> = all.lines().filter_map(|l| l.split_once('\t')).filter(|(w, _)| *w == window).map(|(_, s)| s).collect();
+    let Some(session) = sessions.iter().find(|s| **s == c.session).or(sessions.first()) else { bail!("no window {window}") };
+    tmux(&["switch-client", "-c", &c.name, "-t", &format!("={session}:{window}")])?;
+    Ok(true)
+}
+
 /// Shows `win` in the terminal multiplexer: selects it in its session, with the agent's pane
 /// active, not the sidebar beside it, and when running inside a client (`TMUX` set) switches
-/// the client to its session.
+/// the client to its session, the one of the terminal this runs in when the window is in it.
 pub fn show(win: &Window) -> Result<()> {
+    let id = tmux(&["display-message", "-p", "-t", &win.window_target(), "#{window_id}"])?;
+    if switch(&id)? {
+        return tmux(&["select-pane", "-t", &format!("{id}.{}", win.pane)]).map(|_| ());
+    }
     tmux(&["select-window", "-t", &win.window_target()])?;
     tmux(&["select-pane", "-t", &win.pane_target()])?;
     if env_nonempty("TMUX").is_some() {

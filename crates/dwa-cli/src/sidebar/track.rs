@@ -574,7 +574,7 @@ mod tests {
     #[test]
     fn r_break_end_another_window_of_the_desktop_is_no_key() {
         let mut k = Keys::default();
-        let mut at = |active, focused| k.typed(&[Client { window: "@1".into(), name: "/dev/ttys1".into(), active, focused, ssh: false }]);
+        let mut at = |active, focused| k.typed(&[Client { window: "@1".into(), name: "/dev/ttys1".into(), active, focused, ssh: false, session: String::new() }]);
         assert_eq!((at(10, true), at(20, true)), (10, 20));
         assert_eq!((at(30, false), at(30, false), at(40, true)), (20, 20, 20), "away to the browser, and back");
         assert_eq!(at(41, true), 41);
