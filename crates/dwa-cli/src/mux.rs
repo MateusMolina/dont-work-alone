@@ -302,16 +302,19 @@ pub fn client(line: &str) -> Option<Client> {
     Some(Client { window: window.into(), active: active.parse().unwrap_or(0), focused: focused == "1", ssh: ssh == "1", name: name.into(), session: session.into() })
 }
 
-/// Goes to the window `window` (its id) in the terminal that shows the window of the pane dwa
-/// runs in, the one used last if several do, in its own session if the window is in it: no
-/// other terminal changes. False, with nothing done, when no terminal is known to show it.
-pub fn switch(window: &str) -> Result<bool> {
-    let Some(pane) = env_nonempty("TMUX_PANE") else { return Ok(false) };
+/// The terminal that shows the window of the pane dwa runs in, the one used last if several do.
+pub fn here() -> Result<Option<Client>> {
+    let Some(pane) = env_nonempty("TMUX_PANE") else { return Ok(None) };
     let here = tmux(&["display-message", "-p", "-t", &pane, "#{window_id}"])?;
     let clients = tmux(&["list-clients", "-F", CLIENTS])?;
-    let Some(c) = clients.lines().filter_map(client).filter(|c| c.window == here).max_by_key(|c| (c.active, c.focused)) else {
-        return Ok(false);
-    };
+    Ok(clients.lines().filter_map(client).filter(|c| c.window == here).max_by_key(|c| (c.active, c.focused)))
+}
+
+/// Goes to the window `window` (its id) in the terminal dwa runs in, in its own session if the
+/// window is in it: no other terminal changes. False, with nothing done, when no terminal is
+/// known to show it.
+pub fn switch(window: &str) -> Result<bool> {
+    let Some(c) = here()? else { return Ok(false) };
     let all = tmux(&["list-windows", "-a", "-F", "#{window_id}\t#{session_name}"])?;
     let sessions: Vec<&str> = all.lines().filter_map(|l| l.split_once('\t')).filter(|(w, _)| *w == window).map(|(_, s)| s).collect();
     let Some(session) = sessions.iter().find(|s| **s == c.session).or(sessions.first()) else { bail!("no window {window}") };

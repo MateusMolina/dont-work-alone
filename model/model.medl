@@ -91,6 +91,10 @@ Each rule has a case with its result, which a test checks.
     `a` in the @sidebar makes it thin, and wide again; it stays so when tmux starts anew. In a @window of less than 100 columns it is always thin. Thin, it takes the same keys, and nothing changes for the @clock.
     [:case] You make it thin at minute 10, restart the machine, and open tmux: it is thin, and shows 10.
 
+[:rule::r-session]
+    `dwa sidebar session` hides the @sidebar in that tmux session, and brings it back; `on` and `off` set it either way. Other sessions keep theirs, and a @window shared by several sessions keeps it while one shows it. Only the panes go: the @clock counts on, and `q` takes the mark away too.
+    [:case] You hide it in one of two sessions while a third shares a window with it: the shared window keeps the sidebar, the rest of that session loses it, and the clock runs on.
+
 [:rule::r-windows]
     The @sidebar lists every @window of its tmux session, with its number, in their order, but those of one @repository together where the first of them is. One with @agent[:pl] has a line for each, under the @repository of that @agent, with its state: a turning sign while it works, `?` when it waits for the person, `✓` when it is done. The arrows choose a line for the keys. Of other tmux sessions it lists only the @agent[:pl], and where they are. Of the @agent[:pl] in the background, in no @window, it shows how many work for a @repository, and lists one only while it waits for the person. A @window chosen, or an @agent gone to, changes only the terminal where that was done, even when grouped tmux sessions show the same @window[:pl] in two.
     [:case] Windows 0 `shop-api`, 1 `shop-web`, 2 `notes`, 3 `shop-api` are listed as 0, 3, 1, 2.

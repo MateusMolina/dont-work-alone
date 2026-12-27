@@ -60,6 +60,18 @@ pub enum SidebarCmd {
     Stats,
     /// What counts, in the background
     Track,
+    /// Hide or show the sidebar in this tmux session
+    Session {
+        /// `on` to show, `off` to hide; without, toggles
+        #[arg(value_enum)]
+        state: Option<SessionState>,
+    },
+}
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+pub enum SessionState {
+    On,
+    Off,
 }
 
 /// But for the pane itself, tmux runs these in the background and would show what they say in
@@ -78,6 +90,7 @@ pub fn command(what: SidebarCmd) -> Result<()> {
         SidebarCmd::Break => return splash::run(),
         SidebarCmd::Stats => return stats::run(),
         SidebarCmd::Track => track::run(),
+        SidebarCmd::Session { state } => return tmux::session(state.map(|s| matches!(s, SessionState::Off))),
     }
     Ok(())
 }
