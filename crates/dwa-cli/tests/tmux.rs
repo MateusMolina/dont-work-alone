@@ -437,3 +437,98 @@ fn r_windows_going_to_an_agent_changes_only_the_terminal_that_asks_whichever_was
     only_the_terminal_of_the_choice_changes("go0", 0, true);
     only_the_terminal_of_the_choice_changes("go1", 1, true);
 }
+
+#[test]
+fn r_session_hides_the_sidebar_in_one_session() {
+    let Some(s) = Server::new("session") else { return };
+    let out = s.dwa(&["sidebar", "session"]);
+    assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains("not in tmux"));
+
+    s.start();
+    s.tmux(&["new-session", "-d", "-s", "other", "-x", "160", "-y", "40"]);
+    s.until("both sessions have a sidebar", || s.sidebar() == ["30", "30"]);
+
+    let has_bar = |session: &str| {
+        s.tmux(&["list-panes", "-t", session, "-F", "#{@dwa-sidebar-pane}"]).lines().any(|l| l == "1")
+    };
+    let width_of = |session: &str| -> String {
+        s.tmux(&["list-panes", "-t", session, "-F", "#{@dwa-sidebar-pane} #{pane_width}"])
+            .lines()
+            .find_map(|l| l.strip_prefix(' '))
+            .unwrap_or_default()
+            .to_string()
+    };
+    let in_session = |session: &str, args: &[&str]| {
+        let at = s.tmux(&["display-message", "-p", "-t", session, "#{socket_path},#{pid},0"]);
+        let pane = s
+            .tmux(&["list-panes", "-t", session, "-F", "#{@dwa-sidebar-pane} #{pane_id}"])
+            .lines()
+            .find_map(|l| l.strip_prefix(' '))
+            .expect("a pane in session")
+            .to_string();
+        s.command(DWA).env("TMUX", at).env("TMUX_PANE", pane).args(args).output().unwrap()
+    };
+
+    // Hide in `work`: only `work` loses it and gets its layout back.
+    assert!(in_session("work", &["sidebar", "session"]).status.success());
+    s.until("work loses its sidebar", || !has_bar("work") && has_bar("other"));
+    assert_eq!(width_of("work"), "160");
+
+    // A new window in `work` gets none either.
+    s.tmux(&["new-window", "-d", "-t", "work"]);
+    std::thread::sleep(Duration::from_secs(1));
+    assert!(!has_bar("work"));
+
+    // The clock counts on while `work` is hidden.
+    s.attach();
+    s.until("the clock runs while hidden", || s.runs());
+
+    // Thin/wide on the other session does not bring it back to `work`.
+    s.key("a");
+    s.until("other is thin", || s.sidebar() == ["3"]);
+    assert!(!has_bar("work"));
+    s.key("a");
+    s.until("other is wide", || s.sidebar() == ["30"]);
+    assert!(!has_bar("work"));
+
+    // Show `work` again (with `off` idempotent first, then toggle).
+    assert!(in_session("work", &["sidebar", "session", "off"]).status.success());
+    assert!(!has_bar("work"));
+    assert!(in_session("work", &["sidebar", "session"]).status.success());
+    s.until("work gets its sidebars back", || s.sidebar() == ["30", "30", "30"]);
+    assert!(in_session("work", &["sidebar", "session", "on"]).status.success());
+
+    // Grouped sessions: a shared window keeps the sidebar while one unmarked session shows it.
+    assert!(in_session("work", &["sidebar", "session", "off"]).status.success());
+    s.until("work is hidden again", || !has_bar("work") && has_bar("other"));
+    s.tmux(&["new-session", "-d", "-t", "work", "-s", "grouped"]);
+    s.until("grouped unmarked session keeps sidebar", || has_bar("work") && has_bar("grouped") && has_bar("other"));
+
+    // No terminal shows `grouped`, so it is marked by hand.
+    s.tmux(&["set-option", "-t", "grouped", "@dwa-sidebar-hidden", "1"]);
+    assert!(in_session("other", &["sidebar", "place"]).status.success());
+    s.until("all sharing sessions hidden removes sidebar", || !has_bar("work") && !has_bar("grouped") && has_bar("other"));
+
+    // After `q`, no `@dwa-sidebar-hidden` mark is left on any session.
+    s.quit();
+    s.until("nothing left", || s.sidebar().is_empty());
+    let marks = s.tmux(&["list-sessions", "-F", "#{@dwa-sidebar-hidden}"]);
+    assert!(marks.lines().all(|l| l.is_empty()), "marks left: {marks:?}");
+}
+
+#[test]
+fn r_session_is_that_of_the_terminal_it_is_run_in() {
+    let Some(s) = Server::new("hide-here") else { return };
+    let (_, windows) = s.two();
+    s.used(1);
+    s.used(0);
+    let all = s.tmux(&["list-panes", "-t", &windows[1], "-F", "#{@dwa-sidebar-pane} #{pane_id}"]);
+    let pane = all.lines().find_map(|l| l.strip_prefix(' ')).unwrap();
+    let at = s.tmux(&["display-message", "-p", "-t", "work", "#{socket_path},#{pid},0"]);
+    assert!(s.command(DWA).env("TMUX", at).env("TMUX_PANE", pane).args(["sidebar", "session", "off"]).output().unwrap().status.success());
+    // The one used last is `work`, but window 1 is on the terminal of `other`.
+    assert_eq!(s.tmux(&["list-sessions", "-F", "#{session_name}#{@dwa-sidebar-hidden}"]), "other1\nwork");
+    s.tmux(&["kill-session", "-t", "other"]);
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!(s.sidebar(), ["30", "30", "30"], "`work` keeps it when the other is closed");
+}

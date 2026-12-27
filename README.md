@@ -99,6 +99,7 @@ in it sets it again.
 
 ```sh
 dwa                    # in tmux: make the sidebar thin, or wide; bring it back after `q`; elsewhere the state, as `dwa status`
+dwa sidebar session    # hide the sidebar in this tmux session, or show it again (`on` / `off` for scripts)
 dwa target 6           # full circles a day should have (default 8); --today: today only
 dwa config set circle-length 50    # minutes; break-length (10) and away-after (5) too, and day-start, an hour (4)
 dwa status --json      # clock, break, day and agents, for status lines and scripts

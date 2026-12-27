@@ -35,6 +35,8 @@ const AFTER: &str = "@dwa-sidebar-after";
 const TRIED: &str = "@dwa-sidebar-tried";
 const OTHERS: &str = "@dwa-sidebar-others";
 const OFF: &str = "off";
+/// On a session, `1` when the sidebar is hidden there; none otherwise.
+const HIDDEN: &str = "@dwa-sidebar-hidden";
 /// On the panes of agents: the icon the name of their window shows.
 const ICON: &str = "@dwa-sidebar-icon";
 
@@ -337,6 +339,11 @@ pub fn quit() -> Result<()> {
     }
     tmux(&["set-option", "-su", BOUND])?;
     tmux(&["set-option", "-su", MORE])?;
+    if let Ok(sessions) = tmux(&["list-sessions", "-F", &format!("#{{session_id}}\t#{{{HIDDEN}}}")]) {
+        for (id, _) in sessions.lines().filter_map(|l| l.split_once('\t')).filter(|(_, h)| !h.is_empty()) {
+            let _ = tmux(&["set-option", "-u", "-t", id, HIDDEN]);
+        }
+    }
     for p in snapshot()?.panes.iter().filter(|p| !p.icon.is_empty()) {
         set_icon(&p.id, "");
     }
@@ -373,6 +380,32 @@ pub fn place() -> Result<()> {
     if state == OFF {
         remove_all()?;
     } else if !state.is_empty() {
+        place_all(state == "thin")?;
+    }
+    nudge();
+    Ok(())
+}
+
+/// Hides or shows the sidebar in the tmux session of the terminal it runs in, or without one in
+/// a session of the pane; toggles when `hide` is None.
+pub fn session(hide: Option<bool>) -> Result<()> {
+    let Some(pane) = env_nonempty("TMUX_PANE") else {
+        anyhow::bail!("not in a tmux pane");
+    };
+    let _lock = locked()?;
+    let at = crate::mux::here()?.map_or(pane, |c| format!("={}:", c.session));
+    let info = tmux(&["display-message", "-p", "-t", &at, &format!("#{{session_id}}\t#{{{HIDDEN}}}")])?;
+    let Some((session, current)) = info.split_once('\t') else {
+        anyhow::bail!("no tmux session for this pane");
+    };
+    let hide = hide.unwrap_or(current != "1");
+    if hide {
+        tmux(&["set-option", "-t", session, HIDDEN, "1"])?;
+    } else {
+        tmux(&["set-option", "-u", "-t", session, HIDDEN])?;
+    }
+    let state = state()?;
+    if !state.is_empty() && !is_off(&state) {
         place_all(state == "thin")?;
     }
     nudge();
@@ -689,25 +722,29 @@ struct Win {
     width: u16,
     zoomed: bool,
     layout: String,
+    hidden: bool,
     panes: Vec<Placed>,
 }
 
 fn windows() -> Result<Vec<Win>> {
     let format = format!(
-        "#{{window_id}}\t#{{window_width}}\t#{{window_zoomed_flag}}\t#{{window_layout}}\t#{{pane_id}}\t#{{{PANE}}}\t#{{pane_active}}\t#{{pane_last}}\t#{{{BEFORE}}}\t#{{{AFTER}}}\t#{{{TRIED}}}\t#{{{OTHERS}}}"
+        "#{{window_id}}\t#{{window_width}}\t#{{window_zoomed_flag}}\t#{{window_layout}}\t#{{{HIDDEN}}}\t#{{pane_id}}\t#{{{PANE}}}\t#{{pane_active}}\t#{{pane_last}}\t#{{{BEFORE}}}\t#{{{AFTER}}}\t#{{{TRIED}}}\t#{{{OTHERS}}}"
     );
     let out = tmux(&["list-panes", "-a", "-F", &format])?;
     let mut by: BTreeMap<String, Win> = BTreeMap::new();
     for line in out.lines() {
         let f: Vec<&str> = line.split('\t').collect();
-        let [window, width, zoomed, layout, id, sidebar, active, last, before, after, tried, others] = f[..] else { continue };
+        let [window, width, zoomed, layout, hidden, id, sidebar, active, last, before, after, tried, others] = f[..] else { continue };
         let w = by.entry(window.to_string()).or_insert_with(|| Win {
             id: window.to_string(),
             width: width.parse().unwrap_or(0),
             zoomed: zoomed == "1",
             layout: layout.to_string(),
+            hidden: hidden == "1",
             panes: Vec::new(),
         });
+        // A window shared by grouped sessions keeps the sidebar while one unmarked session shows it.
+        w.hidden &= hidden == "1";
         if w.panes.iter().any(|p| p.id == id) {
             continue; // of a window in several sessions
         }
@@ -751,6 +788,12 @@ fn place_in(w: &Win, wide: u16) -> Result<()> {
         }
     }
     if w.zoomed {
+        return Ok(());
+    }
+    if w.hidden {
+        for b in bars {
+            remove(w, b)?;
+        }
         return Ok(());
     }
     match bars[..] {
