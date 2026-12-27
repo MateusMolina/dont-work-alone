@@ -532,3 +532,47 @@ fn r_session_is_that_of_the_terminal_it_is_run_in() {
     std::thread::sleep(Duration::from_secs(1));
     assert_eq!(s.sidebar(), ["30", "30", "30"], "`work` keeps it when the other is closed");
 }
+
+#[test]
+fn changing_pane_does_not_lay_out_again() {
+    let Some(s) = Server::new("focus") else { return };
+    s.start();
+    s.until("the sidebar", || s.sidebar() == ["30"]);
+    let other = s.tmux(&["split-window", "-v", "-t", "%0", "-P", "-F", "#{pane_id}"]);
+    assert!(!other.is_empty());
+    std::thread::sleep(Duration::from_secs(1));
+    s.tmux(&["set-hook", "-g", "window-layout-changed[9999]", "set-option -g @test-laid-out 1"]);
+    s.tmux(&["select-pane", "-t", "%0"]);
+    std::thread::sleep(Duration::from_millis(500));
+    s.tmux(&["select-pane", "-t", &other]);
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!(s.tmux(&["show-option", "-gqv", "@test-laid-out"]), "");
+}
+
+#[test]
+fn floating_pane_stays_when_the_sidebar_comes_goes_and_gets_thin() {
+    let Some(s) = Server::new("floating") else { return };
+    s.start();
+    s.until("the sidebar", || s.sidebar() == ["30"]);
+    let float = s.tmux(&["new-pane", "-d", "-P", "-F", "#{pane_id}"]);
+    if float.is_empty() {
+        eprintln!("no new-pane here: not tried");
+        return;
+    }
+    let pos = || s.tmux(&["display-message", "-p", "-t", &float, "#{pane_width}x#{pane_height} #{pane_left},#{pane_top}"]);
+    let initial = pos();
+    s.key("a");
+    s.until("thin", || s.sidebar() == ["3"]);
+    assert_eq!(pos(), initial);
+    s.key("a");
+    s.until("wide", || s.sidebar() == ["30"]);
+    assert_eq!(pos(), initial);
+    s.attach();
+    s.until("it draws", || s.runs());
+    s.quit();
+    s.until("nothing", || s.sidebar().is_empty());
+    assert_eq!(pos(), initial);
+    s.inside(&[]);
+    s.until("the sidebar comes", || s.sidebar() == ["30"]);
+    assert_eq!(pos(), initial);
+}

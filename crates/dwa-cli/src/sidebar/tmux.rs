@@ -739,7 +739,7 @@ fn windows() -> Result<Vec<Win>> {
             id: window.to_string(),
             width: width.parse().unwrap_or(0),
             zoomed: zoomed == "1",
-            layout: layout.to_string(),
+            layout: layout::old(layout),
             hidden: hidden == "1",
             panes: Vec::new(),
         });
@@ -828,7 +828,7 @@ fn add(w: &Win, others: &[&Placed], count: &str, wide: u16) -> Result<()> {
         tmux(&["select-layout", "-t", &w.id, &to])?;
     }
     set(BEFORE, &w.layout)?;
-    set(AFTER, &tmux(&["display-message", "-p", "-t", &id, "#{window_layout}"])?)
+    set(AFTER, &layout::old(&tmux(&["display-message", "-p", "-t", &id, "#{window_layout}"])?))
 }
 
 /// The others get back what they had when nothing has changed since, and otherwise share the

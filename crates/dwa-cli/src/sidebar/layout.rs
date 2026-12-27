@@ -151,6 +151,77 @@ impl<'a> Parser<'a> {
     }
 }
 
+/// Turn a JSON layout (tmux 3.8+) into the old `checksum,WxH,X,Y{...}` form, leaving floating
+/// panes out; anything else is returned as it came.
+pub fn old(layout: &str) -> String {
+    if !layout.starts_with('{') {
+        return layout.to_string();
+    }
+    from_json(layout).map(|root| serialize(&root)).unwrap_or_else(|| layout.to_string())
+}
+
+#[derive(serde::Deserialize)]
+struct JsonLayout {
+    #[serde(rename = "V")]
+    version: u32,
+    #[serde(rename = "L")]
+    root: JsonNode,
+}
+
+#[derive(serde::Deserialize)]
+struct JsonNode {
+    t: String,
+    w: u16,
+    h: u16,
+    x: i32,
+    y: i32,
+    c: Option<Vec<JsonNode>>,
+    z: Option<u32>,
+    #[serde(rename = "I")]
+    id: Option<String>,
+}
+
+fn json_rect(node: &JsonNode) -> Option<Rect> {
+    Some(Rect {
+        w: node.w,
+        h: node.h,
+        x: u16::try_from(node.x).ok()?,
+        y: u16::try_from(node.y).ok()?,
+    })
+}
+
+fn json_node(node: JsonNode) -> Option<LayoutNode> {
+    match node.t.as_str() {
+        "p" => {
+            if node.z.is_some() {
+                return None;
+            }
+            let rect = json_rect(&node)?;
+            let pane_id = node.id?.strip_prefix('%')?.parse().ok()?;
+            Some(LayoutNode::Leaf { rect, pane_id })
+        }
+        "h" | "v" => {
+            let rect = json_rect(&node)?;
+            let mut children: Vec<LayoutNode> = node.c?.into_iter().filter_map(json_node).collect();
+            match children.len() {
+                0 => None,
+                1 => Some(children.remove(0)),
+                _ if node.t == "h" => Some(LayoutNode::HSplit { rect, children }),
+                _ => Some(LayoutNode::VSplit { rect, children }),
+            }
+        }
+        _ => None,
+    }
+}
+
+fn from_json(layout: &str) -> Option<LayoutNode> {
+    let parsed: JsonLayout = serde_json::from_str(layout).ok()?;
+    if parsed.version != 2 {
+        return None;
+    }
+    json_node(parsed.root)
+}
+
 /// Parse a layout string, such as `#{window_layout}` gives, into a tree.
 fn parse(layout: &str) -> Option<LayoutNode> {
     // Skip "XXXX," checksum prefix
@@ -353,6 +424,27 @@ mod tests {
         }
         assert!(parse("nonsense").is_none());
         assert!(parse("b25d,80x24,0,0").is_none());
+    }
+
+    #[test]
+    fn a_json_layout_becomes_the_old_form_without_floating_panes() {
+        let nested = r#"{"V":2,"L":{"t":"h","w":100,"h":20,"x":0,"y":0,"c":[{"t":"p","w":50,"h":20,"x":0,"y":0,"l":1,"i":0,"I":"%0"},{"t":"v","w":49,"h":20,"x":51,"y":0,"c":[{"t":"p","w":49,"h":10,"x":51,"y":0,"l":0,"i":1,"I":"%1"},{"t":"p","w":49,"h":9,"x":51,"y":11,"a":true,"i":2,"I":"%2"}]}]}}"#;
+        let expected = full("100x20,0,0{50x20,0,0,0,49x20,51,0[49x10,51,0,1,49x9,51,11,2]}");
+        assert_eq!(old(nested), expected);
+
+        // Changing focus (a, l) keeps the same old form.
+        let refocused = r#"{"V":2,"L":{"t":"h","w":100,"h":20,"x":0,"y":0,"c":[{"t":"p","w":50,"h":20,"x":0,"y":0,"a":true,"i":0,"I":"%0"},{"t":"v","w":49,"h":20,"x":51,"y":0,"c":[{"t":"p","w":49,"h":10,"x":51,"y":0,"l":1,"i":1,"I":"%1"},{"t":"p","w":49,"h":9,"x":51,"y":11,"l":0,"i":2,"I":"%2"}]}]}}"#;
+        assert_eq!(old(refocused), expected);
+
+        // A floating pane (with z and negative coordinates) is left out, collapsing a single-child split.
+        let with_float = r#"{"V":2,"L":{"t":"v","w":160,"h":40,"x":0,"y":0,"c":[{"t":"p","w":160,"h":40,"x":0,"y":0,"a":true,"i":0,"I":"%0"},{"t":"p","w":80,"h":10,"x":-5,"y":-2,"i":1,"z":0,"I":"%1"}]}}"#;
+        assert_eq!(old(with_float), full("160x40,0,0,0"));
+
+        // Neither form: stays unparseable so the window is let be.
+        assert!(parse(&old("nonsense")).is_none());
+        assert!(parse(&old("{bad")).is_none());
+        let only_float = r#"{"V":2,"L":{"t":"p","w":80,"h":10,"x":4,"y":2,"z":0,"I":"%1"}}"#;
+        assert!(parse(&old(only_float)).is_none());
     }
 
     #[test]
