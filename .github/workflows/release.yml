@@ -32,27 +32,29 @@ jobs:
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "new=$new" >> "$GITHUB_OUTPUT"
 
+  # Beside the tests, not after them: publish waits for both. Without a cache: these programs go to
+  # every machine.
   build:
-    needs: [test, version]
+    needs: version
     if: needs.version.outputs.new == 'true'
     strategy:
       matrix:
         include:
-          - { os: macos-latest, name: dwa-macos-aarch64 }
-          - { os: macos-15-intel, name: dwa-macos-x86_64 }
+          - { os: macos-latest, name: dwa-macos-aarch64, target: aarch64-apple-darwin }
+          - { os: macos-latest, name: dwa-macos-x86_64, target: x86_64-apple-darwin }   # the runners with Intel are slow
           # the oldest Linux there is a runner for, so that the program runs on newer ones
-          - { os: ubuntu-22.04, name: dwa-linux-x86_64 }
-          - { os: ubuntu-22.04-arm, name: dwa-linux-aarch64 }
+          - { os: ubuntu-22.04, name: dwa-linux-x86_64, target: x86_64-unknown-linux-gnu }
+          - { os: ubuntu-22.04-arm, name: dwa-linux-aarch64, target: aarch64-unknown-linux-gnu }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      - run: rustup toolchain install stable --profile minimal && rustup default stable
-      - run: cargo build --release --locked -p dwa-cli
+      - run: rustup toolchain install stable --profile minimal && rustup default stable && rustup target add ${{ matrix.target }}
+      - run: cargo build --release --locked -p dwa-cli --target ${{ matrix.target }}
         env:
           DWA_RELEASE: ${{ needs.version.outputs.tag }}
       - run: |
           mkdir dist
-          cp target/release/dwa "dist/${{ matrix.name }}"
+          cp target/${{ matrix.target }}/release/dwa "dist/${{ matrix.name }}"
           test "$("dist/${{ matrix.name }}" --version)" = "dwa ${TAG#v}"
         env:
           TAG: ${{ needs.version.outputs.tag }}
@@ -63,7 +65,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    needs: [version, build]
+    needs: [test, version, build]
     runs-on: ubuntu-latest
     permissions:
       contents: write
