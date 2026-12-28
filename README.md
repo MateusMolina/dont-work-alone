@@ -4,7 +4,8 @@ dwa shows a person who works with several agents at once where their attention g
 which agent needs them. It lives in a sidebar in tmux; you do nothing for it but look.
 
 [`model/model.medl`](model/model.medl) is all of it on one page: the words, the rules, each with a case
-that a test checks, and what you cannot see.
+that a test checks, and what you cannot see. How agents give work away is on a second one,
+[`model/route.medl`](model/route.medl).
 
 ## Install
 
@@ -64,10 +65,17 @@ show the same.
 - Clones and worktrees of a repository are one, by its remote `origin`. Without a remote it goes by its
   path. Of two with one name the owner is shown too, or the folder above.
 - Agents in the background, in no window, are a number, `+3 in the background`; one that waits for you has
-  a line. Those of agy that were given work are not in the number: dwa does not learn when they end.
+  a line.
+- Subagents, which work for an agent and cannot ask you anything, have no line: the agent that gave them
+  work shows how many run, `+3 subagents`, and is working until they end. An agent that another opened in a
+  window for you has a line like any other.
+- `x` wraps the window up: agents, editors, builds, all is asked to end, gets five seconds, and the window
+  closes. If something would be lost, the first `x` says what. Unsaved text is only as safe as your editor
+  keeps it (vim and nvim do in their swap file, unless you turned that off).
 - 45 minutes fill a circle, and a break starts, over the whole terminal. After 10 minutes it is overdue
   (`+`), and anything you do in tmux ends it. A break you start with `Space`, or by being away, is overdue from
-  its start. The clock goes on where it stood.
+  its start. The clock goes on where it stood. If you are typing when its screen comes, that does not end
+  it: keys count once you pause for a moment, or when you press the same one three times.
 - After 5 minutes without input to the machine, in whatever app and during a video too, a break starts.
   A locked screen or sleep starts it at once. Off macOS only sleep is noticed.
 - The git line is all grey on the main branch, in the main folder and even with the remote, and has magenta
@@ -82,7 +90,7 @@ There:
 | Key | |
 | --- | --- |
 | `↑` `↓` `Enter` | choose a window, go to it |
-| `x` | close that agent; a busy one at the second `x` |
+| `x` | close that window: all that runs in it is asked to end; at the second `x` if something does |
 | `Space` | take a break, or go on |
 | `s` | the time by repository and the runs, by days, weeks and months |
 | `g` | hide what git says of each window, or show it (`dwa config set show-git off`) |
@@ -111,7 +119,8 @@ An agent that gives a task to another asks dwa who does it:
 
 ```sh
 dwa route settled --kind fix       # who does it, on which model, how to start it, what to tell it
-dwa route warm --kind fix --run k3f9x2ab   # an agent that knows the material goes on
+dwa run k3f9x2ab brief.md          # starts it, waits, and gives back its answer
+dwa route warm --kind fix --run k3f9x2ab   # the subagent that knows the material goes on
 dwa outcome k3f9x2ab ok            # what came of it: ok, fixed or redone
 dwa runs                           # per kind of task and tier: runs, agents, tokens, outcomes; --json
 ```
@@ -119,13 +128,18 @@ dwa runs                           # per kind of task and tier: runs, agents, to
 - The answer gives the tier (`judgment` opus, `settled` sonnet, `mechanical` haiku), which moves with
   what came of earlier runs of the same kind: up after two redone of the last five, down after ten ok in a row.
   `dwa route` alone lists the answers.
-- Within a tier, the pool with the most left is used, the Agent tool when it is close. dwa asks
+- Within a tier, the pool with the most left is used, that of Claude when it is close. dwa asks
   Claude Code and agy what is left, without running a model; a pool whose program does not say counts as half full.
 - `models.toml`, beside `dwa.conf`, says which models make a tier. dwa writes it once; it is yours.
   `dwa route` says when agy offers other models than it names.
-- In Claude Code, an agent started without a route is refused, and told what to run. A route holds for
-  every agent of the same task, a swarm too, for 15 minutes after the latest start. Model, tokens and
-  time are recorded when an agent stops, and every run is kept; for `agy`, the tokens given with `dwa outcome --tokens`.
+- `dwa run` is the same for Claude Code and agy: a subagent without a terminal, whose time and tokens dwa
+  records. What it was not allowed to do is said with its answer. A route holds for every subagent of the same
+  task, a swarm too, for 15 minutes after the latest start.
+- A subagent started in any other way, with the tool of Claude Code or agy or as `claude -p` or `agy -p`, is refused,
+  and the agent is told what to run. If it says why no route fits (`no route: <why>` in the description of the
+  tool, or `dwa run claude:<model> brief.md --no-route "<why>"`), its program asks you, each time. This stops
+  habit and mistakes, not an agent that means to get around it.
+- An agent for you to talk to (`claude`, `agy -i`) needs no route.
 
 ## Claude Code and agy
 
@@ -142,7 +156,7 @@ there is of `~/.tmux.conf` and `~/.config/tmux/tmux.conf`, starts dwa with tmux;
 `dwa sidebar auto` is left alone. If you installed the plugin from the
 marketplace before, `dwa setup` gives the command that removes it.
 
-The hooks report what the agent does, and in Claude Code they refuse agents started without a route.
+The hooks report what the agent does, and refuse subagents started without a route.
 They fail in silence, and ignore agents that a program runs, such as `claude -p` and `agy -p`. agy does
 not say that it ends: it leaves the sidebar within seconds, or without one with your next command.
 
@@ -192,6 +206,7 @@ sync repository a newer format than it holds, which your other machines could no
 
 ```
 model/model.medl       the words and rules of dwa on one page
+model/route.medl       those of how agents give work away
 crates/dwa-core        the clock, breaks, agents, routing, stats (no I/O)
 crates/dwa-store       the SQLite store
 crates/dwa-cli         the `dwa` command, the hooks, the sidebar, tmux, the models file, sync, updates

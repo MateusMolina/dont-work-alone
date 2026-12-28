@@ -1,17 +1,15 @@
-//! `dwa route` and what goes with it (r-route, r-runs): the models file, what is left of each
-//! pool, the starts a hook lets through, and what a transcript says an agent used.
+//! `dwa route` and what goes with it (::route): the models file, and what is left of each pool.
 
-use crate::shell::{self, Word};
-use crate::{cmd, paths, programs, Svc};
-use anyhow::{anyhow, bail, Context, Result};
-use dwa_core::route::{self, AgentStart, Asked, Routed, Runner, AGENT, AGY, UNKNOWN};
+use crate::{cmd, paths, Svc};
+use anyhow::{bail, Context, Result};
+use dwa_core::route::{self, Routed, Runner, AGENT, AGY, UNKNOWN};
 use dwa_core::time::rfc3339;
-use serde_json::{json, Value};
-use std::collections::{BTreeSet, HashMap, HashSet};
-use std::io::{BufRead, BufReader, Read, Write};
-use std::path::{Path, PathBuf};
+use serde_json::Value;
+use std::collections::{BTreeSet, HashMap};
+use std::io::{Read, Write};
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 /// How Claude Code is asked for what is left, by what its SDK uses: no model runs, no session is
 /// kept, and the person's hooks and servers stay out of it.
@@ -77,7 +75,9 @@ fn parse_models(text: &str) -> Result<Models> {
         let list = t.get(tier).and_then(|v| v.as_array()).with_context(|| format!("the tier `{tier}` has no list of runners"))?;
         let one = |v: &toml::Value| {
             let get = |k: &str| v.get(k).and_then(|v| v.as_str()).map(str::to_string).with_context(|| format!("a runner of `{tier}` has no `{k}`"));
-            let r = Runner { program: get("runner")?, model: get("model")?, pool: get("pool")? };
+            // A models file from before `dwa run` has "agent" for claude.
+            let program = Some(get("runner")?).filter(|p| p != "agent").unwrap_or_else(|| AGENT.into());
+            let r = Runner { program, model: get("model")?, pool: get("pool")? };
             if ![AGENT, AGY].contains(&r.program.as_str()) {
                 bail!("the runner of {} is \"{AGENT}\" or \"{AGY}\", not \"{}\"", r.model, r.program);
             }
@@ -90,6 +90,12 @@ fn parse_models(text: &str) -> Result<Models> {
     };
     let [low, middle, high] = route::TIERS;
     Ok(Models { tiers: [runners(low)?, runners(middle)?, runners(high)?], unrouted: texts("unrouted")?, free_types: texts("free-types")? })
+}
+
+/// Whether a subagent of Claude Code of this type only stands in for a tool. A models file that
+/// cannot be read lets none through that the one dwa comes with does not.
+pub fn needs_no_route(kind: &str) -> bool {
+    models().or_else(|_| parse_models(DEFAULT_MODELS)).is_ok_and(|m| m.free_types.iter().any(|t| t == kind))
 }
 
 /// A model without its reasoning effort, which `agy` offers each with.
@@ -267,7 +273,6 @@ fn quota() -> Quota {
 /// How to give a task away.
 const BRIEF: &str = "brief: say what to do and why, by reference or excerpt; the files to touch, and where; the check that tells done from not;
        and to report in under 200 words. A computation of more than a few minutes is to be handed back as a command to run.";
-const BRIEF_AGY: &str = "       agy has failed when its `response` is empty or it lists `denied_actions`, whatever its `status` says.";
 
 pub struct Task {
     pub answer: Option<String>,
@@ -279,7 +284,7 @@ pub struct Task {
 pub fn route(svc: &Svc, t: Task) -> Result<()> {
     let (answer, kind) = route::answer_and_kind(t.answer.as_deref(), t.kind.as_deref())?;
     let old = match (answer.as_str(), &t.run) {
-        ("warm", None) => bail!("dwa route warm --kind {kind} --run <id>: name the run whose agent goes on (`dwa runs --json` lists them)"),
+        ("warm", None) => bail!("dwa route warm --kind {kind} --run <id>: name the run whose subagent goes on (`dwa runs --json` lists them)"),
         ("warm", Some(id)) => Some(svc.run_of(id)?),
         _ => None,
     };
@@ -299,7 +304,7 @@ pub fn route(svc: &Svc, t: Task) -> Result<()> {
         (_, Some(old)) => {
             let routed = svc.route_warm(&old.id, &kind, agent.as_deref(), &left)?;
             if routed.is_none() {
-                println!("too little is left of {} for the agent of run {} to go on: route the task again, with another answer than warm", old.pool.as_deref().unwrap_or("its pool"), old.id);
+                println!("too little is left of {} for the subagent of run {} to go on: route the task again, with another answer than warm", old.pool.as_deref().unwrap_or("its pool"), old.id);
             }
             routed
         }
@@ -320,30 +325,15 @@ fn show(svc: &Svc, r: &Routed, reading: Option<u64>, continues: Option<String>) 
     let usual = route::TIERS[r.usual];
     let moved = if run.answer != "warm" && usual != run.tier { format!(", not {usual}, by what came of earlier runs") } else { String::new() };
     println!("run {}: {} on {}{moved}", run.id, run.kind, run.tier);
-    let model = run.model.as_deref().unwrap_or(&run.tier);
-    match (run.runner == AGY, continues) {
-        (false, None) => println!("start: the Agent tool, with model \"{model}\" and a description that starts with \"{}\"", run.id),
-        (true, None) => println!(
-            "start, in the folder it works in and in the background:\n       agy -p \"[run {}] $(cat brief.md)\" --model {model} --mode auto --output-format json --add-dir \"$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null || pwd)\"",
-            run.id
-        ),
-        (false, Some(old)) => println!("continue the agent of run {old} (SendMessage): it has read the material"),
-        (true, Some(old)) => println!(
-            "continue the conversation of run {old}, which has read the material (`conversation_id` in what it printed):\n       agy -p \"[run {}] $(cat brief.md)\" --conversation <id> --model {model} --mode auto --output-format json --add-dir \"$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null || pwd)\"",
-            run.id
-        ),
+    println!("start: write what it has to do in a file, and run this in the folder it works in, in the background:\n       dwa run {} brief.md", run.id);
+    if let Some(old) = continues {
+        println!("       the subagent of run {old} goes on: it has read the material");
     }
     if reading.is_some_and(|r| r > MUCH) && run.tier != route::TIERS[0] {
-        println!("first: that is much to read; have a haiku agent return the excerpts that matter (path:line), under a route of its own (mechanical), and work from them");
+        println!("first: that is much to read; have a haiku subagent return the excerpts that matter (path:line), under a route of its own (mechanical), and work from them");
     }
     println!("{BRIEF}");
-    if run.runner == AGY {
-        println!("{BRIEF_AGY}");
-    }
-    let outcome = |run: &dwa_core::model::Run| {
-        let tokens = if run.runner == AGY { " --tokens <usage.total_tokens>" } else { "" };
-        format!("dwa outcome {} {}{tokens}", run.id, route::OUTCOMES.join("|"))
-    };
+    let outcome = |run: &dwa_core::model::Run| format!("dwa outcome {} {}", run.id, route::OUTCOMES.join("|"));
     if run.answer != "mechanical" {
         println!("once you have checked what came back: {}", outcome(run));
         println!("       ok: taken as it was; fixed: taken after small fixes; redone: done again because it was not good enough");
@@ -353,183 +343,10 @@ fn show(svc: &Svc, r: &Routed, reading: Option<u64>, continues: Option<String>) 
     }
 }
 
-// ------------------------------------------------------------------ the hooks
-
-/// The start in `args`, the words after `agy`, if it is given a prompt.
-fn agy_start(args: &[Word]) -> Option<(Asked, bool)> {
-    let mut model = Asked::None;
-    let (mut prompt, mut continues) = (false, false);
-    let mut words = args.iter();
-    while let Some(w) = words.next() {
-        let Some(option) = w.text.strip_prefix('-') else { continue };
-        let option = option.strip_prefix('-').unwrap_or(option);
-        let (name, value) = option.split_once('=').map_or((option, None), |(n, v)| (n, Some(v)));
-        match name {
-            "p" | "print" | "prompt" | "i" | "prompt-interactive" => {
-                prompt = true;
-                if value.is_none() {
-                    words.next(); // which may start with a `-`
-                }
-            }
-            "c" | "continue" => continues = true,
-            "r" | "conversation" | "resume" => {
-                continues = true;
-                if value.is_none() {
-                    words.next();
-                }
-            }
-            "model" => {
-                let given = match value {
-                    Some(v) => Some((v.to_string(), w.open)),
-                    None => words.next().map(|w| (w.text.clone(), w.open)),
-                };
-                model = match given {
-                    Some((_, true)) => Asked::Any,
-                    Some((m, false)) => Asked::Model(m),
-                    None => Asked::None,
-                };
-            }
-            _ => {}
-        }
-    }
-    if continues && model == Asked::None {
-        model = Asked::Any; // it goes on with its own
-    }
-    prompt.then_some((model, continues))
-}
-
-/// The agents the tool call in `input` starts, those of a type that needs
-/// no route left out.
-fn starts(input: &Value) -> Result<Vec<AgentStart>> {
-    let tool = &input["tool_input"];
-    let text = |v: &Value| v.as_str().unwrap_or_default().trim().to_string();
-    let id = match text(&input["tool_use_id"]) {
-        id if id.is_empty() => format!("{}-{}", std::process::id(), SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos()),
-        id => id,
-    };
-    match input["tool_name"].as_str() {
-        Some("Agent" | "Task") => {
-            let (kind, model) = (text(&tool["subagent_type"]), text(&tool["model"]));
-            if models()?.free_types.contains(&kind) {
-                return Ok(Vec::new());
-            }
-            let model = match (kind.as_str(), model) {
-                ("fork", _) => Asked::Any,
-                (_, m) if m.is_empty() => Asked::None,
-                (_, m) => Asked::Model(m),
-            };
-            Ok(vec![AgentStart { id, program: AGENT, model, text: text(&tool["description"]), continues: false }])
-        }
-        Some("Bash") => {
-            let command = tool["command"].as_str().unwrap_or_default();
-            // Every shell command comes by here: most are settled by this.
-            if !command.contains(AGY) {
-                return Ok(Vec::new());
-            }
-            let found = shell::runs_of(command, AGY).into_iter().filter_map(|args| agy_start(&args)).enumerate();
-            Ok(found
-                .map(|(i, (model, continues))| AgentStart {
-                    id: if i == 0 { id.clone() } else { format!("{id}#{}", i + 1) },
-                    program: AGY,
-                    model,
-                    text: command.to_string(),
-                    continues,
-                })
-                .collect())
-        }
-        _ => Ok(Vec::new()),
-    }
-}
-
-/// `dwa hook PreToolUse`: what to print, to refuse the call.
-pub fn before_tool(input: &Value) -> Result<Option<String>> {
-    let starts = starts(input)?;
-    let Some(session) = input["session_id"].as_str().filter(|_| !starts.is_empty()) else { return Ok(None) };
-    // Inside a subagent: the start it came from is beside its transcript.
-    let by = input["agent_id"].as_str().filter(|a| !a.is_empty());
-    let from = by.and_then(|a| {
-        let main = Path::new(input["transcript_path"].as_str()?);
-        let dir = main.with_extension("").join("subagents");
-        started_by(&dir.join(format!("agent-{a}.jsonl")))
-    });
-    let Err(latest) = programs::open()?.admit(session, by.map(|a| (a, from.as_deref())), &starts)? else { return Ok(None) };
-
-    let mut why = String::from("This agent has no route. ");
-    if let Some(r) = latest {
-        let runner = if r.runner == AGY { "agy" } else { "the Agent tool" };
-        why.push_str(&format!("Run {} is for {runner} with the model {}, which this start does not name. ", r.id, r.model.as_deref().unwrap_or("?")));
-    }
-    why.push_str("Run `dwa route <answer> --kind <kind>` first, then start the agent as it says; it holds for every agent of the same task. ");
-    why.push_str("<answer> is the first of these that is true of the task:\n");
-    why.push_str(&route::meanings(&route::ANSWERS));
-    let kinds: Vec<&str> = route::KINDS.iter().map(|(k, _)| *k).collect();
-    why.push_str(&format!("<kind> is one of {}.", kinds.join(", ")));
-    Ok(Some(
-        json!({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": why}}).to_string(),
-    ))
-}
-
-/// What Claude Code records beside the transcript of a subagent.
-fn beside(transcript: &Path) -> Value {
-    let text = std::fs::read_to_string(transcript.with_extension("meta.json")).unwrap_or_default();
-    serde_json::from_str(&text).unwrap_or(Value::Null)
-}
-
-/// The tool call that started the subagent of that transcript.
-fn started_by(transcript: &Path) -> Option<String> {
-    beside(transcript)["toolUseId"].as_str().map(str::to_string)
-}
-
-/// `dwa hook SubagentStop`
-pub fn agent_stopped(input: &Value) -> Result<()> {
-    let Some(agent) = input["agent_id"].as_str().filter(|a| !a.is_empty()) else { return Ok(()) };
-    let transcript = input["agent_transcript_path"].as_str().map(Path::new);
-    let meta = transcript.map(beside).unwrap_or(Value::Null);
-    // The transcript of a fork starts with the orchestrator's, which is not its own work.
-    let fork = [&input["agent_type"], &meta["agentType"]].iter().any(|t| t.as_str() == Some("fork"));
-    let main = input["transcript_path"].as_str().map(Path::new).filter(|_| fork);
-    let not = main.and_then(|p| used(p, &HashSet::new()).ok()).map(|u| u.messages).unwrap_or_default();
-    let used = transcript.and_then(|t| used(t, &not).ok());
-    let (model, tokens) = used.map_or((None, None), |u| (u.model, Some(u.tokens)));
-    programs::open()?.measure(agent, meta["toolUseId"].as_str(), model, tokens).map_err(|e| anyhow!(e))
-}
-
-/// What a transcript says was used.
-#[derive(Debug, Default)]
-struct Used {
-    messages: HashSet<String>,
-    /// Of its last message.
-    model: Option<String>,
-    /// Input, output and cache writes. Cache reads, the same context read again at each step,
-    /// would drown the rest.
-    tokens: i64,
-}
-
-/// Sums a transcript, the messages `not` left out. A message takes several lines, each with its
-/// usage so far: the last counts.
-fn used(transcript: &Path, not: &HashSet<String>) -> Result<Used> {
-    let file = std::fs::File::open(transcript).with_context(|| format!("reading {}", transcript.display()))?;
-    let mut by: HashMap<String, i64> = HashMap::new();
-    let mut model = None;
-    for line in BufReader::new(file).split(b'\n') {
-        let line = line?;
-        let Ok(v) = serde_json::from_slice::<Value>(&line) else { continue };
-        let m = &v["message"];
-        let (Some("assistant"), Some(id)) = (v["type"].as_str(), m["id"].as_str()) else { continue };
-        let Some(usage) = m["usage"].as_object().filter(|_| !not.contains(id)) else { continue };
-        let sum = ["input_tokens", "output_tokens", "cache_creation_input_tokens"].iter().filter_map(|k| usage.get(*k)?.as_i64()).sum();
-        by.insert(id.to_string(), sum);
-        // Claude Code's own messages, such as of an error, name a model in brackets.
-        if let Some(name) = m["model"].as_str().filter(|m| !m.starts_with('<')) {
-            model = Some(name.to_string());
-        }
-    }
-    Ok(Used { tokens: by.values().sum(), messages: by.into_keys().collect(), model })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn the_models_dwa_comes_with() {
@@ -560,35 +377,5 @@ mod tests {
             {"name": "Claude and GPT models", "buckets": []}]}}});
         let agy = agy_windows(&usage);
         assert_eq!((left(&agy, AGY_CLAUDE), left(&agy, AGY_GEMINI)), (Left::Unknown, Left::Percent(29.0)));
-    }
-
-    #[test]
-    fn a_start_and_the_model_it_names() {
-        let of = |text: &str| shell::runs_of(text, AGY).iter().map(|a| agy_start(a)).next().flatten();
-        let model = |m: &str| Asked::Model(m.to_string());
-        assert_eq!(of("agy -p hi --model=m"), Some((model("m"), false)));
-        assert_eq!(of("agy --model m --print '--model x'"), Some((model("m"), false)));
-        assert_eq!(of("agy --prompt=hi"), Some((Asked::None, false)));
-        assert_eq!(of("agy -i hi --model \"$M\""), Some((Asked::Any, false)));
-        assert_eq!(of("agy -p hi --conversation c1"), Some((Asked::Any, true)));
-        assert_eq!(of("agy -c -p hi --model m"), Some((model("m"), true)));
-        assert_eq!(of("agy usage --json"), None);
-        assert_eq!(of("agy --model m"), None);
-    }
-
-    #[test]
-    fn a_transcript_counts_each_message_once() {
-        let file = std::env::temp_dir().join(format!("dwa-transcript-{}.jsonl", std::process::id()));
-        let line = |id: &str, model: &str, out: i64| {
-            json!({"type": "assistant", "message": {"id": id, "model": model, "usage":
-                {"input_tokens": 2, "output_tokens": out, "cache_creation_input_tokens": 100, "cache_read_input_tokens": 9000}}})
-            .to_string()
-        };
-        let text = [line("a", "m1", 1), "{\"type\":\"user\"}".into(), line("a", "m1", 10), line("b", "m2", 5), line("c", "<synthetic>", 0), "not json".into()];
-        std::fs::write(&file, text.join("\n")).unwrap();
-        let u = used(&file, &HashSet::new()).unwrap();
-        assert_eq!((u.tokens, u.model.as_deref()), (112 + 107 + 102, Some("m2")));
-        assert_eq!(used(&file, &HashSet::from(["a".to_string()])).unwrap().tokens, 107 + 102);
-        std::fs::remove_file(&file).unwrap();
     }
 }

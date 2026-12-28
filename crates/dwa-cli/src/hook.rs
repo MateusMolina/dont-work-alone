@@ -1,14 +1,15 @@
 //! `dwa hook <event>`: what the hooks of Claude Code and agy run. It tells dwa what the agent
-//! does, and refuses the start of an agent without a route. An agent is told nothing else.
+//! does, and refuses the start of a subagent without a route. An agent is told nothing else.
 //!
 //! It runs on every tool call, and the agent waits for it: it reaches no network, and a report
 //! that changes nothing only reads.
 
-use crate::{mux, place, programs, route};
+use crate::guard::{self, headless, Verdict};
+use crate::{mux, place, programs, subagent};
 use anyhow::Result;
 use dwa_core::model::{AgentState, Program};
 use dwa_core::service::{keys, Report};
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::io::{IsTerminal, Read, Write};
 
 /// The agent kind and the event, when this process is `dwa hook [--agent <kind>] <event>`; not
@@ -34,6 +35,7 @@ pub fn run(agent: &str, event: &str) {
     let done = std::panic::catch_unwind(|| match (agent, event) {
         (keys::CLAUDE, _) => of_claude(event),
         (keys::AGY, "title") => of_agy_title().map(|()| None),
+        (keys::AGY, "PreToolUse") => before_agy_tool(),
         (keys::AGY, _) => of_agy(event).map(|()| None),
         _ => Ok(None),
     });
@@ -43,22 +45,6 @@ pub fn run(agent: &str, event: &str) {
     if let Some(line) = said.or(empty) {
         let _ = writeln!(std::io::stdout(), "{line}");
     }
-}
-
-/// Whether `agy` was started with these arguments to answer one prompt and end.
-fn headless(args: &[String]) -> bool {
-    let mut args = args.iter();
-    while let Some(a) = args.next() {
-        let name = a.trim_start_matches('-').split('=').next().unwrap_or_default();
-        match name {
-            _ if !a.starts_with('-') => {}
-            "p" | "print" | "prompt" => return true,
-            // The next one is a prompt of the person's, whatever it starts with.
-            "i" | "prompt-interactive" if !a.contains('=') => drop(args.next()),
-            _ => {}
-        }
-    }
-    false
 }
 
 /// The hooks of `agy`. It runs them alike whether the person opened it or a program did, so only
@@ -72,13 +58,24 @@ fn of_agy(event: &str) -> Result<()> {
     let text = |key: &str| input[key].as_str().map(str::trim).filter(|v| !v.is_empty());
     let Some(id) = text("conversationId") else { return Ok(()) };
     let program = programs::above(keys::AGY);
-    if text("rootConversationId").is_some_and(|root| root != id) || program.as_ref().is_some_and(|p| headless(&p.args)) {
+    if program.as_ref().is_some_and(|p| headless(&p.args)) && !subagent::inside() {
+        return Ok(());
+    }
+    if let Some(root) = text("rootConversationId").filter(|root| *root != id) {
+        return match event {
+            "Stop" if input["fullyIdle"] != true => Ok(()),
+            "Stop" => Ok(programs::open()?.subagent_ended(id, None, None)?),
+            _ => guard::started(&programs::open()?, keys::AGY, root, id),
+        };
+    }
+    if subagent::inside() {
         return Ok(());
     }
     let svc = programs::open()?;
     if let Some(p) = &program {
         // Another conversation in the same program: the one before is over.
-        for other in svc.programs()?.iter().filter(|o| o.agent != id && (o.pid, o.started) == (p.pid, p.started)) {
+        let mut sys = sysinfo::System::new();
+        for other in svc.programs()?.iter().filter(|o| o.agent != id && o.pid == p.pid && programs::runs(&mut sys, o.pid, o.started)) {
             programs::close(&svc, other, crate::sidebar::watched())?;
         }
         let in_pane = mux::env_nonempty("TMUX_PANE").is_some();
@@ -92,11 +89,35 @@ fn of_agy(event: &str) -> Result<()> {
     };
     let open = if opens { place::opening_of(&svc, id, text("cwd").map(str::to_string))? } else { None };
     svc.report(Report { agent: id, kind: keys::AGY, state, open })?;
+    if state == AgentState::Done {
+        svc.no_subagents(id)?;
+    }
     mux::mark_current_pane(id, false);
     if event == "SessionStart" {
         started();
     }
     Ok(())
+}
+
+/// Before agy uses a tool. `force_ask` asks also where the person said always to allow such a call.
+fn before_agy_tool() -> Result<Option<String>> {
+    if std::io::stdin().is_terminal() || !subagent::inside() && programs::above(keys::AGY).is_some_and(|p| headless(&p.args)) {
+        return Ok(None);
+    }
+    let said = guard::agy(&input()?).map(|v| match v {
+        Verdict::Refuse(why) => ("deny", why),
+        Verdict::Ask(why) => ("force_ask", why),
+    });
+    Ok(said.map(|(decision, reason)| json!({"decision": decision, "reason": reason}).to_string()))
+}
+
+/// Before Claude Code uses a tool. This goes before what the person allowed for good.
+fn before_claude_tool(input: &Value) -> Option<String> {
+    let (decision, reason) = match guard::claude(input)? {
+        Verdict::Refuse(why) => ("deny", why),
+        Verdict::Ask(why) => ("ask", why),
+    };
+    Some(json!({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": decision, "permissionDecisionReason": reason}}).to_string())
 }
 
 /// The command that makes the title of agy's terminal, which stays as it is while that prints
@@ -140,13 +161,15 @@ fn input() -> Result<Value> {
 
 /// The hooks of Claude Code: what to print, if anything.
 fn of_claude(event: &str) -> Result<Option<String>> {
-    if !opened_by_the_person() || std::io::stdin().is_terminal() {
+    // What a subagent starts in its turn needs a route too, and is counted.
+    let within = subagent::inside() && matches!(event, "PreToolUse" | "SubagentStart" | "SubagentStop");
+    if subagent::inside() && !within || !opened_by_the_person() && !within || std::io::stdin().is_terminal() {
         return Ok(None);
     }
     // The state, and whether it may be new.
     let (state, opens) = match event {
-        "PreToolUse" => return route::before_tool(&input()?),
-        "SubagentStop" => return route::agent_stopped(&input()?).map(|()| None),
+        "PreToolUse" => return Ok(before_claude_tool(&input()?)),
+        "SubagentStart" | "SubagentStop" => return guard::claude_subagent(&input()?, event == "SubagentStop").map(|()| None),
         "SessionStart" => (AgentState::Done, true),
         "UserPromptSubmit" => (AgentState::Working, true),
         "PostToolUse" => (AgentState::Working, false),
@@ -178,25 +201,12 @@ fn of_claude(event: &str) -> Result<Option<String>> {
     }
     let open = if opens { place::opening_of(&svc, id, text("cwd").map(str::to_string))? } else { None };
     svc.report(Report { agent: id, kind: keys::CLAUDE, state, open })?;
+    if event == "SessionEnd" || event == "Stop" && guard::none_left(&input) {
+        svc.no_subagents(id)?;
+    }
     mux::mark_current_pane(id, state == AgentState::Closed);
     if event == "SessionStart" {
         started();
     }
     Ok(None)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn an_agy_that_answers_one_prompt() {
-        let of = |args: &[&str]| headless(&args.iter().map(|a| a.to_string()).collect::<Vec<_>>());
-        for args in [&["-p", "hi"][..], &["--model", "m", "--print", "hi"], &["--prompt=hi"], &["-p=hi"]] {
-            assert!(of(args), "{args:?}");
-        }
-        for args in [&[][..], &["-i", "hi"], &["-i", "-p is a flag"], &["-i", "--print"], &["--print-timeout", "5s"], &["-c"], &["p"]] {
-            assert!(!of(args), "{args:?}");
-        }
-    }
 }

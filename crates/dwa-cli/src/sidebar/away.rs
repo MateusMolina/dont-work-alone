@@ -1,5 +1,5 @@
 //! Whether the person is away from this machine, whatever app they work in: by the last key or
-//! mouse event the system saw, not by what happens in the terminal (r-away).
+//! mouse event the system saw, not by what happens in the terminal (::away).
 
 use super::tmux;
 use dwa_core::service::Presence;
@@ -128,7 +128,7 @@ mod tests {
     }
 
     #[test]
-    fn r_away_a_video_is_no_exception_and_a_locked_screen_counts_at_once() {
+    fn rule_away_a_video_is_no_exception_and_a_locked_screen_counts_at_once() {
         let mut w = Watch::default();
         assert_eq!(w.judge(10_000, Signs { idle: 400, ..Signs::default() }, 300), Presence::Away(9_900));
         assert_eq!(w.judge(10_006, Signs { locked: true, ..Signs::default() }, 300), Presence::Away(10_006));

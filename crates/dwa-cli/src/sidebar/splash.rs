@@ -12,8 +12,12 @@ use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 use std::time::{Duration, Instant};
 
-/// A break may begin while the person types: keys count only once none came for this long.
+/// Typing is over once no key came for this long.
 const STILL: Duration = Duration::from_millis(1500);
+/// The same key as often as this in a row is no typing.
+const MEANT: u32 = 3;
+/// Shown as long as keys do not count.
+pub const TYPING: &str = "keys count once you stop typing   ·   or press one 3 times";
 
 const DIGITS: [[&str; 5]; 10] = [
     ["███", "█ █", "█ █", "█ █", "███"],
@@ -28,6 +32,33 @@ const DIGITS: [[&str; 5]; 10] = [
     ["███", "█ █", "███", "  █", "███"],
 ];
 
+/// A screen may come while the person types: which keys are meant for it (::break).
+pub struct Typing {
+    last: Instant,
+    over: bool,
+    same: (KeyCode, u32),
+}
+
+impl Typing {
+    /// For a screen that comes at `at`, by itself unless the person `asked` for it.
+    pub fn new(at: Instant, asked: bool) -> Typing {
+        Typing { last: at, over: asked, same: (KeyCode::Null, 0) }
+    }
+
+    pub fn over(&mut self, at: Instant) -> bool {
+        self.over |= at.duration_since(self.last) >= STILL;
+        self.over
+    }
+
+    /// Whether `key`, pressed at `at`, counts.
+    pub fn meant(&mut self, key: KeyCode, at: Instant) -> bool {
+        self.same = (key, if self.same.0 == key { self.same.1 + 1 } else { 1 });
+        let over = self.over(at);
+        self.last = at;
+        over || self.same.1 >= MEANT
+    }
+}
+
 pub fn run() -> Result<()> {
     let svc = programs::open()?;
     let renewed = tmux::renewed();
@@ -39,7 +70,7 @@ pub fn run() -> Result<()> {
 }
 
 pub fn show(svc: &Svc, renewed: &str, terminal: &mut ratatui::DefaultTerminal) -> Result<()> {
-    let (mut last, mut still) = (Instant::now(), false);
+    let mut typing = Typing::new(Instant::now(), false);
     let mut failed = String::new();
     loop {
         let st = svc.status()?;
@@ -47,17 +78,13 @@ pub fn show(svc: &Svc, renewed: &str, terminal: &mut ratatui::DefaultTerminal) -
         if tmux::renewed() != renewed {
             return Ok(());
         }
-        terminal.draw(|f| draw(f, &st, &failed))?;
-        if !event::poll(Duration::from_millis(500))? {
+        let heard = typing.over(Instant::now());
+        terminal.draw(|f| draw(f, &st, heard, &failed))?;
+        if !event::poll(Duration::from_millis(if heard { 500 } else { 100 }))? {
             continue;
         }
         let Event::Key(k) = event::read()? else { continue };
-        if k.kind == KeyEventKind::Release {
-            continue;
-        }
-        still |= last.elapsed() >= STILL;
-        last = Instant::now();
-        if !still {
+        if k.kind == KeyEventKind::Release || !typing.meant(k.code, Instant::now()) {
             continue;
         }
         let did = match k.code {
@@ -93,7 +120,7 @@ pub fn glyphs(text: &str) -> Vec<String> {
     (0..5).map(row).collect()
 }
 
-fn draw(f: &mut Frame, st: &Status, failed: &str) {
+fn draw(f: &mut Frame, st: &Status, heard: bool, failed: &str) {
     let Some(b) = &st.rest else { return };
     let over = b.overdue();
     let color = if over { Color::Yellow } else { Color::Green };
@@ -104,7 +131,8 @@ fn draw(f: &mut Frame, st: &Status, failed: &str) {
     lines.extend(large(secs, over).into_iter().map(|l| Line::styled(l, Style::new().fg(color))));
     let under = if b.meant == 0 { String::new() } else if over { format!("over the {} min", b.meant / 60) } else { format!("left of {} min", b.meant / 60) };
     lines.extend([Line::raw(""), Line::styled(under, dim), Line::raw(""), Line::from(view::day_circles(st, Style::new())), Line::raw("")]);
-    lines.push(Line::styled(if over { "any key  go on" } else { "+ -  5 min more, less   ·   Space  go on   ·   Esc  hide this" }, dim));
+    let keys = if over { "any key  go on" } else { "+ -  5 min more, less   ·   Space  go on   ·   Esc  hide this" };
+    lines.push(Line::styled(if heard { keys } else { TYPING }, dim));
     lines.push(Line::styled(failed.to_string(), Style::new().fg(Color::Red)));
     let area = f.area();
     let height = (lines.len() as u16).min(area.height);
@@ -120,5 +148,24 @@ mod tests {
     fn large_digits() {
         assert_eq!(large(605, false)[0], " █  ███   ███ ███");
         assert!(large(6000, true).iter().all(|l| l.chars().count() == 25));
+    }
+
+    /// Which of `keys` count, one every `every` ms, on a screen that came by itself.
+    fn heard(keys: &str, every: u64) -> Vec<bool> {
+        let start = Instant::now();
+        let mut typing = Typing::new(start, false);
+        keys.chars().zip(1..).map(|(c, n)| typing.meant(KeyCode::Char(c), start + Duration::from_millis(n * every))).collect()
+    }
+
+    #[test]
+    fn rule_break_typing_under_way_does_not_count() {
+        assert!(!heard("one more. And  a - b, c++ and then the rest of it", 200).contains(&true));
+        assert_eq!(heard("a ", 1500), [true, true], "after a pause every key does");
+    }
+
+    #[test]
+    fn rule_break_a_key_pressed_again_and_again_counts() {
+        assert_eq!(heard("    ", 200), [false, false, true, true]);
+        assert_eq!(heard("a    b ", 200), [false, false, false, true, true, false, false], "what is typed after it does not");
     }
 }

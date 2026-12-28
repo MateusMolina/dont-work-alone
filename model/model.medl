@@ -2,7 +2,7 @@
 
 dwa shows a person who works with several agents at once where their attention goes, when to rest, and which agent needs them.
 This page is all of it that they need to know: the words, the rules, and what they cannot see.
-Each rule has a case with its result, which a test checks.
+Each rule has a case with its result, which a test checks. How agents give work to others is on a page of its own, `route.medl`.
 
 ## Words
 ::words
@@ -20,118 +20,117 @@ Each rule has a case with its result, which a test checks.
     What the @window has that the person went to or typed in last, in any terminal of the machine.
 
 [:def::clock] Clock
-    What counts the time of @focus. It runs or stands still.
+    What counts the time of @def::focus. It runs or stands still.
 
 [:def::circle] Circle
     45 minutes on the @clock, a setting. Shown `●` when full, a grey `●` from the half, `○` before.
 
 [:def::break] Break
-    Rest: the @clock stands still. After a full @circle it is meant to last 10 minutes, a setting, and is overdue after that; any other is overdue from its start.
+    Rest: the @clock stands still. After a full @def::circle it is meant to last 10 minutes, a setting, and is overdue after that; any other is overdue from its start.
 
 [:def::day] Day
     From 4 in the morning, a setting, to the next. Each starts with no time.
 
 [:def::target] Target
-    How many full @circle[:pl] a @day should have.
+    How many full @def::circle[:pl] a @day should have.
 
 [:def::sidebar] Sidebar
-    The pane at the left of every @window: the @clock and the @circle[:pl] of the @day, and below them the @window[:pl].
-
-[:def::run] Run
-    One piece of work that an @agent gives to other agents.
+    The pane at the left of every @window: the @clock and the @def::circle[:pl] of the @day, and below them the @window[:pl].
 
 ## The clock
 ::rules-clock
 
-[:rule::r-focus]
-    The time on the @clock goes to the @repository of the pane used last in the @window that has the @focus, whichever @agent works meanwhile. In another app, such as a browser, it still goes there. A pane has the @repository of its @agent, or without one that of its folder, whatever other session the @agent shows. While that pane is in no @repository, the time stays with the one used last in the @window, if a pane is still in it.
+[:rule::focus]
+    The time on the @clock goes to the @repository of the pane used last in the @window that has the @def::focus, whichever @agent works meanwhile. In another app, such as a browser, it still goes there. A pane has the @repository of its @agent, or without one that of its folder, whatever other session the @agent shows. While that pane is in no @repository, the time stays with the one used last in the @window, if a pane is still in it.
     [:case] An agent works in `shop-api` for 20 minutes. You are in a shell in `notes` for 5 of them, then read in the browser for 15: `notes` gets 20 minutes, `shop-api` none.
     [:case] A window has a shell in `shop-web` and one in `/etc`. You work 20 minutes in the first, look something up in the second and read in the browser for 10: `shop-web` gets 30 minutes.
     [:case] In a pane opened in `notes`, Claude Code shows you for 10 minutes a session of `shop-web`: `notes` gets them.
 
-[:rule::r-start]
+[:rule::start]
     dwa starts with tmux, with an @agent or without. The first thing the person does in tmux on a @day starts the @clock: opening it, going to a @window or typing.
     [:case] You open tmux at 9:00, read, scrolling now and then, and write the first prompt at 9:20: at 9:30 the clock says 30.
 
-[:rule::r-circle]
-    A @circle fills however its time is split. The @day has the circles of all its time, a @repository those of its own.
+[:rule::circle]
+    A @def::circle fills however its time is split. The @day has the circles of all its time, a @repository those of its own.
     [:case] 30 minutes in `shop-api`, then 30 in `shop-web`: the day shows `●○`, each repository a grey `●`, and the break came 15 minutes into `shop-web`.
 
-[:rule::r-break]
-    A full @circle starts a @break, and so does Space in the @sidebar. It covers every terminal that shows tmux, thin @sidebar or not, and what is typed there reaches no @agent; until it is overdue Esc uncovers it, and the @break goes on. After it the @clock goes on where it stood, however long the @break was.
+[:rule::break]
+    A full @def::circle starts a @def::break, and so does Space in the @sidebar. It covers every terminal that shows tmux, thin @sidebar or not, and what is typed there reaches no @agent; until it is overdue Esc uncovers it, and the @def::break goes on. Typing that was under way when it comes does nothing there: keys count once none came for a second and a half, or from the third press of the same one in a row, and until then the screen says so. After it the @clock goes on where it stood, however long the @def::break was.
     [:case] You press Space at minute 40 and have lunch for an hour: the next break starts by itself 5 minutes after it.
+    [:case] A circle is full in the middle of a sentence, and you finish it before you look up: the break goes on. Then you press Space again and again: the third one ends it.
 
-[:rule::r-break-end]
-    Space ends a @break. Once it is overdue, which is shown with a `+`, anything done in tmux ends it too; other apps do not. It never outlasts its @day.
+[:rule::break-end]
+    Space ends a @def::break. Once it is overdue, which is shown with a `+`, anything done in tmux ends it too; other apps do not. It never outlasts its @day.
     [:case] A circle is full at 10:00. You type in tmux at 10:05, watch a film from 10:10, and type in tmux at 12:00: the clock runs from 12:00.
     [:case] You press Space at 11:00, and the break shows `+`, not 10 minutes. You read in the browser until 11:04, and a key in tmux, Esc too, ends it: the clock runs from 11:04.
 
-[:rule::r-away]
-    After 5 minutes, a setting, without any input to the machine a @break starts, also during a video. A locked screen or sleep, as when the lid is closed, starts it at once. Where the system does not tell when the last input was, only sleep does.
+[:rule::away]
+    After 5 minutes, a setting, without any input to the machine a @def::break starts, also during a video. A locked screen or sleep, as when the lid is closed, starts it at once. Where the system does not tell when the last input was, only sleep does.
     [:case] At minute 20 you read on paper for 4 minutes, scroll, and leave for half an hour without locking: a break started, and the clock says 29 when you are back.
 
-[:rule::r-one-clock]
-    Of machines that sync, the one used last has the @clock, and only that one starts a @break, which holds on all. Several tmux servers of a machine have one @clock. A @window with ssh is a @window like any other, and in a tmux reached over ssh dwa does not start; if it already runs there, that terminal does not count.
+[:rule::one-clock]
+    Of machines that sync, the one used last has the @clock, and only that one starts a @def::break, which holds on all. Several tmux servers of a machine have one @clock. A @window with ssh is a @window like any other, and in a tmux reached over ssh dwa does not start; if it already runs there, that terminal does not count.
     [:case] You type ssh in a shell in `shop-web` and work on the server for 15 minutes: `shop-web` gets them, whatever is done there, and no sidebar shows on the server.
 
-[:rule::r-leave]
+[:rule::leave]
     The @clock stops when no terminal shows tmux any more: detached, closed or ended. An @agent whose tmux ended is closed. As long as a terminal shows tmux, other apps count.
     [:case] You detach at minute 20, watch a film for two hours and attach again: the clock says 20, there and on every machine that syncs.
     [:case] At minute 30 you leave tmux open, watch a film for two hours in the browser and type in tmux: a break started at 35, your key ends it, and the day has no circle more.
 
-[:rule::r-quit]
-    `q` in the @sidebar quits in that tmux: there nothing shows and nothing counts until `dwa`, or until it starts anew. First a screen shows the time of the @day, its @circle[:pl] and its @repository[:pl], and which @agent[:pl] wait for the person: only a second `q` quits, and the screen closes once the last sync went well; `+` brings the screen again in 5 minutes, and Esc stays.
+[:rule::quit]
+    `q` in the @sidebar quits in that tmux: there nothing shows and nothing counts until `dwa`, or until it starts anew. First a screen shows the time of the @day, its @def::circle[:pl] and its @repository[:pl], and which @agent[:pl] wait for the person: only a second `q` quits, and the screen closes once the last sync went well; `+` brings the screen again in 5 minutes, and Esc stays. When it comes by itself, keys count as on that of a @def::break.
     [:case] You use one machine, press `q` twice at minute 10, work on for half an hour, open a new agent, and run `dwa`: the sidebar is back only then, and the clock says 10, as on every machine that syncs.
     [:case] An agent in `shop-web` waits for you and one in `notes` works. You press `q`, then `+`, answer the first, and go on: 5 minutes later the screen comes by itself and names none. `q` quits, and both agents work on; Esc would have changed nothing.
 
 ## The sidebar
 ::rules-sidebar
 
-[:rule::r-thin]
+[:rule::thin]
     `a` in the @sidebar makes it thin, and wide again; it stays so when tmux starts anew. In a @window of less than 100 columns it is always thin. Thin, it takes the same keys, and nothing changes for the @clock.
     [:case] You make it thin at minute 10, restart the machine, and open tmux: it is thin, and shows 10.
 
-[:rule::r-session]
+[:rule::session]
     `dwa sidebar session` hides the @sidebar in that tmux session, and brings it back; `on` and `off` set it either way. Other sessions keep theirs, and a @window shared by several sessions keeps it while one shows it. Only the panes go: the @clock counts on, and `q` takes the mark away too.
     [:case] You hide it in one of two sessions while a third shares a window with it: the shared window keeps the sidebar, the rest of that session loses it, and the clock runs on.
 
-[:rule::r-windows]
+[:rule::windows]
     The @sidebar lists every @window of its tmux session, with its number, in their order, but those of one @repository together where the first of them is. One with @agent[:pl] has a line for each, under the @repository of that @agent, with its state: a turning sign while it works, `?` when it waits for the person, `✓` when it is done. The arrows choose a line for the keys. Of other tmux sessions it lists only the @agent[:pl], and where they are. Of the @agent[:pl] in the background, in no @window, it shows how many work for a @repository, and lists one only while it waits for the person. A @window chosen, or an @agent gone to, changes only the terminal where that was done, even when grouped tmux sessions show the same @window[:pl] in two.
     [:case] Windows 0 `shop-api`, 1 `shop-web`, 2 `notes`, 3 `shop-api` are listed as 0, 3, 1, 2.
-    [:case] The agent in window 1 of `notes` gave work to three others, and you open a second one in window 2: `notes` shows 1, 2 and `+3 in the background`, until those finish.
+    [:case] You send two agents of `notes` to the background while they work, and open a third in window 2: `notes` shows 2 and `+2 in the background`, until those finish.
     [:case] You send an agent of `notes` to the background, and it asks for a permission: it has a line with `?` and no number under `notes`, until you answer.
     [:case] Two terminals show `work` and its group `other`, in windows 0 and 1: you choose window 2 in the sidebar of the second, or go to the agent in it, and only the second shows it, in `other`, the first staying in window 0 of `work`, whichever you used last.
 
-[:rule::r-git]
+[:rule::git]
     Below a @window stands where its folder is in git: `⌥` the branch, `↑` commits not pushed, `↓` those of the remote that are not here, and `□` its folder, if that is a worktree or the @repository is open in several. All of it is grey when that is the main branch, in the main folder, with nothing to push or pull; else the symbols are magenta. `g` hides it, and shows it again.
     [:case] You commit twice in the worktree `api-login` on the branch `fix-login`, which was never pushed: it shows `⌥ fix-login ↑2` and below it `□ api-login`. A window on `main` with everything pushed shows `⌥ main`, all grey.
     [:case] `alice/shop-web` is cloned in the folders `shop` and `web`, and `bob/shop-web` is another: the first two stand together under `alice/shop-web`, one with `□ shop` and one with `□ web`, and the third under `bob/shop-web`.
 
-[:rule::r-close]
-    An @agent leaves the @sidebar when it closes, and a @repository with its last @window; the time stays in that of the @day. `x` closes the @agent chosen, a busy one only at the second `x`, and nothing else.
-    [:case] The only agent of `handbook` closes after 50 minutes of focus: `handbook` keeps its circles and a grey line for the shell, until that is closed too.
+[:rule::close]
+    `x` in the @sidebar wraps up the @window of the line chosen: all that runs in its panes, @agent[:pl] and other programs alike, is asked to end and gets five seconds for it, and then the @window closes, in every session that shows it. It asks for a second `x` when something would be lost: an @agent works or waits, a program other than a shell runs in the @window, or the tmux session ends with it. An `x` right after one that closed something asks too. When an @agent there cannot be ended, nothing closes, and it says why. A @repository leaves the @sidebar with its last @window; its time stays in that of the @day.
+    [:case] Window 3 has an agent that is done, and vim beside it. You press `x` twice on it: the first says that vim runs there, the second ends the agent and vim gracefully and closes the window.
+    [:case] Window 4 has a shell in which a build runs, window 5 an idle shell. You press `x` twice on 4: the first says that the build runs, the second ends it gracefully and closes 4. An `x` once more asks first, so 5 stays.
+    [:case] The only agent of `handbook` is done, alone in its window, after 50 minutes of focus. You press `x` on it: the @window closes at once and `handbook` leaves the sidebar. Its 50 minutes stay in the day.
 
-[:rule::r-target]
-    A @target reached is said and stops nothing.
+[:rule::subagents]
+    An @agent has a line of its own, whoever opened it and in whatever @repository or worktree. A @route/subagent has none: the @agent at the top that gave the work shows how many of them run now, `+3 subagents`, and nothing when none do. As long as one runs, an @agent that finished its answer shows as working, not as done, in `dwa status` too. Those that a @route/subagent starts count there too. The number stays on its machine.
+    [:case] The agent in `shop-api` gives work to two subagents, one in claude and one in agy, and the first gives a part of it to a third: `+3 subagents` under the agent in `shop-api`, and no new line.
+    [:case] The agent in `shop-api` finds a problem in `shop-web` and opens a claude there in a new window, for you to talk to: it has a line of its own under `shop-web`, and no number changes.
+    [:case] It opens a second one in a worktree of `shop-api` itself: it has a line of its own under `shop-api`, with the folder of the worktree.
+    [:case] An agent finishes its answer while two of its subagents still work: it shows as working, with `+2 subagents`, and as done when both have ended.
+
+[:rule::target]
+    A @def::target reached is said and stops nothing.
     [:case] The target is 8: the day is done with the 8th circle, and the 9th fills, shows 9/8 and starts a break like any other.
 
-[:rule::r-stats]
-    `s` shows the time in each @repository over the last seven @day[:pl], weeks or months, closed ones too, and what came of the @run[:pl] of that stretch: by kind of work, with the model the next one goes to, and by model.
+[:rule::stats]
+    `s` shows the time in each @repository over the last seven @day[:pl], weeks or months, closed ones too, and what came of the @def::route/run[:pl] of that stretch: by kind of work, with the model the next one goes to, and by model.
     [:case] Today is Wednesday, and you worked an hour in `shop-api` at 1 in the night: the hour stands under Tuesday, and in this week.
 
-## The agents
-::rules-agents
+## Several machines
+::rules-machines
 
-[:rule::r-route]
-    An @agent that gives work away asks dwa first, which says whether to, and to which model, by the kind of the work, what similar @run[:pl] came to, and what is left of each quota. One that an @agent starts without asking is refused; the person starts any. After ten good results in a row the next is a model cheaper, after a bad one it goes back.
-    [:case] Ten tasks of one kind that Opus did were all fine: the next goes to Sonnet.
-
-[:rule::r-runs]
-    Every @run is recorded, with what came of it as far as its @agent says, and is never removed. dwa asks the person for nothing: no goal, no result, no task.
-    [:case] You close an agent after it gave away three pieces of work and judged two: all three stay, one without an outcome, and dwa asks nothing.
-
-[:rule::r-sync]
-    Machines that sync share the time, the @break[:pl], the @run[:pl] and the settings, over a private git repository, as long as tmux runs, and lose nothing that either added. An @agent stays on its machine: no other lists it. What could not be sent goes with the next start. While the screen of `q` is open none begins, for a minute at most: the one after the second `q` sends all, if anything is left. Where both changed the same thing, that of the machine that syncs last holds on both. `↕` in the @sidebar, and on the screen of `q`, is grey when the last sync went well, white while one goes on, and yellow when it failed; `?` says when, or why.
+[:rule::sync]
+    Machines that sync share the time, the @def::break[:pl], the @def::route/run[:pl] and the settings, over a private git repository, as long as tmux runs, and lose nothing that either added. An @agent stays on its machine: no other lists it. What could not be sent goes with the next start. While the screen of `q` is open none begins, for a minute at most: the one after the second `q` sends all, if anything is left. Where both changed the same thing, that of the machine that syncs last holds on both. `↕` in the @sidebar, and on the screen of `q`, is grey when the last sync went well, white while one goes on, and yellow when it failed; `?` says when, or why.
     [:case] The laptop is offline all morning while you work an hour on it, and half an hour on the desktop: once both have synced, the day says 1h30 on both.
     [:case] You quit with the network down: the screen says `not synced: offline`. With an expired login it says what git said. It stays until a key, while after a sync that went well it closes by itself.
 
@@ -143,8 +142,9 @@ Each rule has a case with its result, which a test checks.
 - **Changed of yours:** `dwa setup` adds one line to the configuration of tmux, if you agree, and takes it out again.
 - **Taken from files that Claude Code does not document:** in which session a conversation goes on that was sent to the background. A new version may end that; the window then shows the state it had before.
 - **Can be lost:** what is typed at the moment a break starts, and the key that ends it.
-- **Not known:** what agents on a server do that is reached over ssh, and when an agy that was given work ends: it is not in the number of those in the background.
+- **Lost with `x`:** what a program does not keep when it is asked to end, such as unsaved text in an editor without a swap file, and what a shell runs in the background.
+- **Not known:** what agents on a server do that is reached over ssh.
 - **Known to git only since the last fetch:** what `↓` counts. dwa does not fetch. Changed files that are not committed are not shown.
 - **Off by a little:** a `cd`, a commit or a moved window shows after about 4 seconds; the time of another machine, after about a minute.
-- **Not tried yet:** a real sleep of the machine, shutting it down with tmux open, a real ssh, `x` on a real Claude Code or agy.
+- **Not tried yet:** a real sleep of the machine, shutting it down with tmux open, a real ssh, `x` on a real agy.
 - **Only on macOS:** noticing that you are away, other than by sleep.

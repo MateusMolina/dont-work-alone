@@ -1,5 +1,5 @@
 //! Sync through a git repo you bring (`dwa sync init <url>`, with your credentials already set
-//! up for it): r-sync. `engine` syncs, `merge` merges. Here: where the mirror lives, which
+//! up for it): ::sync. `engine` syncs, `merge` merges. Here: where the mirror lives, which
 //! machine this is, the syncs around a command that writes, and the `dwa sync` commands.
 //!
 //! No machine holds the data: each works on its own copy and merges the others' edits in, so
@@ -256,7 +256,7 @@ fn work(loc: &Location, stop: &AtomicBool, said: &Mutex<Option<String>>) {
         }
         std::thread::sleep(Duration::from_millis(500));
     }
-    // r-leave: what changed last, such as that the clock stopped, goes out too.
+    // ::leave: what changed last, such as that the clock stopped, goes out too.
     let _ = newer(s.last_sync());
 }
 
