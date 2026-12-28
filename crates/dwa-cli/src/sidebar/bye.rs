@@ -77,7 +77,7 @@ enum End {
 }
 
 fn read(svc: &Svc) -> Result<Bye> {
-    let st = svc.status()?;
+    let st = crate::running::status(svc)?;
     let here = |state| st.agents.iter().filter(move |a| a.state == state);
     let waiting = here(AgentState::Waiting).cloned().collect();
     let working = here(AgentState::Working).count();
