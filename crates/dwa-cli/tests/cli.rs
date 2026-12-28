@@ -581,6 +581,25 @@ fn rule_person_an_agent_to_talk_to_needs_no_route() {
 }
 
 #[test]
+fn rule_windows_a_conversation_that_went_on_in_the_background_is_there_once() {
+    let m = Machine::new("parked");
+    for id in ["old", "new", "other"] {
+        m.hook("UserPromptSubmit", json!({"session_id": id})).silent();
+    }
+    m.hook("Stop", json!({"session_id": "new"})).silent();
+    let agents = || {
+        let mut all: Vec<String> = m.json(&["status", "--json"])["agents"].as_array().unwrap().iter().map(|a| format!("{} {}", a["id"].as_str().unwrap(), a["state"].as_str().unwrap())).collect();
+        all.sort();
+        all
+    };
+    assert_eq!(agents(), ["new done", "old working", "other working"]);
+    // It never said that it stopped.
+    m.file("person/.claude/sessions/1.json", r#"{"pid":1,"sessionId":"old","kind":"interactive","parkedJobId":"j"}"#);
+    m.file("person/.claude/sessions/2.json", r#"{"pid":2,"sessionId":"new","kind":"bg","jobId":"j"}"#);
+    assert_eq!(agents(), ["new done", "other working"]);
+}
+
+#[test]
 fn rule_subagents_all_that_run_count_for_the_agent_at_the_top() {
     let m = Machine::new("count");
     m.dwa(&["agent", "done", "--id", "a", "--open"]);

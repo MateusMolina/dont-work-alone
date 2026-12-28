@@ -42,17 +42,25 @@ pub fn sessions() -> Vec<Value> {
 }
 
 /// The session in which the conversation of `agent_session_id` went on in the background. Others
-/// that its program shows are none of its own.
+/// that its program shows are none of its own. A program that crashed left its record behind: the
+/// latest one counts.
 pub fn continued(all: &[Value], agent_session_id: &str) -> Option<String> {
-    let job = all.iter().find(|v| v["sessionId"] == agent_session_id)?["parkedJobId"].as_str()?;
+    let own = all.iter().filter(|v| v["sessionId"] == agent_session_id).max_by_key(|v| v["startedAt"].as_u64())?;
+    let job = own["parkedJobId"].as_str()?;
     all.iter().find(|v| v["kind"] == "bg" && v["jobId"] == job)?["sessionId"].as_str().map(str::to_string)
 }
 
-/// The status, with the subagents that work now (::subagents).
+/// The status, with the subagents that work now (::subagents). A conversation that went on in the
+/// background is there once, as the session it goes on in: the one before may never say that it
+/// stopped (::windows).
 pub fn status(svc: &Svc) -> dwa_core::Result<Status> {
     let mut st = svc.status()?;
     let mut sys = sysinfo::System::new();
     st.settle(|p| programs::runs(&mut sys, p.pid, p.started));
+    if !st.agents.is_empty() {
+        let sessions = sessions();
+        st.agents.retain(|a| continued(&sessions, &a.id).is_none());
+    }
     Ok(st)
 }
 
@@ -138,6 +146,9 @@ mod tests {
         ];
         assert_eq!(continued(&all, "a").as_deref(), Some("b-1"));
         assert_eq!(continued(&all, "d"), None);
+        // It crashed, and was resumed since.
+        let resumed = [serde_json::json!({"sessionId": "a", "startedAt": 2}), serde_json::json!({"sessionId": "a", "startedAt": 1, "parkedJobId": "b"}), all[1].clone()];
+        assert_eq!(continued(&resumed, "a"), None);
     }
 
     #[test]
