@@ -290,7 +290,7 @@ pub struct Client {
     /// the terminal tells.
     pub active: Ts,
     pub focused: bool,
-    /// Whether it came over ssh: the person sits at another machine (r-one-clock).
+    /// Whether it came over ssh: the person sits at another machine (::one-clock).
     pub ssh: bool,
     pub session: String,
 }

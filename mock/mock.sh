@@ -9,11 +9,15 @@
 #   mock.sh five      the 5 minutes of `+` are over
 #   mock.sh full      the circle is full in 10 seconds
 #   mock.sh away      you are away after 1 minute without input, not 5
+#   mock.sh subagents the agent in `api` gives work to one more (each time);   mock.sh fewer    one ends
+#   mock.sh swarm     it gives work to three, two in claude and one in agy, for 30 seconds
+#   mock.sh other     an agent opens another for you, in shop-web;   mock.sh same    in a worktree of shop-api
+#   mock.sh bypass    what claude and agy are told when an agent starts another without a route
 #   mock.sh reset     start over;   mock.sh stop    close it
 # DWA_MOCK=<name> makes a second copy beside it.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd); repo=$(dirname "$here")
-name=${DWA_MOCK:-dwa-breaks}
+name=${DWA_MOCK:-dwa-mock}
 root=${DWA_MOCK_ROOT:-$HOME/.cache/$name}
 export DWA="$root/bin/dwa" DWA_HOME="$root/home"
 export CLAUDE_CONFIG_DIR="$root/claude"
@@ -74,7 +78,17 @@ full() {
   t new-window -d -n web -c "$root/work/shop-web" "'$here/claude' m2 waiting 'Choose a date picker'; exec $SHELL"
   t new-window -d -n notes -c "$root/work/notes"
   t new-window -d -n tests -c "$root/work/shop-api" "'$here/claude' m3 done 'Tests for the cart'; exec $SHELL"
+  t split-window -d -h -t work:tests -c "$root/work/shop-api" "less README.md; exec $SHELL"
+  t new-window -d -n readme -c "$root/work/notes" "less README.md; exec $SHELL"
 }
+# A subagent of the agent in `api`, as the hooks record it.
+gives() { route "$1"; sql "INSERT INTO run_agent(id,run,start,agent,started_at) VALUES('s$id','$id','s$id','s$id',$(date +%s));"; }
+route() { # runner
+  id=$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')
+  sql "INSERT INTO run(id,at,by,kind,answer,tier,model,runner,pool) VALUES('$id',$(date +%s),'m1','build','settled','sonnet','sonnet','$1','claude');"
+}
+sql() { sqlite3 "$DWA_HOME/dwa.db" ".timeout 3000" "$1"; }
+opens() { t new-window -d -n new -c "$root/work/$1" "'$here/claude' m$(date +%s) waiting '$2'; exec $SHELL"; }
 # dwa outlives tmux for some seconds, to stop the clock.
 down() { up && t kill-server; for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do pgrep -f "$root/bin/dwa" >/dev/null || return 0; sleep 1; done; }
 up() { t has-session 2>/dev/null; }
@@ -93,6 +107,18 @@ case ${1:-open} in
          done ;;
   calm) "$DWA" agent working --id m2 ;;
   waits) "$DWA" agent waiting --id m2 ;;
+  subagents) gives claude ;;
+  fewer) sqlite3 "$DWA_HOME/dwa.db" ".timeout 3000" "UPDATE run_agent SET ended_at = $(date +%s) WHERE id = (SELECT id FROM run_agent WHERE ended_at IS NULL LIMIT 1)" ;;
+  swarm) for p in claude agy; do cp "$here/headless" "$root/bin/$p"; done; echo 'Write the tests' > "$root/brief.md"
+         for p in claude agy claude; do route $p; t run-shell -b "cd '$root/work/shop-api' && '$DWA' run $id '$root/brief.md' > '$root/$id.out'"; done ;;
+  other) opens shop-web 'Plan the checkout with you' ;;
+  same) d="$root/work/shop-api__worktrees/coupons"; [ -d "$d" ] || git -C "$root/work/shop-api" worktree add -q -b coupons "$d" main
+        opens shop-api__worktrees/coupons 'Coupons in the cart' ;;
+  bypass) said() { env -u CLAUDE_CODE_ENTRYPOINT "$DWA" hook "$@" | sed -E 's/.*"(permissionDecision|decision)":"([a-z_]+)".*"(permissionDecisionReason|reason)":"([^"]*)".*/  \2: \4/; s/\\n/\n  /g'; echo; }
+          for why in 'Look at the page' 'no route: it needs a browser'; do
+            echo "claude, its Agent tool, \"$why\""; echo '{"session_id":"m1","tool_name":"Agent","tool_use_id":"b","tool_input":{"description":"'"$why"'"}}' | said PreToolUse
+            echo "agy, invoke_subagent, \"$why\""; echo '{"conversationId":"m1","toolCall":{"id":"b","name":"invoke_subagent","args":{"Subagents":[{"Role":"'"$why"'"}]}}}' | said --agent agy PreToolUse
+          done; "$DWA" agent waiting --id m1 ;;
   offline) answers "echo 'ssh: Could not resolve hostname example.com' >&2; false" ;;
   refused) answers "echo 'git@example.com: Permission denied (publickey).' >&2; false" ;;
   online) answers 'sleep 1; git-upload-pack' ;;
@@ -106,5 +132,5 @@ case ${1:-open} in
   away) "$DWA" config set away-after 1 ;;
   reset) down; rm -rf "$root"; exec "$0" open ;;
   stop) down ;;
-  *) sed -n '2,14p' "$0"; exit 1 ;;
+  *) sed -n '2,18p' "$0"; exit 1 ;;
 esac

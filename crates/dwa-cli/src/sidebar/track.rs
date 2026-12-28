@@ -1,5 +1,5 @@
 //! What counts: one process for each tmux server, in the background, whether the sidebar is
-//! wide or thin (r-thin). It sees which window is looked at, when something is typed and
+//! wide or thin (::thin). It sees which window is looked at, when something is typed and
 //! whether the person is there, for `Service::turn` to bring the clock and the breaks to what
 //! they should be, and does whatever else is done once for all panes.
 
@@ -46,7 +46,7 @@ struct Tracker {
 }
 
 /// When something was last typed. tmux takes that a terminal gains or loses the focus for
-/// something done there too, which is no key (r-break-end).
+/// something done there too, which is no key (::break-end).
 #[derive(Default)]
 struct Keys(HashMap<String, (Ts, bool, Ts)>);
 
@@ -64,7 +64,7 @@ impl Keys {
     }
 }
 
-/// Which pane of a window has the time (r-focus): the one used last, the first of `panes`, but where
+/// Which pane of a window has the time (::focus): the one used last, the first of `panes`, but where
 /// that is in no repository, one in the repository `used` last there, or in any.
 fn counted<T>(panes: &[(Home, T)], used: Option<&Home>) -> usize {
     if panes[0].0.repository().is_some() {
@@ -154,7 +154,7 @@ pub fn run() {
             std::thread::sleep(NOTICE);
         }
     }
-    // r-leave: the tmux server ended.
+    // ::leave: the tmux server ended.
     if let Some(mut t) = tracker.or_else(|| Tracker::open().ok()) {
         let _ = t.close_all();
         let _ = t.stop();
@@ -222,7 +222,7 @@ impl Tracker {
         Ok(())
     }
 
-    /// While dwa is off here nothing counts (r-quit), but the agents still end with tmux.
+    /// While dwa is off here nothing counts (::quit), but the agents still end with tmux.
     fn rest(&mut self, s: &Snapshot) -> Result<()> {
         self.marks = marks(s);
         (self.away, self.keys) = (Watch::default(), Keys::default());
@@ -244,7 +244,7 @@ impl Tracker {
         Ok(())
     }
 
-    /// The pane used last, in whichever terminal something was done last (r-focus): what its
+    /// The pane used last, in whichever terminal something was done last (::focus): what its
     /// agent works on, or without one the folder it is in.
     fn looks(&mut self, s: &Snapshot) -> Result<Option<Looks>> {
         let typed = self.keys.typed(&s.clients);
@@ -294,10 +294,10 @@ impl Tracker {
 
     /// The names of the windows show what their agents do.
     fn icons(&self, s: &Snapshot) -> Result<()> {
+        let agents = if s.shown && s.panes.iter().any(|p| !p.mark.is_empty()) { crate::running::status(&self.svc)?.agents } else { Vec::new() };
         for p in s.panes.iter().filter(|p| !p.sidebar) {
-            let hidden = !s.shown || p.mark.is_empty();
-            let state: Option<AgentState> = if hidden { None } else { self.svc.agent(&p.mark)?.map(|a| a.state) };
-            let icon = state.map(|s| format!("{} ", view::state_icon(s))).unwrap_or_default();
+            let agent = agents.iter().find(|a| a.id == p.mark);
+            let icon = agent.map(|a| format!("{} ", view::state_icon(a.state))).unwrap_or_default();
             if icon != p.icon {
                 tmux::set_icon(&p.id, &icon);
             }
@@ -370,7 +370,7 @@ mod tests {
     }
 
     #[test]
-    fn r_focus_the_window_looked_at_last_has_the_time() {
+    fn rule_focus_the_window_looked_at_last_has_the_time() {
         let mut d = Day::new();
         d.until(5, "notes", 't');
         d.until(20, "notes", 'o');
@@ -378,7 +378,7 @@ mod tests {
     }
 
     #[test]
-    fn r_start_the_first_thing_done_in_tmux_starts_the_clock() {
+    fn rule_start_the_first_thing_done_in_tmux_starts_the_clock() {
         let mut d = Day::new();
         d.typed = d.start - 9 * 3600;
         d.until(10, "notes", 'o');
@@ -390,7 +390,7 @@ mod tests {
     }
 
     #[test]
-    fn r_circle_the_time_adds_up_and_a_full_one_starts_a_break() {
+    fn rule_circle_the_time_adds_up_and_a_full_one_starts_a_break() {
         let mut d = Day::new();
         d.until(30, "shop-api", 't');
         d.until(44, "shop-web", 't');
@@ -402,7 +402,7 @@ mod tests {
     }
 
     #[test]
-    fn r_break_the_clock_goes_on_where_it_stood() {
+    fn rule_break_the_clock_goes_on_where_it_stood() {
         let mut d = Day::new();
         d.until(40, "notes", 't');
         d.svc.space("laptop").unwrap();
@@ -416,7 +416,7 @@ mod tests {
     }
 
     #[test]
-    fn r_break_end_only_a_key_in_tmux_ends_an_overdue_one() {
+    fn rule_break_end_only_a_key_in_tmux_ends_an_overdue_one() {
         let mut d = Day::new();
         d.until(50, "notes", 't');
         assert!(d.rests(), "a circle was full 5 minutes ago");
@@ -431,7 +431,7 @@ mod tests {
     }
 
     #[test]
-    fn r_break_end_only_a_full_circle_gives_a_length() {
+    fn rule_break_end_only_a_full_circle_gives_a_length() {
         let mut d = Day::new();
         let meant = |d: &Day| d.svc.status().unwrap().rest.map(|r| (r.meant / 60, r.overdue()));
         d.until(20, "notes", 't');
@@ -452,7 +452,7 @@ mod tests {
     }
 
     #[test]
-    fn r_focus_a_folder_leaves_the_time_to_the_repository_used_last() {
+    fn rule_focus_a_folder_leaves_the_time_to_the_repository_used_last() {
         let (etc, web, notes) = (Home::Folder("/etc".into()), Home::Repository("shop-web".into()), Home::Repository("notes".into()));
         let panes = |all: &[&Home]| all.iter().map(|h| ((*h).clone(), ())).collect::<Vec<_>>();
         let three = panes(&[&etc, &notes, &web]);
@@ -463,7 +463,7 @@ mod tests {
     }
 
     #[test]
-    fn r_away_the_first_five_minutes_count_and_a_break_starts() {
+    fn rule_away_the_first_five_minutes_count_and_a_break_starts() {
         let mut d = Day::new();
         d.until(30, "notes", 't');
         d.until(34, "notes", '-');
@@ -477,7 +477,7 @@ mod tests {
     }
 
     #[test]
-    fn r_away_sleep_starts_a_break_at_once() {
+    fn rule_away_sleep_starts_a_break_at_once() {
         let mut d = Day::new();
         d.until(10, "notes", 't');
         d.clock.advance(300);
@@ -486,7 +486,7 @@ mod tests {
     }
 
     #[test]
-    fn r_away_a_key_just_before_sleep_does_not_end_the_break() {
+    fn rule_away_a_key_just_before_sleep_does_not_end_the_break() {
         let mut d = Day::new();
         d.until(10, "notes", 't');
         let looks = |typed, presence| Looks { home: repo("notes"), agent: None, typed, used: typed, presence };
@@ -501,7 +501,7 @@ mod tests {
     }
 
     #[test]
-    fn r_break_end_a_second_key_starts_no_new_one() {
+    fn rule_break_end_a_second_key_starts_no_new_one() {
         let mut d = Day::new();
         d.until(10, "notes", 't');
         d.svc.space("laptop").unwrap();
@@ -514,7 +514,7 @@ mod tests {
     }
 
     #[test]
-    fn r_away_who_goes_on_at_another_machine_has_no_break() {
+    fn rule_away_who_goes_on_at_another_machine_has_no_break() {
         let mut d = Day::new();
         d.until(10, "notes", 't');
         let input = d.input;
@@ -527,7 +527,7 @@ mod tests {
     }
 
     #[test]
-    fn r_one_clock_the_machine_used_last_has_it() {
+    fn rule_one_clock_the_machine_used_last_has_it() {
         let mut d = Day::new();
         d.until(10, "notes", 't');
         // The desktop is used from here on, over the same state as a sync would give it.
@@ -545,7 +545,7 @@ mod tests {
     }
 
     #[test]
-    fn r_one_clock_a_machine_in_use_all_along_takes_it_back() {
+    fn rule_one_clock_a_machine_in_use_all_along_takes_it_back() {
         let mut d = Day::new();
         d.until(10, "notes", 't');
         let (typed, input) = (d.typed, d.input);
@@ -572,7 +572,7 @@ mod tests {
     }
 
     #[test]
-    fn r_break_end_another_window_of_the_desktop_is_no_key() {
+    fn rule_break_end_another_window_of_the_desktop_is_no_key() {
         let mut k = Keys::default();
         let mut at = |active, focused| k.typed(&[Client { window: "@1".into(), name: "/dev/ttys1".into(), active, focused, ssh: false, session: String::new() }]);
         assert_eq!((at(10, true), at(20, true)), (10, 20));
@@ -581,7 +581,7 @@ mod tests {
     }
 
     #[test]
-    fn r_leave_without_tmux_nothing_counts() {
+    fn rule_leave_without_tmux_nothing_counts() {
         let mut d = Day::new();
         d.until(10, "notes", 't');
         d.svc.turn("laptop", None).unwrap();
@@ -590,7 +590,7 @@ mod tests {
     }
 
     #[test]
-    fn r_leave_a_film_with_tmux_open_fills_no_circle() {
+    fn rule_leave_a_film_with_tmux_open_fills_no_circle() {
         let mut d = Day::new();
         d.until(30, "notes", 't');
         d.until(150, "notes", '-');
@@ -600,7 +600,7 @@ mod tests {
     }
 
     #[test]
-    fn r_break_end_it_does_not_outlast_its_day() {
+    fn rule_break_end_it_does_not_outlast_its_day() {
         let mut d = Day::new();
         d.until(10, "notes", 't');
         d.until(17, "notes", '-');
@@ -613,7 +613,7 @@ mod tests {
     }
 
     #[test]
-    fn r_one_clock_a_break_holds_on_every_machine() {
+    fn rule_one_clock_a_break_holds_on_every_machine() {
         let mut d = Day::new();
         d.until(10, "notes", 't');
         d.svc.space("laptop").unwrap();
@@ -625,7 +625,7 @@ mod tests {
     }
 
     #[test]
-    fn r_one_clock_who_closes_the_machine_they_left_stops_nothing_at_the_other() {
+    fn rule_one_clock_who_closes_the_machine_they_left_stops_nothing_at_the_other() {
         let mut d = Day::new();
         d.until(10, "notes", 't');
         // The laptop knows nothing of the desktop yet, and its lid is closed after a minute there.
@@ -642,7 +642,7 @@ mod tests {
     }
 
     #[test]
-    fn r_target_a_full_day_goes_on() {
+    fn rule_target_a_full_day_goes_on() {
         let mut d = Day::new();
         d.svc.set_target("1", true).unwrap();
         d.until(130, "notes", 't');

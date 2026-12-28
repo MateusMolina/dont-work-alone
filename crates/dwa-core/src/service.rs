@@ -2,6 +2,7 @@
 //! Those for the work agents give away are in [`crate::route`]. Frontends draw; this decides.
 
 use crate::model::*;
+use crate::route::Process;
 use crate::store::Store;
 use crate::time::{Clock, Day, Ts};
 use crate::timeline::{self, parts, within};
@@ -54,8 +55,10 @@ pub mod keys {
 /// How often a running stretch is written as seen. Each write goes out with the next sync.
 const SEEN: i64 = 5 * 60;
 
-/// An agent given work that has not said for this long that it ended is taken to have.
-const LOST: i64 = 3 * 60 * 60;
+/// A subagent whose program has not said for this long that it ended is taken to have.
+pub(crate) const LOST: i64 = 3 * 60 * 60;
+/// Older ones that `dwa run` waits for are not looked for.
+const LONGEST: i64 = 7 * 24 * 60 * 60;
 
 /// How the id of a break begins that started because the person left a machine.
 const LEFT: &str = "away-";
@@ -138,6 +141,16 @@ pub struct Spent {
     pub secs: i64,
 }
 
+/// A subagent at work. One that a subagent started belongs to the agent at the top too.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Delegate {
+    /// The agent at the top.
+    pub by: String,
+    /// The `dwa run` that waits for it, which may have been killed. None for one that the program
+    /// of the agent started itself.
+    pub process: Option<Process>,
+}
+
 /// All that the sidebar shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Status {
@@ -147,8 +160,8 @@ pub struct Status {
     pub rest: Option<RestView>,
     /// The agents that are not closed, in the order they were opened.
     pub agents: Vec<Agent>,
-    /// Where the agents are that an agent of the Agent tool of each works in, one entry for each.
-    pub delegates: Vec<Home>,
+    /// The subagents at work: only the frontend can say whether the process of each still runs.
+    pub delegates: Vec<Delegate>,
     /// The seconds in a circle.
     pub full: i64,
     /// 0 is none.
@@ -156,6 +169,23 @@ pub struct Status {
 }
 
 impl Status {
+    /// Drops the subagents whose process is gone. An agent that is done while some still work is
+    /// working (::subagents).
+    pub fn settle(&mut self, runs: impl FnMut(Process) -> bool) {
+        let mut runs = runs;
+        self.delegates.retain(|d| d.process.is_none_or(&mut runs));
+        for a in self.agents.iter_mut().filter(|a| a.state == AgentState::Done) {
+            if self.delegates.iter().any(|d| d.by == a.id) {
+                a.state = AgentState::Working;
+            }
+        }
+    }
+
+    /// How many subagents of `agent` work.
+    pub fn subagents(&self, agent: &str) -> usize {
+        self.delegates.iter().filter(|d| d.by == agent).count()
+    }
+
     /// The seconds of the day.
     pub fn total(&self) -> i64 {
         self.spent.iter().map(|s| s.secs).sum()
@@ -360,9 +390,9 @@ impl<S: Store> Service<S> {
         };
         let end_all = |at: Ts| own.iter().map(|s| end(s, at)).collect::<Vec<_>>();
 
-        // r-leave: without tmux nothing counts.
+        // ::leave: without tmux nothing counts.
         let Some(looks) = looks else { return Ok(end_all(now)) };
-        // r-away: who leaves this machine for another one, which has the clock since, has no break.
+        // ::away: who leaves this machine for another one, which has the clock since, has no break.
         let taken = |own: &Stretch| stretches.iter().any(|s| s.machine != machine && s.ended_at.is_none() && s.started_at >= own.started_at && timeline::end(s, now) == now);
         let left = match looks.presence {
             Presence::Away(since) => Some((since, true)),
@@ -383,9 +413,9 @@ impl<S: Store> Service<S> {
                 return Ok(out);
             }
         }
-        // r-break, r-break-end
+        // ::break, ::break-end
         if let Some(r) = self.rest(&today, &stretches)? {
-            // r-one-clock: the person left another machine and is at this one, which did not know.
+            // ::one-clock: the person left another machine and is at this one, which did not know.
             if r.id.starts_with(LEFT) && running.is_some() {
                 return Ok(vec![Change::Rest(Rest { ended_at: Some(r.started_at), ..r })]);
             }
@@ -399,7 +429,7 @@ impl<S: Store> Service<S> {
                 return Ok(out);
             }
         }
-        // r-one-clock: another machine was used since this one was.
+        // ::one-clock: another machine was used since this one was.
         let other = stretches.iter().rfind(|s| s.machine != machine && s.ended_at.is_none() && timeline::end(s, now) == now);
         if let Some(o) = other.filter(|o| looks.used <= o.started_at) {
             out.extend(end_all(o.started_at));
@@ -408,7 +438,7 @@ impl<S: Store> Service<S> {
         let stale = |s: &Stretch| now - s.seen_at > SEEN + 60 || s.started_at < today.start;
         let same = |s: &Stretch| s.home == looks.home && s.agent == looks.agent;
         let goes_on = running.filter(|s| own.len() == 1 && !stale(s) && !matches!(looks.presence, Presence::Slept(_)));
-        // r-circle: a full one starts a break, at the moment it was full.
+        // ::circle: a full one starts a break, at the moment it was full.
         if goes_on.is_some() {
             let last = self.store.last_rest()?.map_or(today.start, |r| r.started_at.max(today.start));
             let (full, all) = (self.full()?, self.ran(&today, &stretches, now));
@@ -424,7 +454,7 @@ impl<S: Store> Service<S> {
         // Used again after another machine took the clock: a stretch that starts now takes it back.
         let overtaken = |s: &Stretch| other.is_some_and(|o| o.started_at >= s.started_at);
         match goes_on {
-            // r-focus
+            // ::focus
             Some(s) if same(s) && !overtaken(s) => {
                 if now - s.seen_at >= SEEN {
                     out.push(Change::Put(Stretch { seen_at: now, ..s.clone() }));
@@ -438,7 +468,7 @@ impl<S: Store> Service<S> {
                 out.extend(own.iter().map(|s| end(s, if s.started_at < today.start { at.min(today.start) } else { at })));
             }
         }
-        // r-start: something was done in tmux on this day.
+        // ::start: something was done in tmux on this day.
         if looks.typed >= today.start {
             out.push(Change::Put(Stretch {
                 id: random_id(),
@@ -498,6 +528,7 @@ impl<S: Store> Service<S> {
         })
     }
 
+    /// The state of all; `Status::settle` has yet to be told which processes run.
     pub fn status(&self) -> Result<Status> {
         let (now, today) = (self.now(), self.today()?);
         let stretches = self.store.stretches_since(today.start)?;
@@ -523,29 +554,34 @@ impl<S: Store> Service<S> {
         })
     }
 
-    /// Those of agy are left out: dwa learns when they start, not when they end.
-    fn delegates(&self) -> Result<Vec<Home>> {
-        let open: Vec<_> = self.store.run_agents_at_work(self.now() - LOST)?.into_iter().filter(|a| !a.continued).collect();
+    /// Of the agents that are open on this machine.
+    fn delegates(&self) -> Result<Vec<Delegate>> {
+        let now = self.now();
+        let at_work = |a: &RunAgent| match Process::of(&a.start) {
+            Some(_) => !a.continued,
+            None => a.agent.is_some() && !a.continued && a.started_at > now - LOST,
+        };
+        let open: Vec<_> = self.store.run_agents_at_work(now - LONGEST)?.into_iter().filter(at_work).collect();
         if open.is_empty() {
             return Ok(Vec::new());
         }
         let (runs, agents) = (self.store.runs()?, self.store.open_agents()?);
-        let home = |a: &crate::model::RunAgent| {
-            let run = runs.iter().find(|r| r.id == a.run && r.runner != crate::route::AGY)?;
-            agents.iter().find(|o| Some(&o.id) == run.by.as_ref()).map(Agent::home)
+        let of = |a: &RunAgent| {
+            let by = runs.iter().find(|r| r.id == a.run)?.by.clone()?;
+            agents.iter().any(|o| o.id == by).then(|| Delegate { by, process: Process::of(&a.start) })
         };
-        Ok(open.iter().filter_map(home).collect())
+        Ok(open.iter().filter_map(of).collect())
     }
 
     /// For status lines and scripts.
-    pub fn status_json(&self) -> Result<Value> {
-        let st = self.status()?;
+    pub fn status_json(&self, st: &Status) -> Result<Value> {
         let agents: Vec<Value> = st
             .agents
             .iter()
             .map(|a| {
                 json!({"id": a.id, "kind": a.kind, "state": a.state.name(), "seconds": (self.now() - a.since).max(0),
-                       "repository": a.repository, "folder": a.folder, "branch": a.branch, "machine": a.machine})
+                       "repository": a.repository, "folder": a.folder, "branch": a.branch, "machine": a.machine,
+                       "subagents": st.subagents(&a.id)})
             })
             .collect();
         Ok(json!({

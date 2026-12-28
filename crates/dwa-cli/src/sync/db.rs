@@ -37,7 +37,7 @@ impl Fnv {
 }
 
 /// The table of what agents do: a machine keeps its own, and sync neither sends nor brings in any
-/// (r-sync).
+/// (::sync).
 pub const OWN: &str = "agent";
 
 /// What the database holds that sync shares (schema, rows, user_version), not how its pages are laid

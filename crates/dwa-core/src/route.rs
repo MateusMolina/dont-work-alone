@@ -1,14 +1,17 @@
-//! Routing (r-route, r-runs): who does a task that an agent, its orchestrator, gives away, and
+//! Routing (model/route.medl): who does a task that an agent, its orchestrator, gives away, and
 //! the runs that record it. Which models make a tier, and what is left of each pool, come from
 //! the frontend.
 //!
-//! A run is one task, with all the agents started or continued for it: a swarm is one run, and
-//! its orchestrator judges what came back, not each agent that helped. A run that failed for
+//! A run is one task, with all the subagents started for it: a swarm is one run, and its
+//! orchestrator judges what came back, not each subagent that helped. A run that failed for
 //! another reason than its work, such as a quota that ran out, has no outcome. The kinds are few
 //! and the same in every repository, so that each gathers enough runs to learn from.
+//!
+//! `dwa run` starts every subagent that has a route. One that the person let through without a
+//! route is recorded too, as `UNROUTED`: dwa hears of it from the hooks of its program.
 
 use crate::model::{Run, RunAgent};
-use crate::service::{random_id, Service};
+use crate::service::{random_id, Service, LOST};
 use crate::store::Store;
 use crate::time::{rfc3339, Ts};
 use crate::{Error, Result};
@@ -42,14 +45,18 @@ pub const OUTCOMES: [&str; 3] = ["ok", "fixed", "redone"];
 /// The levels of model, from low to high.
 pub const TIERS: [&str; 3] = ["haiku", "sonnet", "opus"];
 
-/// The program that runs a model: the Agent tool of Claude Code, or `agy`.
-pub const AGENT: &str = "agent";
+/// The program that runs a model.
+pub const AGENT: &str = "claude";
 pub const AGY: &str = "agy";
 
-/// How long a route holds, since it was made or an agent was last started for it.
+/// In place of an answer, that of a run without a route, and the kind of such a one.
+pub const UNROUTED: &str = "unrouted";
+const OTHER: &str = "other";
+
+/// How long a route holds, since it was made or a subagent was last started for it.
 const HOLDS: Ts = 15 * 60;
-/// Percentage points by which a pool may have less left than another and still be taken for its
-/// Agent tool, and the least a pool should have left.
+/// Percentage points by which that of Claude may have less left than another and still be taken,
+/// and the least a pool should have left.
 const CLOSE: f64 = 10.0;
 const LEAST: f64 = 15.0;
 /// What is left of a pool when it is not known.
@@ -64,28 +71,25 @@ pub struct Runner {
     pub pool: String,
 }
 
-/// What an agent start asks for as its model.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Asked {
-    Model(String),
-    /// None is named.
-    None,
-    /// Whichever: a fork, a conversation that goes on with its own, or one not known here.
-    Any,
+/// The process of a `dwa run`. The start it records is named after it, so that one that was killed,
+/// and could not say so, is noticed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Process {
+    pub pid: i64,
+    /// Tells it from a later one with the same number.
+    pub started: i64,
 }
 
-/// One agent about to start: a call of the Agent tool of Claude Code, or a shell command that
-/// runs `agy` with a prompt.
-#[derive(Clone, Debug)]
-pub struct AgentStart {
-    /// Names this start, and no other.
-    pub id: String,
-    pub program: &'static str,
-    pub model: Asked,
-    /// Its description, or its command, which may name a run.
-    pub text: String,
-    /// It continues a conversation, which needs no route.
-    pub continues: bool,
+impl Process {
+    fn start(self) -> String {
+        format!("run-{}-{}-{}", self.pid, self.started, random_id())
+    }
+
+    /// The one that recorded the start `start`; `None` for a start that no `dwa run` made.
+    pub fn of(start: &str) -> Option<Process> {
+        let mut parts = start.strip_prefix("run-")?.split('-');
+        Some(Process { pid: parts.next()?.parse().ok()?, started: parts.next()?.parse().ok()? })
+    }
 }
 
 /// A run just recorded, and what goes with it.
@@ -98,17 +102,34 @@ pub struct Routed {
     pub unjudged: Vec<Run>,
 }
 
-/// A run and the agents started for it.
+/// How a subagent of `dwa run` ended, as its program says.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Ending {
+    pub conversation: Option<String>,
+    /// Without what was read from the cache.
+    pub tokens: Option<i64>,
+    /// Whether those are of the whole conversation, with what earlier runs of it used.
+    pub whole: bool,
+    /// It did not finish its work, which says nothing about its model.
+    pub failed: bool,
+}
+
+/// A run and the subagents started for it.
 pub struct RunView {
     pub run: Run,
     pub agents: Vec<RunAgent>,
 }
 
 impl RunView {
-    /// Whether everything started for it has finished. `agy` does not say when it has. Of the
-    /// agents of an earlier run continued in this one, only those that went on count.
+    /// Those started for it that did their work or still do; not one that failed, nor the one of an
+    /// earlier run that it can go on with.
+    fn own(&self) -> impl Iterator<Item = &RunAgent> {
+        self.agents.iter().filter(|a| !a.continued || a.ended_at.is_some())
+    }
+
+    /// Whether every subagent started for it has done its work.
     pub fn finished(&self) -> bool {
-        self.run.runner != AGY && self.agents.iter().any(|a| a.ended_at.is_some()) && self.agents.iter().all(|a| a.ended_at.is_some() || a.continued)
+        self.own().next().is_some() && self.own().all(|a| a.ended_at.is_some())
     }
 
     pub fn outcome(&self) -> Option<&str> {
@@ -120,7 +141,7 @@ impl RunView {
         if self.run.tokens.is_some() {
             return self.run.tokens;
         }
-        let known = self.agents.iter().any(|a| a.tokens.is_some()) && self.agents.iter().all(|a| a.tokens.is_some() || a.continued);
+        let known = self.agents.iter().any(|a| a.tokens.is_some()) && self.own().all(|a| a.tokens.is_some());
         known.then(|| self.agents.iter().filter_map(|a| a.tokens).sum())
     }
 
@@ -128,8 +149,8 @@ impl RunView {
         if !self.finished() {
             return None;
         }
-        let first = self.agents.iter().map(|a| a.started_at).min()?;
-        let last = self.agents.iter().filter_map(|a| a.ended_at).max()?;
+        let first = self.own().map(|a| a.started_at).min()?;
+        let last = self.own().filter_map(|a| a.ended_at).max()?;
         Some((last - first).max(0) / 60)
     }
 
@@ -193,7 +214,7 @@ pub fn tier<'a>(answer: &str, outcomes: impl IntoIterator<Item = &'a str>) -> us
     at
 }
 
-/// The runner whose pool has the most left, or one of the Agent tool that has little less;
+/// The runner whose pool has the most left, or one of Claude Code that has little less;
 /// `left` gives the percentage left of a pool.
 pub fn pick<'a>(runners: &'a [Runner], left: &dyn Fn(&str) -> f64) -> Option<&'a Runner> {
     let has = |r: &&Runner| left(&r.pool);
@@ -202,10 +223,6 @@ pub fn pick<'a>(runners: &'a [Runner], left: &dyn Fn(&str) -> f64) -> Option<&'a
     let most = among.iter().map(has).fold(f64::MIN, f64::max);
     let near = among.iter().filter(|r| r.program == AGENT && has(r) >= most - CLOSE).max_by(|a, b| has(a).total_cmp(&has(b)));
     near.or_else(|| among.iter().find(|r| has(r) >= most)).copied()
-}
-
-fn names(text: &str, id: &str) -> bool {
-    text.split(|c: char| !c.is_ascii_alphanumeric()).any(|w| w == id)
 }
 
 impl<S: Store> Service<S> {
@@ -231,8 +248,7 @@ impl<S: Store> Service<S> {
         }
         let asks = |v: &RunView| {
             let r = &v.run;
-            let back = v.finished() || r.runner == AGY && !v.agents.is_empty();
-            r.by == run.by && r.outcome.is_none() && r.answer != "mechanical" && !r.asked && back
+            r.by == run.by && r.outcome.is_none() && !["mechanical", UNROUTED].contains(&r.answer.as_str()) && !r.asked && v.finished()
         };
         let unjudged: Vec<Run> = runs.into_iter().filter(asks).map(|v| v.run).collect();
         for r in &unjudged {
@@ -263,90 +279,122 @@ impl<S: Store> Service<S> {
         })
     }
 
-    /// `dwa route warm`: the agent of the run `id` goes on; `None` when too little is left of the pool.
+    /// `dwa route warm`: the subagent of the run `id` goes on, the last one if it had several;
+    /// `None` when too little is left of the pool.
     pub fn route_warm(&self, id: &str, kind: &str, agent: Option<&str>, left: &dyn Fn(&str) -> f64) -> Result<Option<Routed>> {
         let old = self.run_of(id)?;
+        let last = self.store().run_agents()?.into_iter().rfind(|a| a.run == old.id && a.agent.is_some() && Process::of(&a.start).is_some());
+        let Some(last) = last else {
+            return Err(Error::invalid(format!("no conversation of run {} can go on: route the task again, with another answer than warm", old.id)));
+        };
         if old.pool.as_deref().map_or(UNKNOWN, left) < LEAST {
             return Ok(None);
         }
         self.store().atomically(|| {
             let run = Run { id: String::new(), at: self.now(), kind: kind.into(), answer: "warm".into(), tokens: None, outcome: None, asked: false, ..old.clone() };
             let new = self.routed(run, agent)?;
-            // An agent of the Agent tool goes on without a start; one of `agy` starts again.
-            for a in self.store().run_agents()?.into_iter().filter(|a| a.run == old.id && old.runner != AGY) {
-                let id = format!("{}:{}", new.run.id, a.start);
-                self.store().put_run_agent(&RunAgent { id, run: new.run.id.clone(), started_at: new.run.at, ended_at: None, tokens: None, continued: true, ..a })?;
-            }
+            let id = format!("{}:{}", new.run.id, last.start);
+            self.store().put_run_agent(&RunAgent { id, run: new.run.id.clone(), started_at: new.run.at, ended_at: None, tokens: None, continued: true, ..last })?;
             Ok(Some(new))
         })
     }
 
-    /// Whether the agents about to start under `agent` may, and if so records
-    /// them; `by` is the subagent that starts them, by
-    /// its id and the start it came from. If not, the latest run that holds, if one does.
-    pub fn admit(&self, agent: &str, by: Option<(&str, Option<&str>)>, starts: &[AgentStart]) -> Result<std::result::Result<(), Option<Run>>> {
+    /// The conversation that the run `id` goes on with, if it is a warm one.
+    pub fn conversation(&self, id: &str) -> Result<Option<String>> {
+        Ok(self.store().run_agents()?.into_iter().rfind(|a| a.run == id && a.continued && a.id != a.start).and_then(|a| a.agent))
+    }
+
+    /// `dwa run`, the process `by`, starts a subagent for the run `id`, if its route still holds:
+    /// the run, and the start, to be ended with `over`.
+    pub fn begin(&self, id: &str, by: Process) -> Result<(Run, String)> {
         self.store().atomically(|| {
-            let now = self.now();
-            let runs = self.runs()?;
-            let holds: Vec<&RunView> = runs
-                .iter()
-                .filter(|v| {
-                    let last = v.agents.iter().map(|a| a.started_at).fold(v.run.at, Ts::max);
-                    v.run.by.as_deref() == Some(agent) && now - last <= HOLDS
-                })
-                .collect();
-            let of = by.and_then(|(id, start)| {
-                let is = |a: &RunAgent| a.agent.as_deref() == Some(id) || start == Some(a.start.as_str());
-                runs.iter().rfind(|v| v.agents.iter().any(is)).map(|v| v.run.id.as_str())
-            });
-            let mut records = Vec::new();
-            for s in starts {
-                let has = |v: &&&RunView| {
-                    v.run.runner == s.program
-                        && match &s.model {
-                            Asked::Model(m) => v.run.model.as_ref() == Some(m),
-                            Asked::None => false,
-                            Asked::Any => true,
-                        }
-                };
-                let through: Vec<&&RunView> = holds.iter().filter(has).collect();
-                let named = through.iter().find(|v| names(&s.text, &v.run.id));
-                let run = named.or_else(|| through.iter().find(|v| Some(v.run.id.as_str()) == of)).or(through.last());
-                match run {
-                    Some(v) => records.push(RunAgent { id: s.id.clone(), run: v.run.id.clone(), start: s.id.clone(), started_at: now, ..RunAgent::default() }),
-                    None if s.continues => {}
-                    None => return Ok(Err(holds.last().map(|v| v.run.clone()))),
-                }
+            let run = self.run_of(id)?;
+            let last = self.store().run_agents()?.iter().filter(|a| a.run == run.id).map(|a| a.started_at).fold(run.at, Ts::max);
+            if self.now() - last > HOLDS {
+                return Err(Error::invalid(format!("the route of run {} is too old: route the task again", run.id)));
             }
-            for r in &records {
-                self.store().put_run_agent(r)?;
-            }
-            Ok(Ok(()))
+            let start = by.start();
+            self.store().put_run_agent(&RunAgent { id: start.clone(), run: run.id.clone(), start: start.clone(), started_at: self.now(), ..RunAgent::default() })?;
+            Ok((run, start))
         })
     }
 
-    /// The agent `agent`, which the start `start` began, finished, with `tokens` in its
-    /// transcript, all told: those counted with an earlier run it was started for are taken off.
-    pub fn measure(&self, agent: &str, start: Option<&str>, model: Option<String>, tokens: Option<i64>) -> Result<()> {
+    /// The subagent of the start `start` ended.
+    pub fn over(&self, start: &str, end: Ending) -> Result<()> {
         self.store().atomically(|| {
-            let is = |a: &RunAgent| a.agent.as_deref() == Some(agent) || start == Some(a.start.as_str());
-            let mut of: Vec<RunAgent> = self.runs()?.into_iter().flat_map(|v| v.agents).filter(is).collect();
-            let Some(last) = of.pop() else { return Ok(()) };
-            let earlier: i64 = of.iter().filter(|a| a.run != last.run).filter_map(|a| a.tokens).sum();
-            let tokens = tokens.map(|t| (t - earlier).max(0)).or(last.tokens);
-            self.store().put_run_agent(&RunAgent { agent: Some(agent.to_string()), model: model.or(last.model.clone()), tokens, ended_at: Some(self.now()), ..last })
+            let all = self.store().run_agents()?;
+            let Some(a) = all.iter().find(|a| a.id == start).cloned() else { return Ok(()) };
+            let same = |b: &&RunAgent| b.id != start && b.agent.is_some() && b.agent == end.conversation;
+            let earlier: i64 = if end.whole { all.iter().filter(same).filter_map(|b| b.tokens).sum() } else { 0 };
+            let model = self.run_of(&a.run)?.model;
+            let tokens = end.tokens.map(|t| (t - earlier).max(0));
+            self.store().put_run_agent(&RunAgent { agent: end.conversation.clone(), model, tokens, ended_at: (!end.failed).then(|| self.now()), continued: end.failed, ..a })
+        })
+    }
+
+    /// A run without a route, which the person let through, for the agent `by`.
+    pub fn unrouted(&self, by: Option<&str>, program: &str, model: Option<&str>) -> Result<Run> {
+        let run = Run {
+            at: self.now(),
+            kind: OTHER.into(),
+            answer: UNROUTED.into(),
+            tier: "-".into(),
+            model: model.map(str::to_string),
+            runner: program.into(),
+            ..Run::default()
+        };
+        Ok(self.routed(run, by)?.run)
+    }
+
+    fn subagent(&self, id: &str) -> Result<Option<RunAgent>> {
+        Ok(self.store().run_agents()?.into_iter().rfind(|a| a.agent.as_deref() == Some(id) && Process::of(&a.start).is_none()))
+    }
+
+    /// `program` itself started the subagent `id` for the agent `by`, or has it go on. Said again of
+    /// one at work, it only reads.
+    pub fn subagent_started(&self, by: &str, program: &str, id: &str) -> Result<()> {
+        if self.subagent(id)?.is_some_and(|a| a.ended_at.is_none()) {
+            return Ok(());
+        }
+        self.store().atomically(|| {
+            let a = match self.subagent(id)? {
+                Some(a) => a,
+                None => RunAgent { id: id.into(), run: self.unrouted(Some(by), program, None)?.id, start: id.into(), agent: Some(id.into()), ..RunAgent::default() },
+            };
+            self.store().put_run_agent(&RunAgent { started_at: self.now(), ended_at: None, ..a })
+        })
+    }
+
+    /// The subagent `id` that its program started has finished, with what it used, all told.
+    pub fn subagent_ended(&self, id: &str, model: Option<String>, tokens: Option<i64>) -> Result<()> {
+        self.store().atomically(|| {
+            let Some(a) = self.subagent(id)? else { return Ok(()) };
+            self.store().put_run_agent(&RunAgent { model: model.or(a.model.clone()), tokens: tokens.or(a.tokens), ended_at: Some(self.now()), ..a })
+        })
+    }
+
+    /// The program of the agent `by` runs no subagent any more: those that it did not say ended,
+    /// such as when the person stopped them, have.
+    pub fn no_subagents(&self, by: &str) -> Result<()> {
+        let left = |a: &RunAgent| a.ended_at.is_none() && !a.continued && a.agent.is_some() && Process::of(&a.start).is_none();
+        if !self.store().run_agents_at_work(self.now() - LOST)?.iter().any(left) {
+            return Ok(());
+        }
+        self.store().atomically(|| {
+            for v in self.runs()?.into_iter().filter(|v| v.run.by.as_deref() == Some(by)) {
+                for a in v.agents.into_iter().filter(left) {
+                    self.store().put_run_agent(&RunAgent { ended_at: Some(self.now()), ..a })?;
+                }
+            }
+            Ok(())
         })
     }
 
     /// `dwa outcome`
-    pub fn set_outcome(&self, id: &str, outcome: &str, tokens: Option<i64>) -> Result<Run> {
+    pub fn set_outcome(&self, id: &str, outcome: &str) -> Result<Run> {
         let outcome = one_of(outcome, &OUTCOMES, "an outcome")?;
         self.store().atomically(|| {
-            let run = self.run_of(id)?;
-            if tokens.is_some() && run.runner != AGY {
-                return Err(Error::invalid(format!("--tokens is for a run of agy: those of run {} are measured", run.id)));
-            }
-            let run = Run { outcome: Some(outcome), tokens: tokens.or(run.tokens), ..run };
+            let run = Run { outcome: Some(outcome), ..self.run_of(id)? };
             self.store().put_run(&run)?;
             Ok(run)
         })
@@ -364,7 +412,7 @@ impl<S: Store> Service<S> {
                 "tier": v.run.tier,
                 "model": v.model(),
                 "runner": v.run.runner,
-                "agents": v.agents.len(),
+                "agents": v.own().count(),
                 "tokens": v.tokens(),
                 "minutes": v.minutes(),
                 "outcome": v.run.outcome,
@@ -378,12 +426,12 @@ impl<S: Store> Service<S> {
         let mut by: BTreeMap<(usize, usize), Vec<RunView>> = BTreeMap::new();
         for v in self.runs()? {
             let kind = KINDS.iter().position(|(k, _)| *k == v.run.kind).unwrap_or(KINDS.len());
-            let tier = TIERS.iter().position(|t| *t == v.run.tier).unwrap_or(0);
+            let tier = TIERS.iter().position(|t| *t == v.run.tier).unwrap_or(TIERS.len());
             by.entry((kind, tier)).or_default().push(v);
         }
         let plural = |n: usize, what: &str| format!("{n} {what}{}", if n == 1 { "" } else { "s" });
         let line = |vs: &Vec<RunView>| {
-            let agents = vs.iter().map(|v| v.agents.len()).sum();
+            let agents = vs.iter().map(|v| v.own().count()).sum();
             let known: Vec<i64> = vs.iter().filter_map(RunView::tokens).collect();
             let tokens = match known.len() {
                 0 => "tokens not known".to_string(),
@@ -454,9 +502,10 @@ mod tests {
     }
 
     #[test]
-    fn an_id_is_named_as_a_word() {
-        let id = random_id();
-        assert!(id.len() == 8 && id != random_id());
-        assert!(names(&format!("[{id}] fix it"), &id) && !names(&format!("x{id}"), &id));
+    fn a_start_names_the_process_that_made_it() {
+        let p = Process { pid: 41, started: 1_798_000_000 };
+        assert_eq!(Process::of(&p.start()), Some(p));
+        assert_ne!(p.start(), p.start());
+        assert!(Process::of("toolu_01").is_none() && Process::of("run-x-1").is_none());
     }
 }

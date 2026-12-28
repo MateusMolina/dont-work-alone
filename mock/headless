@@ -1,0 +1,7 @@
+#!/bin/sh
+# Stands in for `claude -p` and `agy -p`: it works for 30 seconds, and prints what each would.
+sleep 30
+case ${0##*/} in
+  agy) echo '{"response": "done", "conversation_id": "c-agy", "usage": {"total_tokens": 41200}}' ;;
+  *) echo '{"result": "done", "session_id": "c-claude", "usage": {"input_tokens": 200, "output_tokens": 3000, "cache_creation_input_tokens": 9000, "cache_read_input_tokens": 80000}}' ;;
+esac

@@ -24,7 +24,7 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "Agent|Task|Bash",
+        "matcher": "Agent|Task|Bash|Monitor",
         "hooks": [
           {
             "type": "command",
@@ -62,6 +62,17 @@
           {
             "type": "command",
             "command": "dwa hook Stop 2>/dev/null || true",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "dwa hook SubagentStart 2>/dev/null || true",
             "timeout": 10
           }
         ]

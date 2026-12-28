@@ -25,7 +25,7 @@ const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "�
 const KEYS: [(&str, &str); 11] = [
     ("↑ ↓", "move the bar"),
     ("Enter", "go to that window"),
-    ("x", "close that agent"),
+    ("x", "close it"),
     ("Space", "break, and go on"),
     ("s", "stats"),
     ("g", "git, or not"),
@@ -138,7 +138,7 @@ impl Row<'_> {
     }
 }
 
-/// The tiles as they stand (r-windows): by the numbers of the windows, agents that are in none here
+/// The tiles as they stand (::windows): by the numbers of the windows, agents that are in none here
 /// last, but those of a repository together, where the first of them is.
 ///
 /// One that is in no window of tmux, such as a background session of Claude Code,
@@ -169,10 +169,10 @@ fn hidden(a: &Agent, windows: &[Window], others: Option<&HashMap<String, String>
     !others.is_some_and(|o| o.contains_key(&a.id)) && !windows.iter().any(|w| w.marks.contains(&a.id))
 }
 
-/// How many agents work for `home` in the background: those given work, and sessions in no window.
+/// How many agents work for `home` in the background: sessions in no window.
 fn background(st: &Status, v: &View, home: &Home) -> usize {
     let alone = |a: &&Agent| a.state == AgentState::Working && a.home() == *home && hidden(a, v.windows, v.elsewhere);
-    st.delegates.iter().filter(|h| *h == home).count() + st.agents.iter().filter(alone).count()
+    st.agents.iter().filter(alone).count()
 }
 
 /// The mark of the sync, the same wherever it shows: grey when all is in step, white while it
@@ -488,6 +488,10 @@ fn tile(v: &View, a: &Agent, focused: bool, number: &str, width: usize) -> Vec<L
         let secs = st.spent.iter().filter(|s| s.agent.as_ref() == Some(&a.id)).map(|s| s.secs).sum();
         below.push(vec![Span::raw(format!("{} today", hours(secs)))]);
     }
+    let subagents = v.status.map_or(0, |st| st.subagents(&a.id));
+    if subagents > 0 {
+        below.push(vec![Span::styled(format!("+{subagents} subagent{}", if subagents == 1 { "" } else { "s" }), Style::new().fg(Color::Blue))]);
+    }
     if a.state == AgentState::Waiting {
         below.push(vec![Span::styled(format!("waiting for you · {}", hours(v.now - a.since)), icon_style(a.state))]);
     }
@@ -520,7 +524,7 @@ fn folder<'a>(v: &View, st: &Status, home: &Home, c: &'a Checkout) -> Option<&'a
 }
 
 /// A branch with what is not pushed and not pulled, and its folder below it;
-/// all grey when nothing is special about it (r-git). The fonts of Terminal, Menlo, SF Mono and Fira Code have the symbols.
+/// all grey when nothing is special about it (::git). The fonts of Terminal, Menlo, SF Mono and Fira Code have the symbols.
 fn branch(c: &Checkout, folder: Option<&str>, width: usize) -> Vec<Vec<Span<'static>>> {
     let style = if c.plain() { DIM } else { Style::new().fg(Color::Magenta) };
     let sign = |s: &'static str| Span::styled(s, style);
@@ -705,19 +709,21 @@ mod tests {
     }
 
     #[test]
-    fn r_windows_those_in_no_window_are_counted_or_listed_when_they_wait() {
+    fn rule_windows_those_in_no_window_are_counted_or_listed_when_they_wait() {
         let of = |id, state| agent(id, OWN, state);
         let mut st = status(vec![], vec![of("a", AgentState::Done), of("b", AgentState::Working), of("c", AgentState::Done), of("d", AgentState::Done), of("e", AgentState::Waiting)]);
-        st.delegates = vec![at(OWN), at(OWN), at("x/web")];
+        let given = |by: &str| dwa_core::service::Delegate { by: by.into(), process: None };
+        st.delegates = vec![given("a"), given("a"), given("d")];
         let windows = [window(0, OWN, &["a"])];
         let elsewhere = HashMap::from([("d".into(), "other:0".into())]);
         assert_eq!(names(&rows(&st, &windows, Some(&elsewhere))), ["a", "d", "e"]);
         let l = lines(&View { windows: &windows, elsewhere: Some(&elsewhere), ..view(&st) }, 24);
-        assert!(l.contains(&"   +3 in the background".to_string()), "two given work, and b: {l:?}");
+        assert!(l.contains(&"   +1 in the background".to_string()), "b: {l:?}");
+        assert!(["     +2 subagents", "     +1 subagent"].iter().all(|n| l.iter().any(|l| l == n)), "of a and of d: {l:?}");
     }
 
     #[test]
-    fn r_windows_in_their_order_but_a_repository_together() {
+    fn rule_windows_in_their_order_but_a_repository_together() {
         let st = status(vec![], vec![]);
         let windows = [window(0, "shop-api", &[]), window(1, "shop-web", &[]), window(2, "notes", &[]), window(3, "shop-api", &[])];
         assert_eq!(names(&rows(&st, &windows, None)), ["@0", "@3", "@1", "@2"]);
@@ -731,7 +737,7 @@ mod tests {
     }
 
     #[test]
-    fn r_git_the_branch_grey_when_nothing_is_special() {
+    fn rule_git_the_branch_grey_when_nothing_is_special() {
         let on = |branch: &str, main, worktree: Option<&str>, ahead, behind| Checkout { branch: branch.into(), main, worktree: worktree.map(str::to_string), root: String::new(), ahead, behind };
         let done = |id, home| agent(id, home, AgentState::Done);
         let st = status(vec![], vec![done("a", OWN), done("b", OWN), done("c", "x/web")]);
@@ -752,7 +758,7 @@ mod tests {
     }
 
     #[test]
-    fn r_git_two_clones_show_their_folders_and_two_of_one_name_their_owners() {
+    fn rule_git_two_clones_show_their_folders_and_two_of_one_name_their_owners() {
         let on = |root: &str| Checkout { branch: "main".into(), main: true, root: root.into(), ..Checkout::default() };
         let (shop, web, bobs) = (on("/x/shop"), on("/x/web"), on("/y/shop-web"));
         let windows = [window(0, "alice/shop-web", &[]), window(1, "alice/shop-web", &[]), window(2, "bob/shop-web", &[]), window(3, "/x/notes", &[])];
@@ -764,7 +770,7 @@ mod tests {
     }
 
     #[test]
-    fn r_close_a_repository_stays_until_its_last_window() {
+    fn rule_close_a_repository_stays_until_its_last_window() {
         let st = status(vec![spent("me/handbook", "gone", 50)], vec![]);
         let with = |windows: &[Window]| lines(&View { windows, ..view(&st) }, 12);
         let l = with(&[window(3, "me/handbook", &["gone"])]);
@@ -774,7 +780,7 @@ mod tests {
     }
 
     #[test]
-    fn r_thin_the_minutes_the_circles_and_the_windows() {
+    fn rule_thin_the_minutes_the_circles_and_the_windows() {
         let st = status(vec![spent(OWN, "a", 55)], vec![agent("a", OWN, AgentState::Waiting)]);
         let windows = [window(0, OWN, &["a"]), window(1, "x/web", &[])];
         let mut t = Terminal::new(TestBackend::new(super::super::tmux::THIN, 7)).unwrap();
