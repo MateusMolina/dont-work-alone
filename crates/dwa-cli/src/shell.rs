@@ -353,6 +353,16 @@ fn resolve(mut words: &[Word], name: &str, depth: usize, found: &mut Vec<Vec<Wor
             found.push(rest.to_vec());
             return;
         }
+        // In a window of its own: a command in one word, or in the last ones.
+        if program == "tmux" {
+            for w in rest.iter().filter(|w| w.text.contains(' ')) {
+                for (words, depth) in commands(&w.text, depth) {
+                    resolve(&words, name, depth, found);
+                }
+            }
+            found.extend(rest.iter().position(|w| base(&w.text) == name).map(|at| rest[at + 1..].to_vec()));
+            return;
+        }
         let text = if SHELLS.contains(&program) {
             given_to_shell(rest)
         } else if program == "eval" {

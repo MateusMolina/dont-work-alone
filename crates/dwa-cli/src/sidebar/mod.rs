@@ -316,21 +316,22 @@ impl Pane {
         let mut ends = Vec::new();
         for id in [id].into_iter().chain(beside) {
             let Some(agent) = self.svc.agent(id)? else { bail!("it is gone") };
-            let pid = there().filter(|p| p.mark == id).find_map(|p| jobs.agent(&p.tty, &agent.kind)).map(str::to_string);
+            let pid = there().filter(|p| p.mark == id).find_map(|p| jobs.agent(&p.tty, &agent.kind));
             // One that crashed did not say so.
             if pid.is_none() && running::find(id).is_some() {
                 bail!("no pane here runs the agent of {}: close it where it runs", agent.home().name());
             }
             ends.push((agent, pid));
         }
-        let pids: Vec<String> = ends.iter().filter_map(|(_, pid)| pid.clone()).collect();
-        crate::programs::end(&pids.iter().map(String::as_str).collect::<Vec<_>>());
+        let kind = |mark: &str| ends.iter().find(|(a, _)| a.id == mark).map(|(a, _)| a.kind.as_str());
+        let programs = there().flat_map(|p| jobs.programs(&p.tty, kind(&p.mark).and_then(|k| jobs.agent(&p.tty, k)))).map(|(pid, _)| pid);
+        let pids: Vec<&str> = ends.iter().filter_map(|(_, pid)| *pid).chain(programs).collect();
         for (agent, _) in &ends {
             self.svc.report(Report { agent: &agent.id, kind: &agent.kind, state: AgentState::Closed, open: None })?;
             crate::mux::unmark(&agent.id);
         }
         if let Some(window) = &window {
-            tmux::shut(&self.snapshot, window, pids);
+            tmux::shut(&self.snapshot, window, &pids);
         }
         Ok(ends[0].0.home().name().to_string())
     }
@@ -385,7 +386,9 @@ impl Pane {
                 tmux::nudge();
             }
             Then::Shut(id) => {
-                tmux::shut(&self.snapshot, &id, Vec::new());
+                let jobs = tmux::Jobs::now();
+                let pids: Vec<&str> = self.snapshot.of(&id).flat_map(|p| jobs.programs(&p.tty, None)).map(|(pid, _)| pid).collect();
+                tmux::shut(&self.snapshot, &id, &pids);
             }
             Then::Window(id) => match tmux::select(&id) {
                 Ok(()) => tmux::leave(&me()),

@@ -147,9 +147,13 @@ struct Job {
 }
 
 impl Job {
-    /// Whether it is an agent of the kind `kind`, itself or as a script.
+    /// Whether it is an agent of the kind `kind`, itself or as a script; not `vim claude.md`.
     fn is(&self, kind: &str) -> bool {
-        !self.suspended && self.command.split_whitespace().take(2).any(|w| w.rsplit('/').next().is_some_and(|name| name.contains(kind)))
+        let base = |w: &str| w.rsplit('/').next().unwrap_or_default().to_string();
+        let mut words = self.command.split_whitespace().map(base);
+        let first = words.next().unwrap_or_default();
+        let runs_scripts = ["sh", "bash", "dash", "zsh", "node", "bun", "deno"].contains(&first.as_str()) || first.to_lowercase().starts_with("python");
+        first.contains(kind) || runs_scripts && words.next().is_some_and(|w| w.contains(kind))
     }
 
     /// The name of the program or of the script it runs; `None` for a shell that does neither.
@@ -203,11 +207,16 @@ impl Jobs {
 
     /// The process of an agent of the kind `kind` in the terminal `tty`.
     pub fn agent<'a>(&'a self, tty: &'a str, kind: &str) -> Option<&'a str> {
-        self.on(tty).find(|j| j.is(kind)).map(|j| j.pid.as_str())
+        let of = |suspended: bool| self.on(tty).find(move |j| j.suspended == suspended && j.is(kind));
+        of(false).or_else(|| of(true)).map(|j| j.pid.as_str())
     }
 
-    fn programs<'a>(&'a self, tty: &'a str) -> impl Iterator<Item = (&'a str, &'a str)> {
-        self.on(tty).filter_map(|j| Some((j.pid.as_str(), j.program()?)))
+    /// The programs in the terminal `tty` beside the process `agent`, by process and name. What else
+    /// is in the foreground with an agent is its own, and its to end.
+    pub fn programs<'a>(&'a self, tty: &'a str, agent: Option<&'a str>) -> impl Iterator<Item = (&'a str, &'a str)> {
+        let in_front = self.on(tty).any(|j| !j.suspended && Some(j.pid.as_str()) == agent);
+        let beside = move |j: &&Job| Some(j.pid.as_str()) != agent && (j.suspended || !in_front);
+        self.on(tty).filter(beside).filter_map(|j| Some((j.pid.as_str(), j.program()?)))
     }
 }
 
@@ -677,28 +686,31 @@ impl Snapshot {
         others.filter_map(|p| p.numbers.first().map(|(s, n)| (p.mark.clone(), format!("{s}:{n}")))).collect()
     }
 
-    /// What closing its window would end besides the work of an agent: of each window without one,
-    /// by its id, and of each agent, whose kind `kind` tells.
+    /// What closing a window would end besides the work of the agent chosen: by the id of the window,
+    /// and by each agent there, whose kind `kind` tells.
     pub fn loses(&self, jobs: &Jobs, kind: impl Fn(&str) -> Option<String>) -> HashMap<String, String> {
-        let runs = |p: &Pane| !p.mark.is_empty() && kind(&p.mark).is_some_and(|k| jobs.agent(&p.tty, &k).is_some());
         let mut loses = HashMap::new();
         for p in self.panes.iter().filter(|p| !p.sidebar) {
-            let there: Vec<&Pane> = self.of(&p.window).collect();
-            if p.mark.is_empty() && there.iter().any(|o| !o.mark.is_empty()) {
-                continue;
+            // A pane whose agent ended or crashed has what runs there since.
+            let agent = |o: &'_ Pane| kind(&o.mark).and_then(|k| jobs.agent(&o.tty, &k).map(str::to_string));
+            let mut names: Vec<String> = Vec::new();
+            for o in self.of(&p.window) {
+                names.extend(jobs.programs(&o.tty, agent(o).as_deref()).next().map(|(_, name)| name.to_string()));
             }
-            // A pane whose agent crashed has what runs there since.
-            let mut names: Vec<&str> = there.iter().filter(|o| !runs(o)).filter_map(|o| jobs.programs(&o.tty).next()).map(|(_, name)| name).collect();
-            names.extend(there.iter().any(|o| !o.mark.is_empty() && o.mark != p.mark).then_some("another agent"));
-            let mut why = match names[..] {
-                [] => Vec::new(),
-                [one] => vec![format!("{one} runs in it")],
-                _ => vec![format!("{} run in it", names.join(" and "))],
-            };
-            let last = |s: &&(String, u32)| !self.panes.iter().any(|o| o.window != p.window && o.numbers.iter().any(|(n, _)| *n == s.0));
-            why.extend(p.numbers.iter().find(last).map(|(s, _)| format!("the last window, {s} ends with it")));
-            if !why.is_empty() {
-                loses.insert(if p.mark.is_empty() { p.window.clone() } else { p.mark.clone() }, why.join(", "));
+            // A window is a line of its own only without an agent; then its marks are left over.
+            for of in [&p.window, &p.mark].into_iter().filter(|of| !of.is_empty()) {
+                let other = *of == p.mark && self.of(&p.window).any(|o| !o.mark.is_empty() && o.mark != p.mark);
+                let names: Vec<&str> = names.iter().map(String::as_str).chain(other.then_some("another agent")).collect();
+                let mut why = match names[..] {
+                    [] => Vec::new(),
+                    [one] => vec![format!("{one} runs in it")],
+                    _ => vec![format!("{} run in it", names.join(" and "))],
+                };
+                let last = |s: &&(String, u32)| !self.panes.iter().any(|o| o.window != p.window && o.numbers.iter().any(|(n, _)| *n == s.0));
+                why.extend(p.numbers.iter().find(last).map(|(s, _)| format!("the last window, {s} ends with it")));
+                if !why.is_empty() {
+                    loses.insert(of.clone(), why.join(", "));
+                }
             }
         }
         loses
@@ -727,18 +739,14 @@ impl Snapshot {
 /// How long what runs in a window may take to end by itself.
 const ENDS: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// Closes a window, in every tmux session that shows it, once what runs in its panes has ended: it
-/// is asked to, but for the agents `asked`, by their processes, which were already. Does not wait.
-pub fn shut(s: &Snapshot, window: &str, asked: Vec<String>) {
+/// Closes a window, in every tmux session that shows it, once what runs in its panes has ended: the
+/// processes `asked` are asked to. Does not wait for that.
+pub fn shut(s: &Snapshot, window: &str, asked: &[&str]) {
+    crate::programs::end(asked);
     let (ttys, window) = (s.of(window).map(|p| p.tty.clone()).collect::<Vec<_>>(), window.to_string());
     std::thread::spawn(move || {
-        let jobs = Jobs::now();
-        // What an agent runs in its terminal is its own to end.
-        let of_agent = |tty: &String| jobs.on(tty).any(|j| asked.contains(&j.pid));
-        let pids: Vec<&str> = ttys.iter().filter(|t| !of_agent(t)).flat_map(|t| jobs.programs(t)).map(|(pid, _)| pid).collect();
-        crate::programs::end(&pids);
         let since = std::time::Instant::now();
-        let still = |jobs: &Jobs| ttys.iter().any(|t| jobs.programs(t).next().is_some());
+        let still = |jobs: &Jobs| ttys.iter().any(|t| jobs.programs(t, None).next().is_some());
         while since.elapsed() < ENDS && still(&Jobs::now()) {
             std::thread::sleep(std::time::Duration::from_millis(100));
         }
@@ -1001,13 +1009,16 @@ mod tests {
     fn rule_close_what_runs_in_a_terminal() {
         let jobs = Jobs::parse(
             "ttys1  10 Ss   -zsh\nttys1  11 S+   /x/dwa run-agent 5b22\nttys1  12 S+   python3 /x/mock-claude --resume a\n\
-             pts/2  20 Ss   -bash\npts/2  21 T    /usr/bin/vim notes about claude\npts/2  22 S    claude\n\
+             pts/2  20 Ss   -bash\npts/2  21 T    /usr/bin/vim claude.md\npts/2  22 S    claude\n\
+             pts/6  70 S+   claude\npts/6  71 S+   npm test\npts/6  72 T    vim a\npts/7  80 T    node /x/claude\npts/7  81 S+   make\n\
              pts/3  30 Ss+  /bin/bash --rcfile /x/rc -i\npts/4  40 S+   /bin/sh -e ./build.sh all\npts/5 50 S+ sh -c sleep 9; true\npts/5 51 S+ sleep 9\n??  60 Ss   /sbin/launchd\n",
         );
         assert_eq!(jobs.agent("ttys1", "claude"), Some("12"));
         assert_eq!(jobs.agent("pts/2", "claude"), None, "one in the background, and a file about it");
-        let of = |tty: &str| jobs.programs(tty).map(|(pid, name)| format!("{pid} {name}")).collect::<Vec<_>>();
-        assert_eq!(of("ttys1"), ["12 python3"], "dwa itself only waits for it");
+        let of = |tty: &str| jobs.programs(tty, jobs.agent(tty, "claude")).map(|(pid, name)| format!("{pid} {name}")).collect::<Vec<_>>();
+        assert_eq!(of("ttys1"), [""; 0], "dwa itself only waits for it");
+        assert_eq!(of("pts/6"), ["72 vim"], "what an agent runs is its own, but not what was suspended beside it");
+        assert_eq!((jobs.agent("pts/7", "claude"), of("pts/7")), (Some("80"), vec!["81 make".to_string()]), "a suspended agent");
         assert_eq!(of("pts/2"), ["21 vim"], "suspended");
         assert_eq!(of("pts/3"), [""; 0], "an idle shell");
         assert_eq!((of("pts/4"), of("pts/5")), (vec!["40 build.sh".to_string()], vec!["51 sleep".to_string()]));

@@ -153,9 +153,9 @@ pub struct Run {
     pub by: Option<String>,
     /// One of `route::KINDS`.
     pub kind: String,
-    /// One of `route::ANSWERS`.
+    /// One of `route::ANSWERS`, or `route::UNROUTED`.
     pub answer: String,
-    /// One of `route::TIERS`.
+    /// One of `route::TIERS`, or `-`.
     pub tier: String,
     /// The model it was routed to, as the models file names it.
     pub model: Option<String>,
@@ -163,7 +163,7 @@ pub struct Run {
     pub runner: String,
     /// The quota it draws on.
     pub pool: Option<String>,
-    /// Those given with its outcome; those of the Agent tool are with its agents.
+    /// As an older dwa was told them; now they are with its subagents.
     pub tokens: Option<i64>,
     /// One of `route::OUTCOMES`, once its agent said.
     pub outcome: Option<String>,
@@ -171,20 +171,21 @@ pub struct Run {
     pub asked: bool,
 }
 
-/// One agent started or continued for a run.
+/// One subagent started or continued for a run.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RunAgent {
     pub id: String,
     pub run: String,
     /// The start that began it, which is its id but in a run that continues it.
     pub start: String,
-    /// Its id in Claude Code, known once it has finished.
+    /// Its id or its conversation in its program: that of one that `dwa run` started, once it ended.
     pub agent: Option<String>,
     /// The model it ran on.
     pub model: Option<String>,
     pub tokens: Option<i64>,
     pub started_at: Ts,
     pub ended_at: Option<Ts>,
-    /// An agent of an earlier run, which goes on in this one if its orchestrator has it do so.
+    /// It does not count unless it ended: one of an earlier run that can go on in this one, or one
+    /// that failed.
     pub continued: bool,
 }

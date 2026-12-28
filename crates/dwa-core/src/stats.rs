@@ -47,7 +47,7 @@ pub struct Kind {
     pub answer: String,
     pub tally: Tally,
     /// The tier the next such run goes to, by all runs until now, and the one it would without
-    /// any; none for a run that goes on with the agent of another.
+    /// any; none for a run that goes on with the subagent of another, or without a route.
     pub next: Option<(&'static str, &'static str)>,
 }
 
@@ -110,7 +110,7 @@ impl<S: Store> Service<S> {
             kind: kind.into(),
             answer: answer.into(),
             tally,
-            next: (answer != "warm").then(|| next(kind, answer)),
+            next: (!["warm", route::UNROUTED].contains(&answer)).then(|| next(kind, answer)),
         });
         let kinds = kinds.collect();
         let mut models: Vec<(String, Tally)> = models.into_iter().map(|(m, t)| (m.to_string(), t)).collect();

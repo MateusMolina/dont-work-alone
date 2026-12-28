@@ -294,10 +294,10 @@ impl Tracker {
 
     /// The names of the windows show what their agents do.
     fn icons(&self, s: &Snapshot) -> Result<()> {
+        let agents = if s.shown && s.panes.iter().any(|p| !p.mark.is_empty()) { crate::running::status(&self.svc)?.agents } else { Vec::new() };
         for p in s.panes.iter().filter(|p| !p.sidebar) {
-            let hidden = !s.shown || p.mark.is_empty();
-            let state: Option<AgentState> = if hidden { None } else { self.svc.agent(&p.mark)?.map(|a| a.state) };
-            let icon = state.map(|s| format!("{} ", view::state_icon(s))).unwrap_or_default();
+            let agent = agents.iter().find(|a| a.id == p.mark);
+            let icon = agent.map(|a| format!("{} ", view::state_icon(a.state))).unwrap_or_default();
             if icon != p.icon {
                 tmux::set_icon(&p.id, &icon);
             }

@@ -199,7 +199,7 @@ impl Drop for Server {
 }
 
 #[test]
-fn rule_start_with_tmux_and_no_agent_and_r_leave_the_clock_stops() {
+fn rule_start_with_tmux_and_no_agent_and_leave_the_clock_stops() {
     let Some(s) = Server::new("start") else { return };
     s.start();
     s.until("the sidebar without an agent", || s.sidebar() == ["30"]);
@@ -406,6 +406,43 @@ fn rule_close_x_wraps_up_all_that_runs_in_the_window() {
     s.tmux(&["send-keys", "-t", &bar, "x"]);
     s.until("the window closes", || !there());
     assert!(one_ended.exists() && two_ended.exists(), "both ended by themselves");
+}
+
+#[test]
+fn rule_close_what_is_suspended_beside_a_done_agent_asks_first() {
+    let Some(s) = Server::new("close-beside") else { return };
+    s.start();
+    s.attach();
+    s.until("a sidebar", || s.sidebar().len() == 1);
+    s.agent();
+    s.inside(&["agent", "done", "--id", "a"]);
+    let window = s.tmux(&["display-message", "-p", "-t", "work", "#{window_id}"]);
+    s.tmux(&["new-window", "-d", "-t", "work"]);
+    let panes = s.tmux(&["list-panes", "-t", &window, "-F", "#{@dwa-sidebar-pane} #{pane_id}"]);
+    let pane = |of: &str| panes.lines().find_map(|l| l.strip_prefix(of)).unwrap().to_string();
+    let (main, bar) = (pane(" "), pane("1 "));
+    let (file, ended) = (s.root.join("notes.py"), s.root.join("notes.ended"));
+    std::fs::write(&file, format!("import signal, sys, time\ndef end(*_):\n    open({ended:?}, 'w').close(); sys.exit()\nsignal.signal(signal.SIGTERM, end)\nwhile True: time.sleep(.1)\n")).unwrap();
+    s.tmux(&["send-keys", "-t", &main, &format!("python3 {}", file.display()), "Enter"]);
+    let runs = |what: &str| s.tmux(&["display-message", "-p", "-t", &main, "#{pane_current_command}"]).contains(what);
+    s.until("it runs", || runs("python"));
+    std::thread::sleep(Duration::from_millis(500));
+    s.tmux(&["send-keys", "-t", &main, "C-z"]);
+    s.until("it is suspended", || !runs("python"));
+    let claude = s.root.join("claude");
+    let _ = std::fs::remove_dir_all(&claude);
+    std::fs::copy("/bin/sleep", &claude).unwrap();
+    s.tmux(&["send-keys", "-t", &main, &format!("{} 60", claude.display()), "Enter"]);
+    s.until("the agent is in front", || runs("claude"));
+    let there = || s.tmux(&["list-windows", "-t", "work", "-F", "#{window_id}"]).contains(&window);
+    s.tmux(&["select-pane", "-t", &bar]);
+    std::thread::sleep(Duration::from_secs(1));
+    s.tmux(&["send-keys", "-t", &bar, "x"]);
+    s.until("it says what would be lost", || s.tmux(&["capture-pane", "-p", "-t", &bar]).split_whitespace().collect::<Vec<_>>().join(" ").contains("runs in it"));
+    assert!(there() && !ended.exists());
+    s.tmux(&["send-keys", "-t", &bar, "x"]);
+    s.until("the window closes", || !there());
+    assert!(ended.exists(), "it was asked to end");
 }
 
 #[test]

@@ -73,6 +73,25 @@ pub fn end(pids: &[&str]) {
     }
 }
 
+/// Ends the process `pid` and all that it started: asks them to, or with `now` does not ask.
+pub fn end_all(pid: u32, now: bool) {
+    let mut sys = System::new();
+    sys.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing());
+    let mut all = vec![Pid::from_u32(pid)];
+    let mut at = 0;
+    while let Some(of) = all.get(at).copied() {
+        all.extend(sys.processes().values().filter(|p| p.parent() == Some(of) && p.thread_kind().is_none()).map(|p| p.pid()));
+        at += 1;
+    }
+    let pids: Vec<String> = all.iter().map(ToString::to_string).collect();
+    let pids: Vec<&str> = pids.iter().map(String::as_str).collect();
+    if now {
+        let _ = std::process::Command::new("kill").arg("-KILL").args(&pids).stderr(std::process::Stdio::null()).status();
+    } else {
+        end(&pids);
+    }
+}
+
 /// Reports as closed the agents whose program has ended.
 pub fn close_ended(svc: &Svc, watched: bool) -> Result<()> {
     let all = svc.programs()?;

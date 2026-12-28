@@ -74,7 +74,8 @@ fn of_agy(event: &str) -> Result<()> {
     let svc = programs::open()?;
     if let Some(p) = &program {
         // Another conversation in the same program: the one before is over.
-        for other in svc.programs()?.iter().filter(|o| o.agent != id && (o.pid, o.started) == (p.pid, p.started)) {
+        let mut sys = sysinfo::System::new();
+        for other in svc.programs()?.iter().filter(|o| o.agent != id && o.pid == p.pid && programs::runs(&mut sys, o.pid, o.started)) {
             programs::close(&svc, other, crate::sidebar::watched())?;
         }
         let in_pane = mux::env_nonempty("TMUX_PANE").is_some();

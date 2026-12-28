@@ -25,22 +25,35 @@ pub enum Verdict {
 /// How a tool call starts a subagent past `dwa route`.
 #[derive(Debug, PartialEq)]
 enum Start {
-    /// With the tool of the program, and why, if it says so.
+    /// With the tool of the program, or by `dwa run --no-route`, and why, if it says so.
     Tool(Option<String>),
+    Run(Option<String>),
     /// By a shell command: `claude -p` or `agy -p`.
     Shell,
-    /// `dwa run --no-route`, and why.
-    Run(Option<String>),
+    /// More than one that the person should let through.
+    Several,
 }
+
+/// The first words of `claude` and `agy` after which no prompt comes.
+const OTHER: [&str; 20] = [
+    "acp", "agent", "agents", "agentview", "auth", "changelog", "config", "conversations", "doctor", "help", "install", "login", "logout", "mcp", "models", "plugin", "plugins",
+    "setup-token", "update", "usage",
+];
 
 /// Whether `claude` or `agy`, started with these arguments, answers one prompt and ends.
 pub fn headless(args: &[String]) -> bool {
-    let mut args = args.iter();
+    let own: Vec<&String> = args.iter().take_while(|a| *a != "--").collect();
+    if own.first().is_some_and(|a| OTHER.contains(&a.as_str())) || own.iter().any(|a| ["--help", "-h", "--version"].contains(&a.as_str())) {
+        return false;
+    }
+    let mut args = own.into_iter();
     while let Some(a) = args.next() {
         let name = a.trim_start_matches('-').split('=').next().unwrap_or_default();
         match name {
             _ if !a.starts_with('-') => {}
             "p" | "print" | "prompt" => return true,
+            // Joined, as Claude Code takes them: `-cp`.
+            _ if !a.starts_with("--") && a.len() <= 4 && a.contains('p') && name.chars().all(|c| "cpr".contains(c)) => return true,
             // The next one is a prompt of the person's, whatever it starts with.
             "i" | "prompt-interactive" if !a.contains('=') => drop(args.next()),
             _ => {}
@@ -71,11 +84,13 @@ fn in_shell(command: &str) -> Option<Start> {
     if runs(AGENT).chain(runs(AGY)).any(|args| headless(&args)) {
         return Some(Start::Shell);
     }
-    runs("dwa").filter(|args| args.first().is_some_and(|a| a == "run")).find_map(|args| {
+    let mut unrouted = runs("dwa").filter(|args| args.first().is_some_and(|a| a == "run")).filter_map(|args| {
         let at = args.iter().position(|a| a.split('=').next() == Some(OPTION))?;
         let why = args[at].split_once('=').map(|(_, w)| w.to_string()).or_else(|| args.get(at + 1).cloned());
         Some(Start::Run(why.filter(|w| !w.trim().is_empty())))
-    })
+    });
+    let first = unrouted.next()?;
+    Some(if unrouted.next().is_some() { Start::Several } else { first })
 }
 
 /// The start in a call of Claude Code's tools.
@@ -86,7 +101,7 @@ fn by_claude(input: &Value) -> Option<Start> {
             let kind = given["subagent_type"].as_str().unwrap_or_default().trim();
             (!route::needs_no_route(kind)).then(|| Start::Tool(why(given)))
         }
-        "Bash" => in_shell(given["command"].as_str()?),
+        "Bash" | "Monitor" => in_shell(given["command"].as_str()?),
         _ => None,
     }
 }
@@ -95,7 +110,11 @@ fn by_claude(input: &Value) -> Option<Start> {
 fn by_agy(input: &Value) -> Option<Start> {
     let call = &input["toolCall"];
     match call["name"].as_str()? {
-        "invoke_subagent" => Some(Start::Tool(why(&call["args"]))),
+        "invoke_subagent" => {
+            let why = why(&call["args"]);
+            let several = why.is_some() && call["args"]["Subagents"].as_array().is_some_and(|s| s.len() > 1);
+            Some(if several { Start::Several } else { Start::Tool(why) })
+        }
         "run_command" => in_shell(call["args"]["CommandLine"].as_str()?),
         _ => None,
     }
@@ -104,8 +123,11 @@ fn by_agy(input: &Value) -> Option<Start> {
 fn verdict(start: Start, asks: bool) -> Verdict {
     let because = match &start {
         Start::Tool(why) | Start::Run(why) => why.as_deref(),
-        Start::Shell => None,
+        Start::Shell | Start::Several => None,
     };
+    if start == Start::Several && asks {
+        return Verdict::Refuse("Start them one at a time, each with its own reason: the person decides on each.".into());
+    }
     if let Some(why) = because.filter(|_| asks) {
         return Verdict::Ask(format!("dwa: this starts a subagent without a route, on a model and a quota that dwa did not choose. The agent says why: {why}"));
     }
@@ -225,11 +247,11 @@ mod tests {
 
     #[test]
     fn a_start_in_a_shell_command() {
-        for c in ["agy -p hi", "/x/bin/agy --print hi", "cd x && env A=1 timeout -k 5 600 agy -p \"$(cat brief.md)\" --model m", "bash -lc 'claude -p hi'",
+        for c in ["claude -cp more", "tmux new-window -d 'claude -p hi'", "tmux split-window agy -p hi", "agy -p hi", "/x/bin/agy --print hi", "cd x && env A=1 timeout -k 5 600 agy -p \"$(cat brief.md)\" --model m", "bash -lc 'claude -p hi'",
                   "echo $(agy --prompt=hi)", "agy -p more --conversation c-1", "claude -p hi # no route: x", "dwa run r b.md & claude -p hi"] {
             assert_eq!(in_shell(c), Some(Start::Shell), "{c}");
         }
-        for c in ["echo 'agy -p hi'", "agy usage --json", "agy -i hi", "grep -rn \"claude -p\" . | head", "ls ~/.claude", "cat > n.md <<'EOF'\nagy -p is run\nEOF",
+        for c in ["claude mcp add db -- docker run -p 5432:5432 img", "claude mcp add x -p y", "claude -p --help", "claude -- -p", "tmux new-window -n claude 'claude \"plan\"'", "echo 'agy -p hi'", "agy usage --json", "agy -i hi", "grep -rn \"claude -p\" . | head", "ls ~/.claude", "cat > n.md <<'EOF'\nagy -p is run\nEOF",
                   "claude --version", "claude 'plan it with me'", "dwa run k3f9x2ab brief.md", "dwa route settled # --no-route"] {
             assert_eq!(in_shell(c), None, "{c}");
         }
@@ -237,6 +259,14 @@ mod tests {
                          ("dwa run claude:opus b.md --no-route", None), ("dwa run claude:opus b.md --no-route ''", None)] {
             assert_eq!(in_shell(c), Some(Start::Run(why.map(str::to_string))), "{c}");
         }
+    }
+
+    #[test]
+    fn rule_ask_a_yes_is_for_one_start() {
+        let two = in_shell("dwa run claude:opus a.md --no-route x; dwa run claude:opus b.md --no-route y").unwrap();
+        assert!(matches!(verdict(two, true), Verdict::Refuse(why) if why.contains("one at a time")));
+        let agy = |n: usize| json!({"toolCall": {"name": "invoke_subagent", "args": {"Subagents": vec![json!({"Role": "no route: x"}); n]}}});
+        assert_eq!((by_agy(&agy(1)), by_agy(&agy(2))), (Some(Start::Tool(Some("x".into()))), Some(Start::Several)));
     }
 
     #[test]

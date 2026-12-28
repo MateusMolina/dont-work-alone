@@ -121,7 +121,8 @@ pub struct RunView {
 }
 
 impl RunView {
-    /// Those started for it, and not one of an earlier run that it could go on with.
+    /// Those started for it that did their work or still do; not one that failed, nor the one of an
+    /// earlier run that it can go on with.
     fn own(&self) -> impl Iterator<Item = &RunAgent> {
         self.agents.iter().filter(|a| !a.continued || a.ended_at.is_some())
     }
@@ -140,8 +141,8 @@ impl RunView {
         if self.run.tokens.is_some() {
             return self.run.tokens;
         }
-        let known = self.own().next().is_some() && self.own().all(|a| a.tokens.is_some());
-        known.then(|| self.own().filter_map(|a| a.tokens).sum())
+        let known = self.agents.iter().any(|a| a.tokens.is_some()) && self.own().all(|a| a.tokens.is_some());
+        known.then(|| self.agents.iter().filter_map(|a| a.tokens).sum())
     }
 
     fn minutes(&self) -> Option<i64> {
@@ -300,7 +301,7 @@ impl<S: Store> Service<S> {
 
     /// The conversation that the run `id` goes on with, if it is a warm one.
     pub fn conversation(&self, id: &str) -> Result<Option<String>> {
-        Ok(self.store().run_agents()?.into_iter().rfind(|a| a.run == id && a.continued).and_then(|a| a.agent))
+        Ok(self.store().run_agents()?.into_iter().rfind(|a| a.run == id && a.continued && a.id != a.start).and_then(|a| a.agent))
     }
 
     /// `dwa run`, the process `by`, starts a subagent for the run `id`, if its route still holds:
@@ -327,7 +328,7 @@ impl<S: Store> Service<S> {
             let earlier: i64 = if end.whole { all.iter().filter(same).filter_map(|b| b.tokens).sum() } else { 0 };
             let model = self.run_of(&a.run)?.model;
             let tokens = end.tokens.map(|t| (t - earlier).max(0));
-            self.store().put_run_agent(&RunAgent { agent: end.conversation.clone(), model, tokens, ended_at: (!end.failed).then(|| self.now()), ..a })
+            self.store().put_run_agent(&RunAgent { agent: end.conversation.clone(), model, tokens, ended_at: (!end.failed).then(|| self.now()), continued: end.failed, ..a })
         })
     }
 

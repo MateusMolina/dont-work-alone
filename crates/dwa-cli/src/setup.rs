@@ -531,7 +531,7 @@ mod tests {
             let hook = &hooks["hooks"][event][0]["hooks"][0];
             assert_eq!((&hook["command"], &hook["args"]), (&json!("/x y/dwa"), &json!(["hook", event])));
         }
-        assert_eq!(hooks["hooks"]["PreToolUse"][0]["matcher"], "Agent|Task|Bash");
+        assert_eq!(hooks["hooks"]["PreToolUse"][0]["matcher"], "Agent|Task|Bash|Monitor");
     }
 
     #[test]

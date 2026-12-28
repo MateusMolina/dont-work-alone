@@ -460,6 +460,55 @@ fn rule_run_one_that_fails_says_so_and_proves_nothing() {
 }
 
 #[test]
+fn rule_run_one_that_did_its_work_after_a_failed_start_counts() {
+    let m = Machine::new("again");
+    m.script("claude", "echo '{\"is_error\": true, \"result\": \"limit reached\"}'; exit 1");
+    let run = m.route(&["mechanical", "--kind", "run"]).run();
+    m.gives(&[&run]).fails();
+    m.script("claude", "echo '{\"result\": \"done\", \"session_id\": \"c\", \"usage\": {\"input_tokens\": 5, \"output_tokens\": 7}}'");
+    m.gives(&[&run]).has(&["done"]);
+    let runs = m.json(&["runs", "--json"]);
+    let last = runs.as_array().unwrap().last().unwrap().clone();
+    assert_eq!((&last["tokens"], last["minutes"].is_i64()), (&json!(12), true), "{last}");
+}
+
+#[test]
+fn rule_run_its_answer_comes_when_it_ends_whatever_it_leaves() {
+    let m = Machine::new("leaves");
+    // What it started holds its output open.
+    m.script("claude", "sleep 30 & echo $! > \"$DWA_HOME/left\"; echo '{\"result\": \"done\"}'");
+    let run = m.route(&["mechanical", "--kind", "run"]).run();
+    let since = std::time::Instant::now();
+    assert_eq!(m.gives(&[&run]).out, "done\n");
+    assert!(since.elapsed().as_secs() < 10);
+    assert!(m.json(&["runs", "--json"])[0]["minutes"].is_i64(), "it ended");
+    let left = std::fs::read_to_string(m.root.join("home/left")).unwrap();
+    let _ = Command::new("kill").arg(left.trim()).status();
+}
+
+#[test]
+fn rule_run_its_answer_is_not_lost_with_the_record() {
+    let m = Machine::new("record");
+    // The state cannot be written any more once it works.
+    m.script("claude", "rm -f \"$DWA_HOME\"/dwa.db*; mkdir \"$DWA_HOME/dwa.db\"; echo '{\"result\": \"the answer\"}'");
+    let run = m.route(&["mechanical", "--kind", "run"]).run();
+    let brief = m.file("brief.md", "x");
+    let said = m.exec(Path::new(DWA), &["run", &run, brief.to_str().unwrap()], "", &[]);
+    assert!(said.out.contains("the answer"), "{} {}", said.out, said.err);
+}
+
+#[test]
+fn rule_run_a_long_brief_is_read_by_the_subagent() {
+    let m = Machine::new("long");
+    m.script("claude", "printf '%s' \"$2\" > \"$DWA_HOME/prompt\"; echo '{\"result\": \"done\"}'");
+    let run = m.route(&["mechanical", "--kind", "run"]).run();
+    let brief = m.file("long.md", &"long ".repeat(50_000));
+    m.exec(Path::new(DWA), &["run", &run, brief.to_str().unwrap()], "", &[("CLAUDE_CODE_SESSION_ID", "a")]).has(&["done"]);
+    let prompt = std::fs::read_to_string(m.root.join("home/prompt")).unwrap();
+    assert!(prompt.contains("Read the file /") && prompt.contains("long.md"), "{prompt:.200}");
+}
+
+#[test]
 fn rule_denied_the_agent_hears_what_its_subagent_was_not_allowed() {
     let m = Machine::new("denied");
     speaks(&m, "claude", r#"{"result": "done", "session_id": "c", "permission_denials": [{"tool_name": "Bash", "tool_input": {"command": "git push -u origin fix"}}]}"#);

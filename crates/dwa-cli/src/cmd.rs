@@ -1,6 +1,6 @@
 //! The commands. They print one line for people, or JSON.
 
-use crate::{mux, paths, place, route, running, status, subagent, update, Cmd, Svc};
+use crate::{mux, paths, place, programs, route, running, status, subagent, update, Cmd, Svc};
 use anyhow::{anyhow, bail, Result};
 use clap::Subcommand;
 use dwa_core::model::{Agent, AgentState};
@@ -84,7 +84,12 @@ pub fn own_agent(svc: &Svc) -> Result<Option<String>> {
     }
     match mux::current_mark() {
         Some(id) if svc.agent(&id)?.is_some() => Ok(Some(id)),
-        _ => Ok(named),
+        _ if named.is_some() => Ok(named),
+        // agy outside tmux has neither.
+        _ => match programs::above(keys::AGY) {
+            Some(agy) => Ok(svc.programs()?.into_iter().rfind(|p| p.pid == agy.pid).map(|p| p.agent)),
+            None => Ok(None),
+        },
     }
 }
 
