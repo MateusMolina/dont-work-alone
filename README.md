@@ -67,7 +67,8 @@ show the same.
   a line. Those of agy that were given work are not in the number: dwa does not learn when they end.
 - 45 minutes fill a circle, and a break starts, over the whole terminal. After 10 minutes it is overdue
   (`+`), and anything you do in tmux ends it. A break you start with `Space`, or by being away, is overdue from
-  its start. The clock goes on where it stood.
+  its start. The clock goes on where it stood. If you are typing when its screen comes, that does not end
+  it: keys count once you pause for a moment, or when you press the same one three times.
 - After 5 minutes without input to the machine, in whatever app and during a video too, a break starts.
   A locked screen or sleep starts it at once. Off macOS only sleep is noticed.
 - The git line is all grey on the main branch, in the main folder and even with the remote, and has magenta

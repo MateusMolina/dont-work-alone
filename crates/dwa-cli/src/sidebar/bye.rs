@@ -2,7 +2,8 @@
 //! Only a second `q` quits. The screen then closes by itself once the last sync went well, and
 //! stays to say why when it did not (r-quit, r-sync).
 
-use super::{splash, tmux, view};
+use super::splash::{self, Typing};
+use super::{tmux, view};
 use crate::sync::seen::{self, Seen, Went};
 use crate::{programs, Svc};
 use anyhow::Result;
@@ -19,8 +20,6 @@ use std::time::{Duration, Instant};
 
 const RISE: Duration = Duration::from_millis(1400);
 const FRAME: Duration = Duration::from_millis(33);
-/// It may come by itself while the person types: keys count only once none came for this long.
-const STILL: Duration = Duration::from_millis(1500);
 /// Longer than one that was under way when dwa went off may take.
 const LATE: i64 = 150_000;
 const NAMES: usize = 5;
@@ -90,7 +89,7 @@ fn read(svc: &Svc) -> Result<Bye> {
 fn show(svc: &Svc, bye: &Bye, again: bool, terminal: &mut ratatui::DefaultTerminal) -> Result<End> {
     let mut off = None;
     let start = Instant::now();
-    let (mut last, mut still) = (start, !again);
+    let mut typing = Typing::new(start, !again);
     let rests = || svc.status().is_ok_and(|st| st.rest.is_some());
     let (rested, mut looked) = (rests(), start);
     // Of the last sync, once it is over: a command run elsewhere may sync after it.
@@ -109,7 +108,7 @@ fn show(svc: &Svc, bye: &Bye, again: bool, terminal: &mut ratatui::DefaultTermin
         if off.is_some() && over.is_none() && went.as_ref().is_some_and(|s| s.went != Went::GoesOn) {
             over = went.clone();
             // A key meant for what stood here before does not take away why it failed.
-            (last, still) = (Instant::now(), false);
+            typing = Typing::new(Instant::now(), false);
         }
         // Off, and nothing left to say: only a sync that failed stays until a key.
         if off.is_some() && went.as_ref().is_none_or(|s| s.went == Went::Well) {
@@ -118,17 +117,13 @@ fn show(svc: &Svc, bye: &Bye, again: bool, terminal: &mut ratatui::DefaultTermin
         let x = (start.elapsed().as_secs_f64() / RISE.as_secs_f64()).min(1.0);
         // Fast first, and slower towards the end.
         let risen = 1.0 - (1.0 - x).powi(3);
-        terminal.draw(|f| draw(f, bye, off.is_none(), went.as_ref(), risen))?;
+        let heard = typing.over(Instant::now());
+        terminal.draw(|f| draw(f, bye, off.is_none(), heard, went.as_ref(), risen))?;
         if !event::poll(if x < 1.0 { FRAME } else { Duration::from_millis(200) })? {
             continue;
         }
         let Event::Key(k) = event::read()? else { continue };
-        if k.kind == KeyEventKind::Release {
-            continue;
-        }
-        still |= last.elapsed() >= STILL;
-        last = Instant::now();
-        if !still {
+        if k.kind == KeyEventKind::Release || !typing.meant(k.code, Instant::now()) {
             continue;
         }
         match k.code {
@@ -143,7 +138,7 @@ fn show(svc: &Svc, bye: &Bye, again: bool, terminal: &mut ratatui::DefaultTermin
     }
 }
 
-fn draw(f: &mut Frame, bye: &Bye, asks: bool, sync: Option<&Seen>, risen: f64) {
+fn draw(f: &mut Frame, bye: &Bye, asks: bool, heard: bool, sync: Option<&Seen>, risen: f64) {
     let part = |secs: i64| (secs as f64 * risen).round() as i64;
     let st = &bye.st;
     let color = if st.reached() { Color::Green } else { Color::Cyan };
@@ -212,6 +207,7 @@ fn draw(f: &mut Frame, bye: &Bye, asks: bool, sync: Option<&Seen>, risen: f64) {
         lines.push(Line::raw(""));
     }
     let keys = match sync {
+        _ if !heard => splash::TYPING,
         _ if asks => "q  quit   ·   +  5 min more   ·   Esc  stay",
         Some(Seen { went: Went::GoesOn, .. }) => "dwa is off   ·   Esc  don't wait",
         _ => "dwa is off: `dwa` brings it back   ·   any key",
@@ -240,7 +236,7 @@ mod tests {
 
     fn lines(bye: &Bye, asks: bool, sync: Option<&Seen>, risen: f64, height: u16) -> Vec<String> {
         let mut t = Terminal::new(TestBackend::new(100, height)).unwrap();
-        t.draw(|f| draw(f, bye, asks, sync, risen)).unwrap();
+        t.draw(|f| draw(f, bye, asks, true, sync, risen)).unwrap();
         let b = t.backend().buffer();
         let line = |y| (0..100).map(|x| b[(x, y)].symbol()).collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ");
         (0..height).map(line).filter(|l| !l.is_empty()).collect()

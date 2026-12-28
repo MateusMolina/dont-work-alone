@@ -340,6 +340,34 @@ fn r_quit_five_minutes_more_and_who_waits() {
 }
 
 #[test]
+fn r_break_typing_does_not_end_it_and_a_key_pressed_again_and_again_does() {
+    let Some(s) = Server::new("break") else { return };
+    assert!(s.dwa(&["config", "set", "circle-length", "1"]).status.success());
+    // Almost a circle, up to now.
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
+    let db = rusqlite::Connection::open(s.root.join("home/dwa.db")).unwrap();
+    db.execute("INSERT INTO stretch VALUES ('s', 'm', 'me/web', NULL, NULL, ?1, ?2, ?2)", [now - 55, now]).unwrap();
+    drop(db);
+    let screen = || s.run(&s.outer(), &["capture-pane", "-p"]);
+    let press = |key: &str| {
+        s.run(&s.outer(), &["send-keys", key]);
+        std::thread::sleep(Duration::from_millis(200));
+    };
+    s.start();
+    s.attach();
+    s.until("the screen of the break", || screen().contains("left of 10 min"));
+    for _ in 0..8 {
+        press("a");
+        press("Space");
+    }
+    assert!(screen().contains("left of 10 min") && screen().contains("once you stop typing"), "{}", screen());
+    for _ in 0..4 {
+        press("Space");
+    }
+    s.until("it is over", || s.status()["break"].is_null() && !screen().contains("left of 10 min"));
+}
+
+#[test]
 fn r_thin_stays_when_tmux_starts_anew() {
     let Some(s) = Server::new("thin") else { return };
     s.start();
