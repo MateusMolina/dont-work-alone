@@ -58,8 +58,9 @@ Each rule has a case with its result, which a test checks.
     [:case] 30 minutes in `shop-api`, then 30 in `shop-web`: the day shows `●○`, each repository a grey `●`, and the break came 15 minutes into `shop-web`.
 
 [:rule::r-break]
-    A full @circle starts a @break, and so does Space in the @sidebar. It covers every terminal that shows tmux, thin @sidebar or not, and what is typed there reaches no @agent; until it is overdue Esc uncovers it, and the @break goes on. After it the @clock goes on where it stood, however long the @break was.
+    A full @circle starts a @break, and so does Space in the @sidebar. It covers every terminal that shows tmux, thin @sidebar or not, and what is typed there reaches no @agent; until it is overdue Esc uncovers it, and the @break goes on. Typing that was under way when it comes does nothing there: keys count once none came for a second and a half, or from the third press of the same one in a row, and until then the screen says so. After it the @clock goes on where it stood, however long the @break was.
     [:case] You press Space at minute 40 and have lunch for an hour: the next break starts by itself 5 minutes after it.
+    [:case] A circle is full in the middle of a sentence, and you finish it before you look up: the break goes on. Then you press Space again and again: the third one ends it.
 
 [:rule::r-break-end]
     Space ends a @break. Once it is overdue, which is shown with a `+`, anything done in tmux ends it too; other apps do not. It never outlasts its @day.
@@ -80,7 +81,7 @@ Each rule has a case with its result, which a test checks.
     [:case] At minute 30 you leave tmux open, watch a film for two hours in the browser and type in tmux: a break started at 35, your key ends it, and the day has no circle more.
 
 [:rule::r-quit]
-    `q` in the @sidebar quits in that tmux: there nothing shows and nothing counts until `dwa`, or until it starts anew. First a screen shows the time of the @day, its @circle[:pl] and its @repository[:pl], and which @agent[:pl] wait for the person: only a second `q` quits, and the screen closes once the last sync went well; `+` brings the screen again in 5 minutes, and Esc stays.
+    `q` in the @sidebar quits in that tmux: there nothing shows and nothing counts until `dwa`, or until it starts anew. First a screen shows the time of the @day, its @circle[:pl] and its @repository[:pl], and which @agent[:pl] wait for the person: only a second `q` quits, and the screen closes once the last sync went well; `+` brings the screen again in 5 minutes, and Esc stays. When it comes by itself, keys count as on that of a @break.
     [:case] You use one machine, press `q` twice at minute 10, work on for half an hour, open a new agent, and run `dwa`: the sidebar is back only then, and the clock says 10, as on every machine that syncs.
     [:case] An agent in `shop-web` waits for you and one in `notes` works. You press `q`, then `+`, answer the first, and go on: 5 minutes later the screen comes by itself and names none. `q` quits, and both agents work on; Esc would have changed nothing.
 
