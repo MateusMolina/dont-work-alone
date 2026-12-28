@@ -56,5 +56,5 @@ Claude and agy are treated alike: each rule holds for both.
 - **Needs no route:** the few types of subagent that only stand in for a tool, such as `web-fetch`. They are named in `models.toml`, which is yours, and are not counted.
 - **What a start costs:** 10,000 to 15,000 tokens before any work, measured a few times with claude and with agy.
 - **Without a route:** the tokens of a subagent that agy started itself are not known.
-- **What is left:** dwa asks agy when an agent asks for a route, and reads that of Claude from a file (`claude-status`). A quota that is not known counts as half left.
+- **What is left:** dwa asks Claude Code and agy when an agent asks for a @def::route. No model runs for that. A quota that is not known counts as half left.
 - **Not tried yet:** what a real agy says when it was denied something, and a claude set to never ask.

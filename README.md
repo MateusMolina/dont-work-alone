@@ -128,9 +128,8 @@ dwa runs                           # per kind of task and tier: runs, agents, to
 - The answer gives the tier (`judgment` opus, `settled` sonnet, `mechanical` haiku), which moves with
   what came of earlier runs of the same kind: up after two redone of the last five, down after ten ok in a row.
   `dwa route` alone lists the answers.
-- Within a tier, the pool with the most left is used, that of Claude when it is close. What is left of
-  the Claude plan is read from what your status line saves (`dwa config set claude-status <file>`,
-  default `~/.claude/statusline-last.json`), and of the others from `agy usage`.
+- Within a tier, the pool with the most left is used, that of Claude when it is close. dwa asks
+  Claude Code and agy what is left, without running a model; a pool whose program does not say counts as half full.
 - `models.toml`, beside `dwa.conf`, says which models make a tier. dwa writes it once; it is yours.
   `dwa route` says when agy offers other models than it names.
 - `dwa run` is the same for Claude Code and agy: a subagent without a terminal, whose time and tokens dwa

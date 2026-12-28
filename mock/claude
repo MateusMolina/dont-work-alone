@@ -1,5 +1,7 @@
 #!/bin/sh
 # Stands in for Claude Code: `claude <id> <state> <title>`. It reports as its hooks would, and waits.
+# Asked by dwa what is left of the plan: it does not say.
+[ "$1" = -p ] && exit 1
 printf '\033]2;%s\007' "$3"
 "$DWA" agent working --id "$1" --open >/dev/null 2>&1
 tmux set-option -p -t "$TMUX_PANE" @dwa-agent-session "$1"

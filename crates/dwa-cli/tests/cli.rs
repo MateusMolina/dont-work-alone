@@ -62,8 +62,9 @@ impl Machine {
         std::fs::create_dir_all(root.join("_")).unwrap();
         let root = std::fs::canonicalize(root).unwrap();
         let m = Machine { root, now: "2026-12-03T09:00:00Z".into(), env: Vec::new() };
-        // No test asks the person's own agy.
+        // No test asks the person's own agents.
         m.script("agy", "exit 1");
+        m.script("claude", "exit 1");
         // Nor their tmux.
         m.script("tmux", "exit 1");
         m
@@ -198,11 +199,11 @@ impl Machine {
         self.hook(event, input).silent();
     }
 
-    /// What is left of Claude's plan, in percent.
-    fn left(&self, percent: i64) {
-        let f = self.file("status.json", &json!({"rate_limits": {"five_hour": {"used_percentage": 100 - percent}, "seven_day": {"used_percentage": 0}}}).to_string());
-        // By the clock of the test, it was written just now.
-        assert!(self.dwa(&["config", "set", "claude-status", f.to_str().unwrap()]).ok);
+    /// Claude Code with that much left of its plan, in percent, and as it says so: only when it is asked.
+    fn left(&self, percent: f64) {
+        let limits = json!({"five_hour": {"utilization": 0, "utilization_precise": 100.0 - percent}, "seven_day": {"utilization": 0}});
+        let said = json!({"type": "control_response", "response": {"subtype": "success", "response": {"rate_limits": limits}}});
+        self.script("claude", &format!("case \"$* $(cat)\" in\n*disableAllHooks*get_usage*) echo '{{\"type\":\"system\"}}'; echo '{said}' ;;\n*) exit 1 ;;\nesac"));
     }
 
     /// agy with that much left for its Claude models, and none for its own.
@@ -475,9 +476,10 @@ fn rule_run_one_that_did_its_work_after_a_failed_start_counts() {
 #[test]
 fn rule_run_its_answer_comes_when_it_ends_whatever_it_leaves() {
     let m = Machine::new("leaves");
+    // First, for it asks claude what is left.
+    let run = m.route(&["mechanical", "--kind", "run"]).run();
     // What it started holds its output open.
     m.script("claude", "sleep 30 & echo $! > \"$DWA_HOME/left\"; echo '{\"result\": \"done\"}'");
-    let run = m.route(&["mechanical", "--kind", "run"]).run();
     let since = std::time::Instant::now();
     assert_eq!(m.gives(&[&run]).out, "done\n");
     assert!(since.elapsed().as_secs() < 10);
@@ -489,9 +491,10 @@ fn rule_run_its_answer_comes_when_it_ends_whatever_it_leaves() {
 #[test]
 fn rule_run_its_answer_is_not_lost_with_the_record() {
     let m = Machine::new("record");
+    // First, for it asks claude what is left.
+    let run = m.route(&["mechanical", "--kind", "run"]).run();
     // The state cannot be written any more once it works.
     m.script("claude", "rm -f \"$DWA_HOME\"/dwa.db*; mkdir \"$DWA_HOME/dwa.db\"; echo '{\"result\": \"the answer\"}'");
-    let run = m.route(&["mechanical", "--kind", "run"]).run();
     let brief = m.file("brief.md", "x");
     let said = m.exec(Path::new(DWA), &["run", &run, brief.to_str().unwrap()], "", &[]);
     assert!(said.out.contains("the answer"), "{} {}", said.out, said.err);
@@ -500,8 +503,9 @@ fn rule_run_its_answer_is_not_lost_with_the_record() {
 #[test]
 fn rule_run_a_long_brief_is_read_by_the_subagent() {
     let m = Machine::new("long");
-    m.script("claude", "printf '%s' \"$2\" > \"$DWA_HOME/prompt\"; echo '{\"result\": \"done\"}'");
+    // First, for it asks claude what is left.
     let run = m.route(&["mechanical", "--kind", "run"]).run();
+    m.script("claude", "printf '%s' \"$2\" > \"$DWA_HOME/prompt\"; echo '{\"result\": \"done\"}'");
     let brief = m.file("long.md", &"long ".repeat(50_000));
     m.exec(Path::new(DWA), &["run", &run, brief.to_str().unwrap()], "", &[("CLAUDE_CODE_SESSION_ID", "a")]).has(&["done"]);
     let prompt = std::fs::read_to_string(m.root.join("home/prompt")).unwrap();
@@ -612,9 +616,10 @@ fn rule_subagents_all_that_run_count_for_the_agent_at_the_top() {
 fn rule_run_asked_to_end_it_ends_its_subagent() {
     let m = Machine::new("ends");
     m.dwa(&["agent", "done", "--id", "a", "--open"]);
+    // First, for it asks claude what is left.
+    let run = m.route(&["settled", "--kind", "fix"]).run();
     m.script("claude", "trap 'touch ../ended; exit 143' TERM\ntouch ../started\nwhile :; do sleep .05; done");
     let brief = m.file("brief.md", "x").to_str().unwrap().to_string();
-    let run = m.route(&["settled", "--kind", "fix"]).run();
     let mut child = m.command(Path::new(DWA), &["run", &run, &brief], &[]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
     m.until("it works", || m.text("started").is_some());
     Command::new("kill").arg(child.id().to_string()).status().unwrap();
@@ -670,11 +675,9 @@ fn rule_runs_an_outcome_is_asked_for_once_and_nothing_is_lost() {
 
 #[test]
 fn rule_route_by_what_is_left_and_what_agy_offers() {
-    let mut m = Machine::new("quota");
-    // The file with Claude's is as old as it is by the clock of the machine.
-    m.now = Command::new("date").args(["-u", "+%Y-%m-%dT%H:%M:%SZ"]).output().map(|o| String::from_utf8(o.stdout).unwrap().trim().to_string()).unwrap();
-    m.route(&["settled", "--kind", "fix"]).has(&["agy-claude not known", "on sonnet"]).lacks(&["out of date"]);
-    m.left(10);
+    let m = Machine::new("quota");
+    m.route(&["settled", "--kind", "fix"]).has(&["left: claude not known", "agy-claude not known", "on sonnet"]).lacks(&["out of date"]);
+    m.left(9.6);
     m.agy(0.9, "gemini-5-xenon-high gemini-5-xenon-low gemini-helium-low");
     let run = m
         .route(&["settled", "--kind", "fix"])

@@ -125,7 +125,7 @@ pub enum Cmd {
         #[arg(long)]
         json: bool,
     },
-    /// Read or change settings (`circle-length`, `break-length`, `day-start`, `show-git`, `agent.<kind>.resume`; `data_dir`, `machine`, `claude-status` and `auto-update` for this machine)
+    /// Read or change settings (`circle-length`, `break-length`, `day-start`, `show-git`, `agent.<kind>.resume`; `data_dir`, `machine` and `auto-update` for this machine)
     #[command(subcommand)]
     Config(cmd::ConfigCmd),
     /// Connect dwa to the agents of this machine: Claude Code and agy run it at each step
