@@ -306,17 +306,33 @@ impl Pane {
         true
     }
 
-    /// Ends the program of the agent `id`, which leaves the shell it was started from.
+    /// Ends the agent `id`, and closes its window with all that runs there (::close). When one of the
+    /// agents there cannot be ended, nothing is.
     fn close(&mut self, id: &str) -> Result<String> {
-        let Some(agent) = self.svc.agent(id)? else { bail!("it is gone") };
-        let name = agent.home().name().to_string();
-        // One that crashed did not say so.
-        if !tmux::end_agent(&agent.id, &agent.kind)? && running::find(&agent.id).is_some() {
-            bail!("no pane here runs the agent of {name}: close it where it runs");
+        let window = self.snapshot.panes.iter().find(|p| p.mark == id).map(|p| p.window.clone());
+        let there = || window.iter().flat_map(|w| self.snapshot.of(w));
+        let beside = there().map(|p| p.mark.as_str()).filter(|m| !m.is_empty() && *m != id);
+        let jobs = tmux::Jobs::now();
+        let mut ends = Vec::new();
+        for id in [id].into_iter().chain(beside) {
+            let Some(agent) = self.svc.agent(id)? else { bail!("it is gone") };
+            let pid = there().filter(|p| p.mark == id).find_map(|p| jobs.agent(&p.tty, &agent.kind)).map(str::to_string);
+            // One that crashed did not say so.
+            if pid.is_none() && running::find(id).is_some() {
+                bail!("no pane here runs the agent of {}: close it where it runs", agent.home().name());
+            }
+            ends.push((agent, pid));
         }
-        self.svc.report(Report { agent: &agent.id, kind: &agent.kind, state: AgentState::Closed, open: None })?;
-        crate::mux::unmark(&agent.id);
-        Ok(name)
+        let pids: Vec<String> = ends.iter().filter_map(|(_, pid)| pid.clone()).collect();
+        crate::programs::end(&pids.iter().map(String::as_str).collect::<Vec<_>>());
+        for (agent, _) in &ends {
+            self.svc.report(Report { agent: &agent.id, kind: &agent.kind, state: AgentState::Closed, open: None })?;
+            crate::mux::unmark(&agent.id);
+        }
+        if let Some(window) = &window {
+            tmux::shut(&self.snapshot, window, pids);
+        }
+        Ok(ends[0].0.home().name().to_string())
     }
 
     fn key(&mut self, code: event::KeyCode, mods: event::KeyModifiers) {
@@ -334,6 +350,13 @@ impl Pane {
             if !tmux::not_thin() {
                 return tmux::message("that needs a window of 100 columns");
             }
+        }
+        if code == event::KeyCode::Char('x') {
+            // As it is now: it says what would be lost.
+            if let Ok(now) = tmux::snapshot() {
+                self.snapshot = now;
+            }
+            self.app.loses = self.snapshot.loses(&tmux::Jobs::now(), |id| self.app.kind(id));
         }
         self.obey(code, mods);
         if thin() {
@@ -360,6 +383,9 @@ impl Pane {
                     Err(e) => self.app.say(format!("{e:#}"), true),
                 }
                 tmux::nudge();
+            }
+            Then::Shut(id) => {
+                tmux::shut(&self.snapshot, &id, Vec::new());
             }
             Then::Window(id) => match tmux::select(&id) {
                 Ok(()) => tmux::leave(&me()),

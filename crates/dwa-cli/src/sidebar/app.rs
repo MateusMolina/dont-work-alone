@@ -22,8 +22,10 @@ pub enum Then {
     Go(String),
     /// Go to a window without an agent.
     Window(String),
-    /// End an agent.
+    /// End an agent, and close its window.
     Close(String),
+    /// Close a window without an agent.
+    Shut(String),
     Leave,
     Quit,
     /// Make the sidebar thin, or wide again
@@ -48,8 +50,13 @@ pub struct App {
     pub git: Git,
     /// Where the arrows moved the bar, while the person is in this pane.
     moved: Option<Key>,
-    /// The agent `x` was pressed on while it was busy: once more closes it.
-    sure: Option<String>,
+    /// What `x` was pressed on while it was busy: once more closes it.
+    sure: Option<Key>,
+    /// Whether the last key closed something: the next `x` asks, so that pressing it twice does not
+    /// close two.
+    closed: bool,
+    /// What would be lost with a window, by its id, or with an agent, besides its work.
+    pub loses: HashMap<String, String>,
     /// The answer so far, while it asks for the target.
     ask: Option<String>,
     /// What there is to say until the next key, and whether something failed.
@@ -64,13 +71,18 @@ pub struct App {
 
 impl App {
     pub fn new(machine: String) -> App {
-        App { machine, status: None, now: 0, active: false, beside: None, windows: Vec::new(), window: None, elsewhere: HashMap::new(), shows_git: false, git: Git::default(), moved: None, sure: None, ask: None, said: None, help: false, turn: 0, sync: None, notice: None }
+        App { machine, status: None, now: 0, active: false, beside: None, windows: Vec::new(), window: None, elsewhere: HashMap::new(), shows_git: false, git: Git::default(), moved: None, sure: None, closed: false, loses: HashMap::new(), ask: None, said: None, help: false, turn: 0, sync: None, notice: None }
+    }
+
+    /// The kind of the agent `id`.
+    pub fn kind(&self, id: &str) -> Option<String> {
+        self.status.iter().flat_map(|st| &st.agents).find(|a| a.id == id).map(|a| a.kind.clone())
     }
 
     /// Reads the state again.
     pub fn read(&mut self, svc: &Svc) -> Result<()> {
         self.now = svc.now();
-        self.status = Some(svc.status()?);
+        self.status = Some(crate::running::status(svc)?);
         self.sync = crate::sync::seen();
         self.shows_git = svc.shows_git()?;
         Ok(())
@@ -175,6 +187,7 @@ impl App {
         self.said = None;
         let help = std::mem::take(&mut self.help);
         let sure = self.sure.take();
+        let closed = std::mem::take(&mut self.closed);
         match code {
             KeyCode::Esc => return Then::Leave,
             KeyCode::Char('q') => return Then::Quit,
@@ -182,25 +195,33 @@ impl App {
             KeyCode::Down => self.step(1),
             KeyCode::Up => self.step(-1),
             KeyCode::Char('x') => {
-                let id = match self.bar() {
-                    Some(Key::Agent(id)) => id,
-                    Some(Key::Window(_)) => {
-                        self.say("no agent in this window".into(), false);
-                        return Then::Nothing;
-                    }
-                    None => return Then::Nothing,
+                let Some(key) = self.bar() else { return Then::Nothing };
+                let (Key::Agent(id) | Key::Window(id)) = &key;
+                let state = self.status.iter().flat_map(|st| &st.agents).find(|a| a.id == *id).map(|a| a.state);
+                let mut why: Vec<&str> = match state {
+                    Some(AgentState::Working) => vec!["it is still working"],
+                    Some(AgentState::Waiting) => vec!["it waits for you"],
+                    _ => vec![],
                 };
-                let state = self.status.iter().flat_map(|st| &st.agents).find(|a| a.id == id).map(|a| a.state);
-                let busy = match state {
-                    Some(AgentState::Working) => "it is still working",
-                    Some(AgentState::Waiting) => "it waits for you",
-                    _ => return Then::Close(id),
-                };
-                if sure.as_deref() == Some(id.as_str()) {
-                    return Then::Close(id);
+                why.extend(self.loses.get(id).map(String::as_str));
+                if why.is_empty() && closed {
+                    why.push("you just closed one");
                 }
-                self.sure = Some(id);
-                self.say(format!("{busy}: x again closes it"), false);
+                if !why.is_empty() && sure.as_ref() != Some(&key) {
+                    let why = why.join(", ");
+                    self.sure = Some(key);
+                    self.say(format!("{why}: x again closes it"), false);
+                    return Then::Nothing;
+                }
+                // The bar goes to the one below, or above the last.
+                let ids: Vec<Key> = self.rows().iter().map(Row::key).collect();
+                let at = ids.iter().position(|k| *k == key).unwrap_or(0);
+                self.moved = ids.get(at + 1).or(at.checked_sub(1).and_then(|i| ids.get(i))).cloned();
+                self.closed = true;
+                return match key {
+                    Key::Agent(id) => Then::Close(id),
+                    Key::Window(id) => Then::Shut(id),
+                };
             }
             KeyCode::Enter => {
                 return match self.bar() {
@@ -264,7 +285,7 @@ mod tests {
     }
 
     #[test]
-    fn r_git_g_hides_it_and_shows_it() {
+    fn rule_git_g_hides_it_and_shows_it() {
         let (svc, mut app) = new(&[]);
         for shows in [true, false, true] {
             app.read(&svc).unwrap();
@@ -294,8 +315,7 @@ mod tests {
         app.at(true, Some("b"));
         key(&mut app, KeyCode::Down);
         assert_eq!(key(&mut app, KeyCode::Enter), Then::Window("@2".into()));
-        assert_eq!(key(&mut app, KeyCode::Char('x')), Then::Nothing, "it closes only agents");
-        key(&mut app, KeyCode::Down);
+        assert_eq!(key(&mut app, KeyCode::Char('x')), Then::Shut("@2".into()), "and the bar goes to the next");
         assert_eq!(key(&mut app, KeyCode::Enter), Then::Go("a".into()));
         app.window = Some("@2".into());
         app.at(false, None);
@@ -308,7 +328,24 @@ mod tests {
     }
 
     #[test]
-    fn r_close_x_closes_at_once_only_what_is_done() {
+    fn rule_close_a_build_asks_first_and_an_x_too_many_closes_nothing() {
+        let (svc, mut app) = new(&[]);
+        let window = |id: &str, number| Window { id: id.into(), number, marks: Vec::new(), name: "zsh".into(), home: dwa_core::model::Home::Folder("".into()) };
+        app.windows = vec![window("@4", 4), window("@5", 5)];
+        app.window = Some("@4".into());
+        app.at(true, None);
+        app.loses = HashMap::from([("@4".into(), "make runs in it".into())]);
+        let x = |app: &mut App| app.key(&svc, KeyCode::Char('x'), KeyModifiers::NONE);
+        assert_eq!(x(&mut app), Then::Nothing);
+        assert_eq!(app.take_said().unwrap(), "make runs in it: x again closes it");
+        assert_eq!(x(&mut app), Then::Shut("@4".into()));
+        app.windows.remove(0);
+        assert_eq!(x(&mut app), Then::Nothing, "it just closed one");
+        assert_eq!(x(&mut app), Then::Shut("@5".into()));
+    }
+
+    #[test]
+    fn rule_close_x_closes_at_once_only_what_is_done() {
         let (svc, mut app) = new(&["a", "b"]);
         svc.report(Report { agent: "b", kind: "claude", state: AgentState::Working, open: None }).unwrap();
         app.read(&svc).unwrap();

@@ -1,5 +1,5 @@
 //! The stats: a popup of tmux with the time in each repository and what came of the runs, over
-//! the last days, weeks or months (r-stats).
+//! the last days, weeks or months (::stats).
 
 use super::view::{cut, hours, DIM};
 use super::{splash, tmux};

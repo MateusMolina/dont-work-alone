@@ -1,6 +1,6 @@
 //! The commands. They print one line for people, or JSON.
 
-use crate::{mux, paths, place, route, running, status, update, Cmd, Svc};
+use crate::{mux, paths, place, route, running, status, subagent, update, Cmd, Svc};
 use anyhow::{anyhow, bail, Result};
 use clap::Subcommand;
 use dwa_core::model::{Agent, AgentState};
@@ -71,8 +71,11 @@ fn print_json(v: &serde_json::Value) {
 }
 
 /// The agent that runs this command, as Claude Code names it, or when dwa does not know that one,
-/// as the mark of its pane does.
+/// as the mark of its pane does; within a run, the one that gave that away.
 pub fn own_agent(svc: &Svc) -> Result<Option<String>> {
+    if let Some(top) = subagent::top(svc) {
+        return Ok(Some(top));
+    }
     let named = mux::env_nonempty("CLAUDE_CODE_SESSION_ID");
     if let Some(id) = &named {
         if svc.agent(id)?.is_some() {
@@ -146,6 +149,7 @@ fn machine_name(c: ConfigCmd) -> Result<()> {
 pub fn run(svc: &Svc, cmd: Cmd) -> Result<()> {
     match cmd {
         Cmd::Sync { .. } | Cmd::RunAgent { .. } | Cmd::Sidebar { .. } | Cmd::Hook { .. } | Cmd::Setup(_) | Cmd::Update { .. } | Cmd::Updated => unreachable!("handled in main"),
+        Cmd::Run { run, brief, no_route } => std::process::exit(subagent::run(svc, &run, &brief, no_route.as_deref())?),
         Cmd::Agent { state, id, open, agent } => {
             let state = AgentState::parse(state.trim()).ok_or_else(|| anyhow!("an agent is working, waiting, done or closed, not '{state}'"))?;
             let id = id.trim();
@@ -159,8 +163,8 @@ pub fn run(svc: &Svc, cmd: Cmd) -> Result<()> {
             println!("target: {n} circles {}", if today { "today" } else { "a day" });
         }
         Cmd::Route { answer, kind, reading, run } => route::route(svc, route::Task { answer, kind, reading, run })?,
-        Cmd::Outcome { run, outcome, tokens } => {
-            let r = svc.set_outcome(&run, &outcome, tokens)?;
+        Cmd::Outcome { run, outcome } => {
+            let r = svc.set_outcome(&run, &outcome)?;
             println!("run {}: {}", r.id, r.outcome.as_deref().unwrap_or("-"));
         }
         Cmd::Runs { json: true } => print_json(&svc.runs_json()?),
@@ -171,9 +175,9 @@ pub fn run(svc: &Svc, cmd: Cmd) -> Result<()> {
         }
         Cmd::Status { json } => {
             if json {
-                print_json(&svc.status_json()?);
+                print_json(&svc.status_json(&running::status(svc)?)?);
             } else {
-                println!("{}", status::render(&svc.status()?));
+                println!("{}", status::render(&running::status(svc)?));
             }
         }
         Cmd::Config(c) => match c {

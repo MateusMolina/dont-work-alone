@@ -32,7 +32,7 @@ const DIGITS: [[&str; 5]; 10] = [
     ["███", "█ █", "███", "  █", "███"],
 ];
 
-/// A screen may come while the person types: which keys are meant for it (r-break).
+/// A screen may come while the person types: which keys are meant for it (::break).
 pub struct Typing {
     last: Instant,
     over: bool,
@@ -158,13 +158,13 @@ mod tests {
     }
 
     #[test]
-    fn r_break_typing_under_way_does_not_count() {
+    fn rule_break_typing_under_way_does_not_count() {
         assert!(!heard("one more. And  a - b, c++ and then the rest of it", 200).contains(&true));
         assert_eq!(heard("a ", 1500), [true, true], "after a pause every key does");
     }
 
     #[test]
-    fn r_break_a_key_pressed_again_and_again_counts() {
+    fn rule_break_a_key_pressed_again_and_again_counts() {
         assert_eq!(heard("    ", 200), [false, false, true, true]);
         assert_eq!(heard("a    b ", 200), [false, false, false, true, true, false, false], "what is typed after it does not");
     }

@@ -87,7 +87,7 @@ impl Machine {
         p
     }
 
-    fn exec(&self, program: &Path, args: &[&str], stdin: &str, env: &[(&str, &str)]) -> Said {
+    fn command(&self, program: &Path, args: &[&str], env: &[(&str, &str)]) -> Command {
         let mut path = vec![self.root.join("bin")];
         path.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()));
         let mut c = Command::new(program);
@@ -105,11 +105,12 @@ impl Machine {
             .env("HOME", self.root.join("person"))
             .env("PATH", std::env::join_paths(path).unwrap())
             .envs(self.env.iter().map(|(k, v)| (k, v)))
-            .envs(env.iter().copied())
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        let mut child = c.spawn().unwrap();
+            .envs(env.iter().copied());
+        c
+    }
+
+    fn exec(&self, program: &Path, args: &[&str], stdin: &str, env: &[(&str, &str)]) -> Said {
+        let mut child = self.command(program, args, env).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
         // One that reads nothing may have ended before.
         let _ = child.stdin.take().unwrap().write_all(stdin.as_bytes());
         let o = child.wait_with_output().unwrap();
@@ -143,43 +144,58 @@ impl Machine {
         self.exec(Path::new(DWA), &[&["route"], args].concat(), "", &[("CLAUDE_CODE_SESSION_ID", "a")])
     }
 
-    /// The agent `a` calls a tool; whether it may.
-    #[track_caller]
-    fn may(&self, id: &str, tool: &str, input: Value) -> bool {
-        self.may_with(json!({"session_id": "a", "tool_name": tool, "tool_use_id": id, "tool_input": input}))
-    }
-
-    #[track_caller]
-    fn may_with(&self, input: Value) -> bool {
-        let said = self.hook("PreToolUse", input);
+    /// What dwa says when an agent calls a tool: `None`, or its decision and why. Each of the tools
+    /// is given as Claude Code has it, and as agy does.
+    fn asks(&self, agy: bool, tool: &str, text: &str, env: &[(&str, &str)], mode: &str) -> Option<(String, String)> {
+        let input = match (agy, tool) {
+            (true, "Bash") => json!({"conversationId": "a", "toolCall": {"id": "u", "name": "run_command", "args": {"CommandLine": text}}}),
+            (true, "Agent") => json!({"conversationId": "a", "toolCall": {"id": "u", "name": "invoke_subagent", "args": {"Subagents": [{"Role": text, "Prompt": "P"}]}}}),
+            (false, "Bash") => json!({"session_id": "a", "permission_mode": mode, "tool_name": "Bash", "tool_input": {"command": text}}),
+            _ => json!({"session_id": "a", "permission_mode": mode, "tool_name": tool, "tool_input": {"description": text, "prompt": "P", "model": "sonnet"}}),
+        };
+        let args: &[&str] = if agy { &["hook", "--agent", "agy", "PreToolUse"] } else { &["hook", "PreToolUse"] };
+        let said = self.exec(Path::new(DWA), args, &input.to_string(), env);
         assert!(said.ok && said.err.is_empty(), "{}", said.err);
-        if said.out.is_empty() {
-            return true;
+        if said.out.is_empty() || said.out == "{}\n" {
+            return None;
         }
         let v: Value = serde_json::from_str(&said.out).unwrap();
-        assert_eq!(v["hookSpecificOutput"]["permissionDecision"], "deny");
-        false
+        let of = &v["hookSpecificOutput"];
+        let text = |v: &Value| v.as_str().unwrap().to_string();
+        Some(if agy { (text(&v["decision"]), text(&v["reason"])) } else { (text(&of["permissionDecision"]), text(&of["permissionDecisionReason"])) })
     }
 
-    /// The Agent tool, with a description.
+    /// `dwa run`, as the agent `a` runs it, with a brief.
+    fn gives(&self, args: &[&str]) -> Said {
+        let brief = self.file("brief.md", "- write the tests").to_str().unwrap().to_string();
+        self.exec(Path::new(DWA), &[&["run", args[0], &brief], &args[1..]].concat(), "", &[("CLAUDE_CODE_SESSION_ID", "a")])
+    }
+
+    /// How many subagents of `a` work, and what `a` does.
+    fn at_work(&self) -> (i64, String) {
+        let a = &self.json(&["status", "--json"])["agents"][0];
+        (a["subagents"].as_i64().unwrap(), a["state"].as_str().unwrap().to_string())
+    }
+
     #[track_caller]
-    fn starts(&self, id: &str, text: &str, model: &str) -> bool {
-        self.may(id, "Agent", json!({"description": text, "prompt": "P", "model": model}))
+    fn until(&self, what: &str, is: impl Fn() -> bool) {
+        let since = std::time::Instant::now();
+        while !is() {
+            assert!(since.elapsed().as_secs() < 20, "not in 20 seconds: {what}");
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
     }
 
-    /// The subagent that the call `start` began finishes, with these messages: id, output tokens.
-    fn finishes(&self, agent: &str, start: &str, messages: &[(&str, i64)]) {
-        let line = |(id, out): &(&str, i64)| {
+    /// The hook of a subagent that Claude Code itself runs for `a`.
+    fn subagent(&self, event: &str, id: &str, kind: &str, tokens: i64) {
+        let line = |id: &str, out: i64| {
             json!({"type": "assistant", "message": {"id": id, "model": "claude-sonnet-5-6", "usage":
-                {"input_tokens": 10, "output_tokens": out, "cache_creation_input_tokens": 90, "cache_read_input_tokens": 50000}}})
+                {"input_tokens": 10, "output_tokens": out - 100, "cache_creation_input_tokens": 90, "cache_read_input_tokens": 50000}}})
             .to_string()
         };
-        let text: Vec<String> = messages.iter().map(line).collect();
-        let at = self.file(&format!("t/subagents/agent-{agent}.jsonl"), &text.join("\n"));
-        self.file(&format!("t/subagents/agent-{agent}.meta.json"), &json!({"agentType": "general-purpose", "toolUseId": start}).to_string());
-        let input = json!({"session_id": "a", "agent_id": agent, "agent_type": "general-purpose",
-                           "transcript_path": self.root.join("t.jsonl"), "agent_transcript_path": at});
-        self.hook("SubagentStop", input).silent();
+        let at = self.file(&format!("t/subagents/agent-{id}.jsonl"), &line("m", tokens));
+        let input = json!({"session_id": "a", "agent_id": id, "agent_type": kind, "transcript_path": self.root.join("t.jsonl"), "agent_transcript_path": at});
+        self.hook(event, input).silent();
     }
 
     /// What is left of Claude's plan, in percent.
@@ -314,6 +330,8 @@ fn agy_says_less_and_is_understood() {
     assert_eq!(does(&[], "h PreInvocation c1; h Stop c1; s; h Stop c1 true; s"), format!("{{}}\n{{}}\n{}{{}}\n{}", state("working"), state("done")));
     assert_eq!(does(&[], "h PreInvocation c1; t c1 tool_use true; s; t c1 working false; s; t c1 tool_use true; t c1 idle false; s; t c1 tool_use true; s"),
         ["{}\n", &state("waiting"), &state("working"), &state("done"), &state("done")].concat());
+    // One that it started itself, which the person let through.
+    assert_eq!(does(&[], "h PreInvocation c1; h Stop c1 true; ROOT=c1 h PreInvocation c2; s; ROOT=c1 h Stop c2 true; s"), format!("{}{}{{}}\n{}", "{}\n".repeat(3), state("working"), state("done")));
     let two = does(&[], "h PreInvocation c1; h SessionStart c2; \"$DWA\" status --json");
     assert!(two.contains("\"id\":\"c2\"") && !two.contains("\"id\":\"c1\""), "another conversation takes the place of the first: {two}");
     for bad in ["not json", "{}"] {
@@ -325,20 +343,20 @@ fn agy_says_less_and_is_understood() {
 // ------------------------------------------------------------------ routing
 
 #[test]
-fn r_route_an_answer_has_a_model() {
+fn rule_route_an_answer_has_a_model() {
     let mut m = Machine::new("route");
     m.route(&["meaning", "--kind", "write"]).has(&["yourself", "left: claude"]).lacks(&["run "]);
     m.route(&["small", "--kind", "fix"]).has(&["yourself"]);
     assert_eq!(m.json(&["runs", "--json"]), json!([]));
-    let judged = m.route(&["judgment", "--kind", "build"]).has(&["on opus", "the Agent tool", "model \"opus\"", "brief:", "200 words", "ok|fixed|redone"]).run();
+    let judged = m.route(&["judgment", "--kind", "build"]).has(&["on opus", "dwa run ", "brief.md", "brief:", "200 words", "ok|fixed|redone"]).run();
     m.now = "2026-12-03T09:02:00Z".into();
-    m.route(&["settled", "--kind", "build", "--reading", "151"]).has(&["model \"sonnet\"", "haiku agent return the excerpts"]);
+    m.route(&["settled", "--kind", "build", "--reading", "151"]).has(&["on sonnet", "haiku subagent return the excerpts"]);
     m.route(&["settled", "--kind", "build", "--reading", "150"]).lacks(&["excerpts that matter"]);
-    m.route(&["mechanical", "--kind", "research", "--reading", "900"]).has(&["model \"haiku\""]).lacks(&["excerpts that matter", "dwa outcome"]);
+    m.route(&["mechanical", "--kind", "research", "--reading", "900"]).has(&["on haiku"]).lacks(&["excerpts that matter", "dwa outcome"]);
     assert_eq!(
         m.json(&["runs", "--json"])[0],
         json!({"id": judged, "at": "2026-12-03T09:00:00+00:00", "by": "a", "kind": "build", "answer": "judgment", "tier": "opus", "model": "opus",
-               "runner": "agent", "agents": 0, "tokens": null, "minutes": null, "outcome": null})
+               "runner": "claude", "agents": 0, "tokens": null, "minutes": null, "outcome": null})
     );
     m.dwa(&["runs"]).has(&["build", "opus", "1 run, 0 agents"]);
     m.route(&[]).fails().has(&["carries the person's meaning", "settled"]);
@@ -351,7 +369,7 @@ fn r_route_an_answer_has_a_model() {
 
 /// Ten fine ones in a row make the next a model cheaper, a bad one after that takes it back.
 #[test]
-fn r_route_ten_good_results_in_a_row_go_a_model_down() {
+fn rule_route_ten_good_results_in_a_row_go_a_model_down() {
     let m = Machine::new("tiers");
     for _ in 0..10 {
         let run = m.route(&["judgment", "--kind", "fix"]).has(&["on opus"]).run();
@@ -363,84 +381,236 @@ fn r_route_ten_good_results_in_a_row_go_a_model_down() {
     m.route(&["judgment", "--kind", "fix"]).has(&["on opus"]);
 }
 
+/// What claude and agy say at their end.
+const ENDS: [(&str, &str); 2] = [
+    ("claude", r#"{"result": "done", "session_id": "c1", "usage": {"input_tokens": 1000, "output_tokens": 40000, "cache_read_input_tokens": 900000}}"#),
+    ("agy", r#"{"response": "done", "conversation_id": "c1", "usage": {"total_tokens": 41000}}"#),
+];
+
+/// A program that keeps what it was started with, and says `says`.
+fn speaks(m: &Machine, program: &str, says: &str) {
+    m.script(program, &format!("case \"$1\" in\nusage|models) exit 1 ;;\nesac\necho \"$DWA_RUN $@\" > \"$(dirname \"$0\")/args\"\necho '{says}'"));
+}
+
+/// Its models file gives everything to this program.
+fn only(m: &Machine, program: &str) {
+    let tier = |t: &str| format!("{t} = [{{ runner = \"{program}\", model = \"m\", pool = \"claude\" }}]\n");
+    m.file("home/models.toml", &["haiku", "sonnet", "opus"].map(tier).concat());
+}
+
 #[test]
-fn r_route_an_agent_starts_only_as_routed() {
-    let mut m = Machine::new("starts");
-    let at = |m: &mut Machine, t: &str| m.now = format!("2026-12-03T{t}Z");
-    m.hook("PreToolUse", json!({"session_id": "a", "tool_name": "Agent", "tool_use_id": "u1", "tool_input": {"description": "Do it", "model": "sonnet"}}))
-        .has(&["dwa route <answer> --kind <kind>", "an unknown cause found", "refactor"]);
-    assert!(m.may("u2", "Agent", json!({"description": "x", "subagent_type": "web-fetch"})));
+fn rule_run_claude_and_agy_alike_are_recorded_and_can_go_on() {
+    for (program, says) in ENDS {
+        let m = Machine::new(&format!("run-{program}"));
+        only(&m, program);
+        speaks(&m, program, says);
+        let args = || m.text("bin/args").unwrap();
+        let first = m.route(&["settled", "--kind", "build"]).run();
+        assert_eq!(m.gives(&[&first]).out, "done\n");
+        assert!(args().starts_with(&format!("{first} -p [run {first}] - write the tests --model m ")) && args().contains(" auto --output-format json --add-dir "), "{}", args());
+        let next = m.route(&["warm", "--kind", "fix", "--run", &first]).has(&["dwa run ", &format!("of run {first} goes on")]).run();
+        // agy says what the whole conversation used, claude what is new.
+        let so_far = |n: i64| if program == "agy" { says.replace("41000", &(41000 * n).to_string()) } else { says.to_string() };
+        speaks(&m, program, &so_far(2));
+        m.gives(&[&next]);
+        assert!(args().trim_end().ends_with(" c1"), "{}", args());
+        // A swarm is one run.
+        speaks(&m, program, &so_far(3));
+        m.gives(&[&next]);
+        let runs = m.json(&["runs", "--json"]);
+        let of = |i: usize| (runs[i]["runner"].clone(), runs[i]["agents"].clone(), runs[i]["tokens"].clone(), runs[i]["minutes"].clone());
+        assert_eq!((of(0), of(1)), ((json!(program), json!(1), json!(41000), json!(0)), (json!(program), json!(2), json!(82000), json!(0))));
+        m.route(&["warm", "--kind", "fix", "--run", &m.route(&["settled", "--kind", "fix"]).run()]).fails().has(&["another answer than warm"]);
+    }
+}
+
+#[test]
+fn rule_run_a_route_holds_for_15_minutes() {
+    let mut m = Machine::new("old");
+    speaks(&m, "claude", ENDS[0].1);
     let run = m.route(&["settled", "--kind", "fix"]).run();
-    assert!(m.starts("u3", "Do it", "sonnet"));
-    assert!(!m.starts("u4", "Do it", "opus"));
-    assert!(!m.may("u5", "Agent", json!({"description": "names no model"})));
-    assert!(m.may("u6", "Agent", json!({"description": "x", "subagent_type": "fork"})));
-    assert!(!m.may("u7", "Bash", json!({"command": "agy -p hi --model claude-sonnet-5-5-medium"})), "of another program");
-    assert!(!m.may_with(json!({"session_id": "b", "tool_name": "Agent", "tool_use_id": "u8", "tool_input": {"model": "sonnet"}})), "of another agent");
-    // It holds for 15 minutes after the latest start.
-    at(&mut m, "09:15:00");
-    assert!(m.starts("u9", "Do it", "sonnet"));
-    at(&mut m, "09:30:00");
-    assert!(m.starts("u10", "Do it", "sonnet"));
-    at(&mut m, "09:45:01");
-    assert!(!m.starts("u11", "Do it", "sonnet"));
-    let runs = m.json(&["runs", "--json"]);
-    assert_eq!((&runs[0]["id"], &runs[0]["agents"]), (&json!(run), &json!(4)));
-    // Nothing else is its business, and what it cannot read it lets through.
-    assert!(m.may("u12", "Read", json!({"file_path": "x"})));
-    for c in ["echo 'agy -p hi'", "agy usage --json", "grep -rn \"agy -p\" . | head", "ls", "cat > n.md <<'EOF'\nagy -p is run\nEOF", "agy -p more --conversation c-1"] {
-        assert!(m.may("p", "Bash", json!({"command": c})), "{c}");
+    // From the latest start.
+    m.now = "2026-12-03T09:15:00Z".into();
+    assert!(m.gives(&[&run]).ok);
+    m.now = "2026-12-03T09:30:00Z".into();
+    assert!(m.gives(&[&run]).ok);
+    m.now = "2026-12-03T09:50:00Z".into();
+    std::fs::remove_file(m.root.join("bin/args")).unwrap();
+    m.gives(&[&run]).fails().has(&["too old", "route the task again"]);
+    m.gives(&["nosuch"]).fails().has(&["nosuch"]);
+    assert_eq!(m.text("bin/args"), None, "nothing started");
+    m.file("empty.md", " \n");
+    m.dwa(&["run", &run, m.root.join("empty.md").to_str().unwrap()]).fails().has(&["empty"]);
+}
+
+#[test]
+fn rule_run_one_that_fails_says_so_and_proves_nothing() {
+    let m = Machine::new("fails");
+    for (body, says) in [("echo '{\"is_error\": true, \"result\": \"limit reached\"}'; exit 1", "limit reached"), ("echo '{\"result\": \"\"}'", "no answer"), ("kill -9 $$", "it failed")] {
+        m.script("claude", body);
+        let run = m.route(&["mechanical", "--kind", "run"]).run();
+        m.gives(&[&run]).fails().has(&[says, "dwa: it failed"]);
+        let runs = m.json(&["runs", "--json"]);
+        assert_eq!(runs.as_array().unwrap().last().unwrap()["minutes"], Value::Null);
     }
-    for c in ["agy -p hi", "/x/bin/agy --print hi", "cd x && env A=1 timeout -k 5 600 agy -p \"$(cat brief.md)\" --model m", "bash -lc 'agy -p hi'", "echo $(agy --prompt=hi)"] {
-        assert!(!m.may("f", "Bash", json!({"command": c})), "{c}");
+    std::fs::remove_file(m.root.join("bin/claude")).unwrap();
+    let run = m.route(&["mechanical", "--kind", "run"]).run();
+    let brief = m.file("brief.md", "x");
+    m.exec(Path::new(DWA), &["run", &run, brief.to_str().unwrap()], "", &[("PATH", "/nowhere")]).fails().has(&["starting claude"]);
+}
+
+#[test]
+fn rule_denied_the_agent_hears_what_its_subagent_was_not_allowed() {
+    let m = Machine::new("denied");
+    speaks(&m, "claude", r#"{"result": "done", "session_id": "c", "permission_denials": [{"tool_name": "Bash", "tool_input": {"command": "git push -u origin fix"}}]}"#);
+    let run = m.route(&["settled", "--kind", "fix"]).run();
+    m.gives(&[&run]).has(&["not allowed", "Bash: git push -u origin fix"]);
+}
+
+#[test]
+fn rule_ask_without_a_route_only_the_person_lets_a_subagent_start() {
+    let m = Machine::new("ask");
+    let what = |agy: bool, tool: &str, text: &str| m.asks(agy, tool, text, &[], "default");
+    for (agy, ask) in [(false, "ask"), (true, "force_ask")] {
+        let (said, why) = what(agy, "Agent", "Do it").unwrap();
+        assert!(said == "deny" && ["dwa route <answer>", "an unknown cause found", "refactor", "no route: <why>"].iter().all(|w| why.contains(w)), "{why}");
+        // Each time anew: dwa keeps nothing of a yes.
+        for _ in 0..2 {
+            let (said, why) = what(agy, "Agent", "no route: it needs a browser").unwrap();
+            assert!(said == ask && why.contains("it needs a browser"), "{said} {why}");
+        }
+        // A route is for `dwa run` alone.
+        m.route(&["settled", "--kind", "fix"]);
+        assert_eq!(what(agy, "Agent", "Do it").unwrap().0, "deny");
+        for c in ["claude -p hi --model sonnet", "agy -p hi", "agy -p hi # no route: x"] {
+            assert_eq!(what(agy, "Bash", c).unwrap().0, "deny", "{c}");
+        }
+        assert_eq!(what(agy, "Bash", "dwa run claude:opus b.md --no-route 'it needs a browser'").unwrap().0, ask);
+        assert_eq!(what(agy, "Bash", "dwa run claude:opus b.md --no-route").unwrap().0, "deny", "no reason");
+        // Where nobody can answer it stays refused, and is not told of that way.
+        for (tool, text) in [("Agent", "no route: x"), ("Bash", "dwa run claude:opus b.md --no-route x")] {
+            let (said, why) = m.asks(agy, tool, text, &[("DWA_RUN", "r")], "default").unwrap();
+            assert!(said == "deny" && !why.contains("person is then asked"));
+        }
+        for c in ["ls ~/.claude", "dwa run k3f9x2ab brief.md", "dwa route settled --kind fix"] {
+            assert_eq!(what(agy, "Bash", c), None, "{c}");
+        }
     }
+    for mode in ["bypassPermissions", "dontAsk"] {
+        assert_eq!(m.asks(false, "Agent", "no route: x", &[], mode).unwrap().0, "deny");
+    }
+    assert_eq!(m.asks(false, "Read", "x", &[], "default"), None);
+    // It is refused too where the models file cannot be read.
     m.file("home/models.toml", "opus = 1");
-    assert!(m.starts("u13", "Do it", "sonnet"));
+    assert_eq!(what(false, "Agent", "Do it").unwrap().0, "deny");
     m.route(&["settled", "--kind", "fix"]).fails().has(&["models.toml"]);
+    // Within a subagent `dwa run` refuses by itself.
+    m.exec(Path::new(DWA), &["run", "claude:opus", m.file("b.md", "x").to_str().unwrap(), "--no-route", "x"], "", &[("DWA_RUN", "r")]).fails().has(&["nobody can ask"]);
 }
 
 #[test]
-fn r_runs_a_swarm_is_one_run_and_what_is_named_counts_where_it_is_named() {
-    let mut m = Machine::new("swarm");
-    let one = m.route(&["settled", "--kind", "fix"]).run();
-    m.now = "2026-12-03T09:01:00Z".into();
-    let two = m.route(&["settled", "--kind", "build"]).run();
-    for i in 0..5 {
-        assert!(m.starts(&format!("u{i}"), &format!("{one} part {i}"), "sonnet"));
+fn rule_ask_one_that_stands_in_for_a_tool_needs_none() {
+    let m = Machine::new("free");
+    let input = |kind: &str| json!({"session_id": "a", "tool_name": "Agent", "tool_input": {"description": "x", "subagent_type": kind}});
+    m.hook("PreToolUse", input("web-fetch")).silent();
+    m.hook("PreToolUse", input("Explore")).has(&["deny"]);
+}
+
+#[test]
+fn rule_person_an_agent_to_talk_to_needs_no_route() {
+    let m = Machine::new("person");
+    for agy in [false, true] {
+        for c in ["tmux new-window 'claude \"plan the checkout with me\"'", "agy -i 'plan it with me'", "claude"] {
+            assert_eq!(m.asks(agy, "Bash", c, &[], "default"), None, "{c}");
+        }
     }
-    assert!(m.starts("v1", "the latest of its model", "sonnet"));
-    m.finishes("g0", "u0", &[("m", 900)]);
-    // Started by the subagent of the first run.
-    let nested = json!({"session_id": "a", "agent_id": "g0", "transcript_path": m.root.join("t.jsonl"), "tool_name": "Agent", "tool_use_id": "n1",
-                        "tool_input": {"description": "nested", "model": "sonnet"}});
-    assert!(m.may_with(nested));
-    m.now = "2026-12-03T09:25:00Z".into();
-    for i in 1..5 {
-        m.finishes(&format!("g{i}"), &format!("u{i}"), &[("m", 900)]);
-    }
-    assert_eq!(m.json(&["runs", "--json"])[0]["tokens"], Value::Null, "one has not finished");
-    m.finishes("g9", "n1", &[("m", 900)]);
+    assert_eq!(m.json(&["runs", "--json"]), json!([]));
+}
+
+#[test]
+fn rule_subagents_all_that_run_count_for_the_agent_at_the_top() {
+    let m = Machine::new("count");
+    m.dwa(&["agent", "done", "--id", "a", "--open"]);
+    assert_eq!(m.at_work(), (0, "done".into()));
+    // Each works until its file is there; the first gives a part away.
+    m.script("hold", "while [ ! -e \"$1\" ]; do sleep .05; done");
+    let brief = m.file("brief.md", "x").to_str().unwrap().to_string();
+    let first = m.route(&["settled", "--kind", "fix"]).run();
+    m.script("agy", &format!("case \"$1\" in usage|models) exit 1 ;; esac\nhold ../agy; echo '{}'", ENDS[1].1));
+    let gives_away = format!("DEEP=1; export DEEP\nrun=$(\"$DWA\" route mechanical --kind run | sed -n 's/^run \\([^:]*\\):.*/\\1/p')\n\"$DWA\" run \"$run\" '{brief}' > /dev/null\nhold ../claude");
+    m.script("claude", &format!("if [ -n \"$DEEP\" ]; then hold ../deep; else\n{gives_away}\nfi\necho '{}'", ENDS[0].1));
+    let start = |args: &[&str]| m.command(Path::new(DWA), args, &[("CLAUDE_CODE_SESSION_ID", "a")]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+    let mut one = start(&["run", &first, &brief]);
+    let mut two = start(&["run", "agy:m", &brief, "--no-route", "it needs a browser"]);
+    m.until("three work", || m.at_work() == (3, "working".into()));
+    assert_eq!(m.agents().len(), 1, "none has a line of its own");
+    m.file("deep", "");
+    m.until("the one in the first ended", || m.at_work().0 == 2);
+    // One that was killed cannot say so.
+    two.kill().unwrap();
+    two.wait().unwrap();
+    assert_eq!(m.at_work(), (1, "working".into()));
+    m.file("agy", "");
+    m.file("claude", "");
+    assert!(one.wait().unwrap().success());
+    assert_eq!(m.at_work(), (0, "done".into()));
     let runs = m.json(&["runs", "--json"]);
-    let of = |i: usize| (runs[i]["id"].clone(), runs[i]["agents"].clone(), runs[i]["tokens"].clone(), runs[i]["minutes"].clone());
-    assert_eq!(of(0), (json!(one), json!(6), json!(6000), json!(24)));
-    assert_eq!(of(1), (json!(two), json!(1), Value::Null, Value::Null));
-    assert_eq!(runs[0]["model"], "claude-sonnet-5-6");
+    let by: Vec<&Value> = runs.as_array().unwrap().iter().map(|r| &r["by"]).collect();
+    assert_eq!(by, [&json!("a"); 3]);
 }
 
 #[test]
-fn r_runs_an_outcome_is_asked_for_once_and_nothing_is_lost() {
+fn rule_run_asked_to_end_it_ends_its_subagent() {
+    let m = Machine::new("ends");
+    m.dwa(&["agent", "done", "--id", "a", "--open"]);
+    m.script("claude", "trap 'touch ../ended; exit 143' TERM\ntouch ../started\nwhile :; do sleep .05; done");
+    let brief = m.file("brief.md", "x").to_str().unwrap().to_string();
+    let run = m.route(&["settled", "--kind", "fix"]).run();
+    let mut child = m.command(Path::new(DWA), &["run", &run, &brief], &[]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+    m.until("it works", || m.text("started").is_some());
+    Command::new("kill").arg(child.id().to_string()).status().unwrap();
+    assert!(!child.wait().unwrap().success());
+    assert!(m.text("ended").is_some() && m.at_work().0 == 0);
+}
+
+#[test]
+fn rule_subagents_one_that_the_person_let_through_counts_and_is_recorded() {
+    let m = Machine::new("through");
+    m.subagent("SubagentStart", "early", "Explore", 0);
+    m.dwa(&["agent", "done", "--id", "a", "--open"]);
+    assert_eq!(m.at_work().0, 0, "of an agent that dwa does not know");
+    for id in ["x", "y", "x"] {
+        m.subagent("SubagentStart", id, "Explore", 0);
+    }
+    // Those that stand in for a tool, and what Claude Code runs for itself, are none.
+    m.subagent("SubagentStart", "z", "web-fetch", 0);
+    m.subagent("SubagentStart", "z", "", 0);
+    assert_eq!(m.at_work(), (2, "working".into()));
+    m.subagent("SubagentStop", "x", "Explore", 700);
+    assert_eq!(m.at_work().0, 1);
+    // The person stopped the other: Claude Code only says that nothing runs.
+    m.hook("Stop", json!({"session_id": "a", "background_tasks": [{"type": "subagent"}]})).silent();
+    assert_eq!(m.at_work().0, 1);
+    m.hook("Stop", json!({"session_id": "a", "background_tasks": []})).silent();
+    assert_eq!(m.at_work(), (0, "done".into()));
+    let runs = m.json(&["runs", "--json"]);
+    assert_eq!((runs.as_array().unwrap().len(), &runs[0]["answer"], &runs[0]["model"], &runs[0]["tokens"]), (2, &json!("unrouted"), &json!("claude-sonnet-5-6"), &json!(700)));
+    m.route(&["settled", "--kind", "fix"]).lacks(&["not judged yet"]);
+}
+
+#[test]
+fn rule_runs_an_outcome_is_asked_for_once_and_nothing_is_lost() {
     let m = Machine::new("outcomes");
+    speaks(&m, "claude", ENDS[0].1);
     let r = m.route(&["settled", "--kind", "build"]).run();
-    assert!(m.starts("u1", &r, "sonnet"));
     let s = m.route(&["settled", "--kind", "build"]).lacks(&[&r]).run();
-    m.finishes("g", "u1", &[("m", 1)]);
+    m.gives(&[&r]);
     m.dwa(&["route", "settled", "--kind", "build"]).lacks(&[&r]); // of another
     m.route(&["settled", "--kind", "build"]).has(&[&format!("dwa outcome {r} ok|fixed|redone")]).lacks(&[&s]);
     m.route(&["settled", "--kind", "build"]).lacks(&[&r]);
     m.dwa(&["outcome", &r, "redone"]);
     m.dwa(&["outcome", &r, "ok"]);
     m.dwa(&["outcome", &r, "good"]).fails().has(&["redone"]);
-    m.dwa(&["outcome", &r, "ok", "--tokens", "5"]).fails().has(&["measured"]);
     m.dwa(&["outcome", "nosuch", "ok"]).fails().has(&["nosuch"]);
     // Its agent closes: all of its runs stay, judged or not.
     m.hook("SessionEnd", json!({"session_id": "a"})).silent();
@@ -450,47 +620,25 @@ fn r_runs_an_outcome_is_asked_for_once_and_nothing_is_lost() {
 }
 
 #[test]
-fn an_agent_that_goes_on_counts_only_what_it_adds() {
-    let mut m = Machine::new("warm");
-    let r = m.route(&["settled", "--kind", "build"]).run();
-    assert!(m.starts("u1", &r, "sonnet"));
-    m.now = "2026-12-03T09:10:00Z".into();
-    m.finishes("g", "u1", &[("m1", 5), ("m1", 100), ("m2", 200)]);
-    let of = |i: usize, m: &Machine| {
-        let runs = m.json(&["runs", "--json"]);
-        (runs[i]["agents"].clone(), runs[i]["tokens"].clone(), runs[i]["minutes"].clone())
-    };
-    assert_eq!(of(0, &m), (json!(1), json!(500), json!(10)));
-    m.now = "2026-12-03T09:20:00Z".into();
-    m.route(&["warm", "--kind", "fix", "--run", &r]).has(&["SendMessage", &r]);
-    m.now = "2026-12-03T09:23:00Z".into();
-    m.finishes("g", "u1", &[("m1", 100), ("m2", 200), ("m3", 650)]);
-    assert_eq!((of(0, &m), of(1, &m)), ((json!(1), json!(500), json!(10)), (json!(1), json!(750), json!(3))));
-}
-
-#[test]
-fn r_route_by_what_is_left_and_what_agy_offers() {
+fn rule_route_by_what_is_left_and_what_agy_offers() {
     let mut m = Machine::new("quota");
     // The file with Claude's is as old as it is by the clock of the machine.
     m.now = Command::new("date").args(["-u", "+%Y-%m-%dT%H:%M:%SZ"]).output().map(|o| String::from_utf8(o.stdout).unwrap().trim().to_string()).unwrap();
-    m.route(&["settled", "--kind", "fix"]).has(&["agy-claude not known", "model \"sonnet\""]).lacks(&["out of date"]);
+    m.route(&["settled", "--kind", "fix"]).has(&["agy-claude not known", "on sonnet"]).lacks(&["out of date"]);
     m.left(10);
     m.agy(0.9, "gemini-5-xenon-high gemini-5-xenon-low gemini-helium-low");
     let run = m
         .route(&["settled", "--kind", "fix"])
-        .has(&["claude 10%", "agy-claude 90%", "agy -p", "--model claude-sonnet-5-5-medium", "denied_actions", "--add-dir \"$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null || pwd)\""])
+        .has(&["claude 10%", "agy-claude 90%", "dwa run "])
         .has(&["tell the person", "agy offers gemini-5-xenon,", "agy no longer offers gemini-4-neon"])
         .lacks(&["offers gemini-helium"])
         .run();
-    assert!(m.may("s1", "Bash", json!({"command": format!("nohup agy -p \"[run {run}] $(cat brief.md)\" --model claude-sonnet-5-5-medium &")})));
-    assert!(m.may("s2", "Bash", json!({"command": "agy -p a --model claude-sonnet-5-5-medium & agy -p b --model claude-sonnet-5-5-medium & wait"})));
-    assert!(!m.may("s3", "Bash", json!({"command": "agy -p a --model claude-sonnet-5-5-medium & agy -p b --model other & wait"})));
-    m.dwa(&["outcome", &run, "fixed", "--tokens", "85000"]);
     let runs = m.json(&["runs", "--json"]);
-    assert_eq!((&runs[1]["agents"], &runs[1]["tokens"], &runs[1]["outcome"]), (&json!(3), &json!(85000), &json!("fixed")));
-    m.route(&["warm", "--kind", "fix", "--run", &run]).has(&["--conversation <id>"]);
+    assert_eq!((&runs[1]["runner"], &runs[1]["model"]), (&json!("agy"), &json!("claude-sonnet-5-5-medium")));
+    speaks(&m, "agy", ENDS[1].1);
+    m.gives(&[&run]);
     m.agy(0.14, "gemini-helium-low");
-    m.route(&["warm", "--kind", "fix", "--run", &run]).has(&["route the task again"]).lacks(&["continue the"]);
+    m.route(&["warm", "--kind", "fix", "--run", &run]).has(&["too little is left of agy-claude"]).lacks(&["dwa run "]);
 }
 
 // ------------------------------------------------------------------ setup and updates
@@ -518,7 +666,7 @@ fn setup_connects_the_agents_that_are_there_and_leaves_the_rest() {
     m.dwa(&["setup", "--remove"]).has(&["claude: removed", "agy: removed"]);
     assert_eq!((m.text(claude), m.text("person/.claude/settings.json").as_deref()), (None, Some("{}")));
     assert_eq!(m.text(agy).as_deref(), Some("{\n  \"mine\": {\"Stop\":  [1.50]}\n}\n"));
-    // r-start: the line for tmux goes below what is there, once, and one of the person's own stays.
+    // ::start: the line for tmux goes below what is there, once, and one of the person's own stays.
     let conf = "person/.tmux.conf";
     m.file(conf, "set -g mouse on");
     m.dwa(&["setup", "--yes"]).has(&["tmux: wrote"]);

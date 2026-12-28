@@ -1,6 +1,7 @@
 //! `dwa`: the command line of Don't Work Alone (model/model.medl).
 
 mod cmd;
+mod guard;
 mod hook;
 mod mux;
 mod notify;
@@ -13,6 +14,7 @@ mod setup;
 mod shell;
 mod sidebar;
 mod status;
+mod subagent;
 mod style;
 mod sync;
 mod update;
@@ -88,24 +90,30 @@ pub enum Cmd {
         /// Thousands of tokens it has to read
         #[arg(long)]
         reading: Option<u64>,
-        /// With `warm`: the run whose agent goes on
+        /// With `warm`: the run whose subagent goes on
         #[arg(long)]
         run: Option<String>,
+    },
+    /// Start a subagent, and wait until it ends: its time and tokens are recorded, and what it was not allowed to do is said
+    Run {
+        /// The run id that `dwa route` gave; with `--no-route`, `claude:<model>` or `agy:<model>`
+        run: String,
+        /// The file with what it has to do
+        brief: PathBuf,
+        /// Why no route fits: the person is asked whether to let it through
+        #[arg(long, value_name = "WHY")]
+        no_route: Option<String>,
     },
     /// Record what came of a run: `ok` (taken as it was), `fixed` (after small fixes) or `redone`
     Outcome {
         /// The run id
         run: String,
         outcome: String,
-        /// The tokens a run of agy used (`usage.total_tokens` in what it prints)
-        #[arg(long)]
-        tokens: Option<i64>,
     },
-    /// The tasks given to other agents, and what came of them
+    /// The tasks given to subagents, and what came of them
     ///
-    /// Tokens are those of all agents of a run: input, output and what was written to the cache.
-    /// What was read from the cache, the same context again at each step, is left out. For agy
-    /// they are those given with `dwa outcome --tokens`.
+    /// Tokens are those of all subagents of a run: input, output and what was written to the cache.
+    /// What was read from the cache, the same context again at each step, is left out.
     Runs {
         /// One object for each run
         #[arg(long)]
@@ -247,7 +255,7 @@ fn run(command: Cmd) -> Result<()> {
     }
     // An agent waits for these, which change only what concerns it: their change goes out with
     // the next sync.
-    let syncs = !matches!(command, Cmd::Agent { .. } | Cmd::Route { .. });
+    let syncs = !matches!(command, Cmd::Agent { .. } | Cmd::Route { .. } | Cmd::Run { .. });
     if syncs {
         sync::before_write(&loc);
     }

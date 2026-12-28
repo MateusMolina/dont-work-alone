@@ -1,6 +1,6 @@
 //! What `q` shows: the day, counted up once more, and the agents that wait for the person.
 //! Only a second `q` quits. The screen then closes by itself once the last sync went well, and
-//! stays to say why when it did not (r-quit, r-sync).
+//! stays to say why when it did not (::quit, ::sync).
 
 use super::splash::{self, Typing};
 use super::{tmux, view};
@@ -255,7 +255,7 @@ mod tests {
     }
 
     #[test]
-    fn r_quit_shows_the_day_and_the_last_sync() {
+    fn rule_quit_shows_the_day_and_the_last_sync() {
         let well = Seen { went: Went::GoesOn, began: 0, well_at: 0, last: true };
         let l = lines(&day(true), false, Some(&well), 1.0, 40);
         assert_eq!(l[0], "Thursday 24 December");
@@ -265,7 +265,7 @@ mod tests {
     }
 
     #[test]
-    fn r_quit_asks_first_and_names_who_waits() {
+    fn rule_quit_asks_first_and_names_who_waits() {
         assert_eq!(lines(&day(false), true, None, 1.0, 40)[9..], ["2 agents are at work, and go on", "q quit · + 5 min more · Esc stay"]);
         let l = lines(&day(true), true, None, 1.0, 40);
         assert_eq!(l[9..11], ["An agent waits for you", "? web Choose a date picker"]);

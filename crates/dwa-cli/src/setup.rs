@@ -212,7 +212,9 @@ fn shell_word(program: &str) -> String {
 
 fn agy_entry(program: &str) -> Value {
     let hook = |event: &str| json!([{"type": "command", "command": format!("{} hook --agent agy {event}", shell_word(program)), "timeout": 10}]);
-    Value::Object(AGY_EVENTS.iter().map(|e| (e.to_string(), hook(e))).collect())
+    let mut entry: serde_json::Map<String, Value> = AGY_EVENTS.iter().map(|e| (e.to_string(), hook(e))).collect();
+    entry.insert("PreToolUse".into(), json!([{"matcher": "run_command|invoke_subagent", "hooks": hook("PreToolUse")}]));
+    Value::Object(entry)
 }
 
 fn agy_title_entry(program: &str) -> Value {
@@ -302,7 +304,7 @@ fn starts_dwa(text: &str) -> bool {
     text.lines().any(|l| !l.trim_start().starts_with('#') && l.contains("dwa") && l.contains("sidebar auto"))
 }
 
-/// The line that starts dwa with tmux (r-start).
+/// The line that starts dwa with tmux (::start).
 fn tmux() -> Result<Connection> {
     let mut held = Vec::new();
     for f in tmux_files() {

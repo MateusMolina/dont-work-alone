@@ -4,9 +4,10 @@
 use crate::{mux, sidebar, Svc};
 use anyhow::Result;
 use dwa_core::model::Program;
+use dwa_core::route::Process;
 use std::ffi::OsString;
 use std::path::Path;
-use sysinfo::{Pid, Process, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
+use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 
 /// A process that runs an agent.
 pub struct Running {
@@ -17,7 +18,7 @@ pub struct Running {
     pub args: Vec<String>,
 }
 
-fn look_at(sys: &mut System, pid: Pid) -> Option<&Process> {
+fn look_at(sys: &mut System, pid: Pid) -> Option<&sysinfo::Process> {
     let what = ProcessRefreshKind::nothing().with_cmd(UpdateKind::Always);
     sys.refresh_processes_specifics(ProcessesToUpdate::Some(&[pid]), true, what);
     sys.process(pid)
@@ -36,15 +37,40 @@ pub fn above(name: &str) -> Option<Running> {
     for _ in 0..8 {
         let p = look_at(&mut sys, pid)?;
         if let Some(args) = args_of(p.cmd(), name) {
-            return Some(Running { pid: i64::from(pid.as_u32()), started: p.start_time() as i64, args });
+            return Some(Running { pid: i64::from(pid.as_u32()), started: started(p), args });
         }
         pid = p.parent()?;
     }
     None
 }
 
-fn runs(sys: &mut System, p: &Program) -> bool {
-    u32::try_from(p.pid).is_ok_and(|pid| look_at(sys, Pid::from_u32(pid)).is_some_and(|q| q.start_time() as i64 == p.started))
+/// When a process started, to tell it from a later one with the same number. On Linux in ticks
+/// since the boot: its time of day is reckoned from that of the boot, which moves with every
+/// correction of the clock.
+fn started(p: &sysinfo::Process) -> i64 {
+    let stat = std::fs::read_to_string(format!("/proc/{}/stat", p.pid())).ok();
+    // The name, in brackets, may hold anything; the 20th word after it is the start.
+    let ticks = stat.and_then(|s| s.rsplit_once(')')?.1.split_whitespace().nth(19)?.parse().ok());
+    ticks.unwrap_or(p.start_time() as i64)
+}
+
+/// Whether the process `pid`, started then, still runs. An older dwa recorded the time of day.
+pub fn runs(sys: &mut System, pid: i64, when: i64) -> bool {
+    let is = |p: &sysinfo::Process| started(p) == when || (p.start_time() as i64 - when).abs() <= 2;
+    u32::try_from(pid).is_ok_and(|pid| look_at(sys, Pid::from_u32(pid)).is_some_and(is))
+}
+
+/// This process.
+pub fn this() -> Process {
+    let pid = std::process::id();
+    Process { pid: i64::from(pid), started: look_at(&mut System::new(), Pid::from_u32(pid)).map_or(0, started) }
+}
+
+/// Asks processes to end. One that was suspended hears it only when it goes on.
+pub fn end(pids: &[&str]) {
+    for signal in ["-TERM", "-CONT"].iter().filter(|_| !pids.is_empty()) {
+        let _ = std::process::Command::new("kill").arg(signal).args(pids).stderr(std::process::Stdio::null()).status();
+    }
 }
 
 /// Reports as closed the agents whose program has ended.
@@ -54,7 +80,7 @@ pub fn close_ended(svc: &Svc, watched: bool) -> Result<()> {
         return Ok(());
     }
     let mut sys = System::new();
-    all.iter().filter(|p| !runs(&mut sys, p)).try_for_each(|p| close(svc, p, watched))
+    all.iter().filter(|p| !runs(&mut sys, p.pid, p.started)).try_for_each(|p| close(svc, p, watched))
 }
 
 /// Reports the agent of `p` as closed: at the present while the sidebar is `watched`,
@@ -91,10 +117,11 @@ mod tests {
     #[test]
     fn a_process_that_runs_and_one_that_does_not() {
         let mut sys = System::new();
-        let me = look_at(&mut sys, Pid::from_u32(std::process::id())).unwrap().start_time() as i64;
-        let p = |pid: i64, started: i64| Program { pid, started, ..Program::default() };
-        assert!(runs(&mut sys, &p(i64::from(std::process::id()), me)));
-        assert!(!runs(&mut sys, &p(i64::from(std::process::id()), me - 100)), "another had its number");
-        assert!(!runs(&mut sys, &p(-1, 0)));
+        let me = this();
+        assert!(runs(&mut sys, me.pid, me.started));
+        assert!(!runs(&mut sys, me.pid, me.started - 100), "another had its number");
+        let time = look_at(&mut sys, Pid::from_u32(std::process::id())).unwrap().start_time() as i64;
+        assert!(runs(&mut sys, me.pid, time - 1), "as an older dwa recorded it, the clock corrected since");
+        assert!(!runs(&mut sys, -1, 0));
     }
 }

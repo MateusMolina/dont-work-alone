@@ -1,4 +1,4 @@
-//! The merge of a sync (r-sync): the remote's edits since the base go into the live database,
+//! The merge of a sync (::sync): the remote's edits since the base go into the live database,
 //! field by field, in one transaction, with the database open in other processes (the counter, a
 //! hook): SQLite's own locking keeps it whole. It never asks the person anything.
 //!

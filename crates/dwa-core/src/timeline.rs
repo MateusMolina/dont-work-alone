@@ -1,5 +1,5 @@
 //! The stretches against each other: a moment that two machines counted belongs to the stretch
-//! that started later, for that machine was used last (r-one-clock). It is settled here, where
+//! that started later, for that machine was used last (::one-clock). It is settled here, where
 //! they are read, so that a sync changes none and machines that hold the same agree.
 
 use crate::model::Stretch;

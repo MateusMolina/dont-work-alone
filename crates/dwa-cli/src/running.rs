@@ -3,6 +3,8 @@
 //! its running programs; one that crashed leaves its file behind, so the process is looked at too.
 
 use crate::mux::{self, Window};
+use crate::{programs, Svc};
+use dwa_core::service::Status;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -44,6 +46,14 @@ pub fn sessions() -> Vec<Value> {
 pub fn continued(all: &[Value], agent_session_id: &str) -> Option<String> {
     let job = all.iter().find(|v| v["sessionId"] == agent_session_id)?["parkedJobId"].as_str()?;
     all.iter().find(|v| v["kind"] == "bg" && v["jobId"] == job)?["sessionId"].as_str().map(str::to_string)
+}
+
+/// The status, with the subagents that work now (::subagents).
+pub fn status(svc: &Svc) -> dwa_core::Result<Status> {
+    let mut st = svc.status()?;
+    let mut sys = sysinfo::System::new();
+    st.settle(|p| programs::runs(&mut sys, p.pid, p.started));
+    Ok(st)
 }
 
 fn config_dir() -> Option<PathBuf> {
@@ -119,7 +129,7 @@ mod tests {
     }
 
     #[test]
-    fn r_focus_a_pane_keeps_its_own_conversation_and_takes_no_other() {
+    fn rule_focus_a_pane_keeps_its_own_conversation_and_takes_no_other() {
         let all = [
             serde_json::json!({"sessionId": "a", "kind": "interactive", "parkedJobId": "b"}),
             serde_json::json!({"sessionId": "b-1", "jobId": "b", "kind": "bg", "unwatched": true}),

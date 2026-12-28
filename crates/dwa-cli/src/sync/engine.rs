@@ -561,7 +561,7 @@ mod tests {
     }
 
     #[test]
-    fn r_sync_what_agents_do_stays_on_their_machine() {
+    fn rule_sync_what_agents_do_stays_on_their_machine() {
         let (root, remote, a, b) = two("agents");
         let agent = |id: &str, of: &str| format!("INSERT INTO agent (id, kind, machine, state, since, opened_at) VALUES ('{id}', 'claude', '{of}', 'working', 250, 250);");
         a.sql(&agent("x", "laptop"));
@@ -609,7 +609,7 @@ mod tests {
     }
 
     #[test]
-    fn r_sync_the_last_one_asks_nothing_when_all_was_sent() {
+    fn rule_sync_the_last_one_asks_nothing_when_all_was_sent() {
         use super::super::seen::{read, Went};
         let (root, remote, a, _) = two("nothing");
         let before = read(&a.s.mirror).unwrap();
@@ -627,9 +627,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
-    /// r-sync: the laptop is offline for an hour of work, and there is half an hour on the desktop.
+    /// ::sync: the laptop is offline for an hour of work, and there is half an hour on the desktop.
     #[test]
-    fn r_sync_offline_time_adds_up() {
+    fn rule_sync_offline_time_adds_up() {
         let (root, remote, a, b) = two("offline");
         let gone = root.join("gone.git");
         std::fs::rename(&remote, &gone).unwrap();

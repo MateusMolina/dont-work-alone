@@ -199,7 +199,7 @@ impl Drop for Server {
 }
 
 #[test]
-fn r_start_with_tmux_and_no_agent_and_r_leave_the_clock_stops() {
+fn rule_start_with_tmux_and_no_agent_and_r_leave_the_clock_stops() {
     let Some(s) = Server::new("start") else { return };
     s.start();
     s.until("the sidebar without an agent", || s.sidebar() == ["30"]);
@@ -215,7 +215,7 @@ fn r_start_with_tmux_and_no_agent_and_r_leave_the_clock_stops() {
 }
 
 #[test]
-fn r_leave_a_tmux_started_again_at_once_does_not_keep_the_old_agents() {
+fn rule_leave_a_tmux_started_again_at_once_does_not_keep_the_old_agents() {
     let Some(s) = Server::new("again") else { return };
     s.start();
     s.until("the sidebar", || s.sidebar().len() == 1);
@@ -228,7 +228,7 @@ fn r_leave_a_tmux_started_again_at_once_does_not_keep_the_old_agents() {
 }
 
 #[test]
-fn r_leave_agents_end_with_tmux_after_quitting_too() {
+fn rule_leave_agents_end_with_tmux_after_quitting_too() {
     let Some(s) = Server::new("quit-end") else { return };
     s.start();
     s.until("the sidebar", || s.sidebar().len() == 1);
@@ -242,7 +242,7 @@ fn r_leave_agents_end_with_tmux_after_quitting_too() {
 }
 
 #[test]
-fn r_quit_leaves_nothing_until_dwa() {
+fn rule_quit_leaves_nothing_until_dwa() {
     let Some(s) = Server::new("quit") else { return };
     s.start();
     s.until("the sidebar", || s.sidebar().len() == 1);
@@ -266,7 +266,7 @@ fn r_quit_leaves_nothing_until_dwa() {
 }
 
 #[test]
-fn r_sync_once_when_quitting() {
+fn rule_sync_once_when_quitting() {
     let Some(s) = Server::new("once") else { return };
     let remote = s.root.join("remote.git");
     let remote = remote.to_str().unwrap();
@@ -294,7 +294,7 @@ fn r_sync_once_when_quitting() {
 }
 
 #[test]
-fn r_quit_five_minutes_more_and_who_waits() {
+fn rule_quit_five_minutes_more_and_who_waits() {
     let Some(s) = Server::new("asks") else { return };
     s.start();
     s.until("the sidebar", || s.sidebar().len() == 1);
@@ -340,7 +340,7 @@ fn r_quit_five_minutes_more_and_who_waits() {
 }
 
 #[test]
-fn r_break_typing_does_not_end_it_and_a_key_pressed_again_and_again_does() {
+fn rule_break_typing_does_not_end_it_and_a_key_pressed_again_and_again_does() {
     let Some(s) = Server::new("break") else { return };
     assert!(s.dwa(&["config", "set", "circle-length", "1"]).status.success());
     // Almost a circle, up to now.
@@ -368,7 +368,86 @@ fn r_break_typing_does_not_end_it_and_a_key_pressed_again_and_again_does() {
 }
 
 #[test]
-fn r_thin_stays_when_tmux_starts_anew() {
+fn rule_close_x_wraps_up_all_that_runs_in_the_window() {
+    let Some(s) = Server::new("close") else { return };
+    s.start();
+    s.attach();
+    s.until("a sidebar", || s.sidebar().len() == 1);
+    // Says that it was asked to end, and takes a moment for it.
+    let polite = |name: &str| {
+        let (file, out) = (s.root.join(format!("{name}.py")), s.root.join(format!("{name}.ended")));
+        let code = format!("import signal, sys, time\ndef end(*_):\n    time.sleep(.5); open({out:?}, 'w').close(); sys.exit()\nsignal.signal(signal.SIGTERM, end)\nwhile True: time.sleep(.1)\n");
+        std::fs::write(&file, code).unwrap();
+        (format!("python3 {}", file.display()), out)
+    };
+    let ((one, one_ended), (two, two_ended)) = (polite("one"), polite("two"));
+    let window = s.tmux(&["new-window", "-d", "-P", "-F", "#{window_id}", "-t", "work"]);
+    s.until("a sidebar there too", || s.sidebar().len() == 2);
+    let first = s.tmux(&["list-panes", "-t", &window, "-F", "#{@dwa-sidebar-pane} #{pane_id}"]);
+    let first = first.lines().find_map(|l| l.strip_prefix(' ')).unwrap().to_string();
+    let second = s.tmux(&["split-window", "-d", "-P", "-F", "#{pane_id}", "-t", &first]);
+    s.tmux(&["send-keys", "-t", &first, &one, "Enter"]);
+    s.tmux(&["send-keys", "-t", &second, &two, "Enter"]);
+    let runs = |pane: &str| s.tmux(&["display-message", "-p", "-t", pane, "#{pane_current_command}"]).contains("python");
+    s.until("both run", || runs(&first) && runs(&second));
+    std::thread::sleep(Duration::from_millis(500));
+    // Suspended, it still ends.
+    s.tmux(&["send-keys", "-t", &second, "C-z"]);
+    s.until("one is suspended", || !runs(&second));
+    let there = || s.tmux(&["list-windows", "-t", "work", "-F", "#{window_id}"]).contains(&window);
+    s.tmux(&["select-window", "-t", &window]);
+    let bar = s.tmux(&["list-panes", "-t", &window, "-F", "#{@dwa-sidebar-pane} #{pane_id}"]);
+    let bar = bar.lines().find_map(|l| l.strip_prefix("1 ")).unwrap().to_string();
+    s.tmux(&["select-pane", "-t", &bar]);
+    s.tmux(&["send-keys", "-t", &bar, "x"]);
+    s.until("it says what runs", || s.tmux(&["capture-pane", "-p", "-t", &bar]).contains("again closes it"));
+    std::thread::sleep(Duration::from_secs(1));
+    assert!(there() && !one_ended.exists(), "one x closes nothing");
+    s.tmux(&["send-keys", "-t", &bar, "x"]);
+    s.until("the window closes", || !there());
+    assert!(one_ended.exists() && two_ended.exists(), "both ended by themselves");
+}
+
+#[test]
+fn rule_close_closes_nothing_when_one_agent_there_cannot_be_ended() {
+    let Some(s) = Server::new("close-two") else { return };
+    s.start();
+    s.attach();
+    s.until("a sidebar", || s.sidebar().len() == 1);
+    s.agent();
+    let window = s.tmux(&["display-message", "-p", "-t", "work", "#{window_id}"]);
+    s.tmux(&["new-window", "-d", "-t", "work"]);
+    // The second agent is marked in this window, and Claude Code runs it elsewhere.
+    let second = s.tmux(&["split-window", "-d", "-P", "-F", "#{pane_id}", "-t", &window]);
+    s.inside(&["agent", "waiting", "--id", "b", "--open"]);
+    s.tmux(&["set-option", "-p", "-t", &second, "@dwa-agent-session", "b"]);
+    let claude = s.root.join("claude-test");
+    std::fs::copy("/bin/sleep", &claude).unwrap();
+    let mut elsewhere = Command::new(&claude).arg("60").spawn().unwrap();
+    std::fs::create_dir_all(s.root.join("claude/sessions")).unwrap();
+    std::fs::write(s.root.join("claude/sessions/1.json"), format!(r#"{{"sessionId":"b","pid":{}}}"#, elsewhere.id())).unwrap();
+    // The pane first in the list got the mark of whichever opened last.
+    let first = s.tmux(&["list-panes", "-t", &window, "-F", "#{@dwa-sidebar-pane} #{pane_id}"]);
+    let first = first.lines().filter_map(|l| l.strip_prefix(' ')).find(|p| *p != second).unwrap().to_string();
+    s.tmux(&["set-option", "-p", "-t", &first, "@dwa-agent-session", "a"]);
+    let bar = s.tmux(&["list-panes", "-t", &window, "-F", "#{@dwa-sidebar-pane} #{pane_id}"]);
+    let bar = bar.lines().find_map(|l| l.strip_prefix("1 ")).unwrap().to_string();
+    let says = |what: &str| s.tmux(&["capture-pane", "-p", "-t", &bar]).split_whitespace().collect::<Vec<_>>().join(" ").contains(what);
+    s.tmux(&["select-pane", "-t", &bar]);
+    std::thread::sleep(Duration::from_secs(1));
+    s.tmux(&["send-keys", "-t", &bar, "x"]);
+    s.until("it names the other", || says("another agent runs in it"));
+    s.tmux(&["send-keys", "-t", &bar, "x"]);
+    s.until("it says why not", || says("close it where it runs"));
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!(s.agents(), 2, "neither is closed");
+    assert!(s.tmux(&["list-windows", "-t", "work", "-F", "#{window_id}"]).contains(&window));
+    let _ = elsewhere.kill();
+    let _ = elsewhere.wait();
+}
+
+#[test]
+fn rule_thin_stays_when_tmux_starts_anew() {
     let Some(s) = Server::new("thin") else { return };
     s.start();
     s.until("the sidebar", || s.sidebar() == ["30"]);
@@ -391,7 +470,7 @@ fn r_thin_stays_when_tmux_starts_anew() {
 }
 
 #[test]
-fn r_thin_a_narrow_window_leaves_the_others_wide() {
+fn rule_thin_a_narrow_window_leaves_the_others_wide() {
     let Some(s) = Server::new("narrow") else { return };
     s.start();
     s.until("the sidebar", || s.sidebar() == ["30"]);
@@ -404,7 +483,7 @@ fn r_thin_a_narrow_window_leaves_the_others_wide() {
 }
 
 #[test]
-fn r_one_clock_none_in_a_tmux_reached_over_ssh() {
+fn rule_one_clock_none_in_a_tmux_reached_over_ssh() {
     let Some(mut s) = Server::new("ssh") else { return };
     s.env = vec![("SSH_CONNECTION", "192.0.2.1 1 192.0.2.2 22")];
     s.start();
@@ -455,19 +534,19 @@ fn only_the_terminal_of_the_choice_changes(name: &str, last: usize, go: bool) {
 }
 
 #[test]
-fn r_windows_a_window_chosen_in_one_terminal_changes_only_it_whichever_was_used_last() {
+fn rule_windows_a_window_chosen_in_one_terminal_changes_only_it_whichever_was_used_last() {
     only_the_terminal_of_the_choice_changes("choose0", 0, false);
     only_the_terminal_of_the_choice_changes("choose1", 1, false);
 }
 
 #[test]
-fn r_windows_going_to_an_agent_changes_only_the_terminal_that_asks_whichever_was_used_last() {
+fn rule_windows_going_to_an_agent_changes_only_the_terminal_that_asks_whichever_was_used_last() {
     only_the_terminal_of_the_choice_changes("go0", 0, true);
     only_the_terminal_of_the_choice_changes("go1", 1, true);
 }
 
 #[test]
-fn r_session_hides_the_sidebar_in_one_session() {
+fn rule_session_hides_the_sidebar_in_one_session() {
     let Some(s) = Server::new("session") else { return };
     let out = s.dwa(&["sidebar", "session"]);
     assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains("not in tmux"));
@@ -545,7 +624,7 @@ fn r_session_hides_the_sidebar_in_one_session() {
 }
 
 #[test]
-fn r_session_is_that_of_the_terminal_it_is_run_in() {
+fn rule_session_is_that_of_the_terminal_it_is_run_in() {
     let Some(s) = Server::new("hide-here") else { return };
     let (_, windows) = s.two();
     s.used(1);
