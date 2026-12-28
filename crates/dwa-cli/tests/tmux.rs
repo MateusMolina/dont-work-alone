@@ -15,6 +15,16 @@ struct Server {
 }
 
 impl Server {
+    /// A program `name` that does nothing for a minute, and the file it makes once it runs. A script,
+    /// for a copy of `sleep` does not run where that is one program with all others of coreutils.
+    fn stand_in(&self, name: &str) -> (PathBuf, PathBuf) {
+        use std::os::unix::fs::PermissionsExt;
+        let (file, started) = (self.root.join(name), self.root.join(format!("{name}.started")));
+        std::fs::write(&file, format!("#!/usr/bin/env python3\nimport time\nopen({started:?}, 'w').close()\ntime.sleep(60)\n")).unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+        (file, started)
+    }
+
     fn new(name: &str) -> Option<Server> {
         if !Command::new("tmux").arg("-V").output().is_ok_and(|o| o.status.success()) {
             eprintln!("no tmux here: not tried");
@@ -429,11 +439,9 @@ fn rule_close_what_is_suspended_beside_a_done_agent_asks_first() {
     std::thread::sleep(Duration::from_millis(500));
     s.tmux(&["send-keys", "-t", &main, "C-z"]);
     s.until("it is suspended", || !runs("python"));
-    let claude = s.root.join("claude");
-    let _ = std::fs::remove_dir_all(&claude);
-    std::fs::copy("/bin/sleep", &claude).unwrap();
-    s.tmux(&["send-keys", "-t", &main, &format!("{} 60", claude.display()), "Enter"]);
-    s.until("the agent is in front", || runs("claude"));
+    let (claude, started) = s.stand_in("claude-in-front");
+    s.tmux(&["send-keys", "-t", &main, &claude.display().to_string(), "Enter"]);
+    s.until("the agent is in front", || started.exists());
     let there = || s.tmux(&["list-windows", "-t", "work", "-F", "#{window_id}"]).contains(&window);
     s.tmux(&["select-pane", "-t", &bar]);
     std::thread::sleep(Duration::from_secs(1));
@@ -458,9 +466,10 @@ fn rule_close_closes_nothing_when_one_agent_there_cannot_be_ended() {
     let second = s.tmux(&["split-window", "-d", "-P", "-F", "#{pane_id}", "-t", &window]);
     s.inside(&["agent", "waiting", "--id", "b", "--open"]);
     s.tmux(&["set-option", "-p", "-t", &second, "@dwa-agent-session", "b"]);
-    let claude = s.root.join("claude-test");
-    std::fs::copy("/bin/sleep", &claude).unwrap();
-    let mut elsewhere = Command::new(&claude).arg("60").spawn().unwrap();
+    // By its name a claude: dwa, which waits for its input until the test ends.
+    let claude = s.root.join("claude-elsewhere");
+    std::fs::copy(env!("CARGO_BIN_EXE_dwa"), &claude).unwrap();
+    let mut elsewhere = Command::new(&claude).args(["hook", "Stop"]).env("DWA_HOME", s.root.join("elsewhere")).stdin(std::process::Stdio::piped()).spawn().unwrap();
     std::fs::create_dir_all(s.root.join("claude/sessions")).unwrap();
     std::fs::write(s.root.join("claude/sessions/1.json"), format!(r#"{{"sessionId":"b","pid":{}}}"#, elsewhere.id())).unwrap();
     // The pane first in the list got the mark of whichever opened last.
@@ -479,6 +488,7 @@ fn rule_close_closes_nothing_when_one_agent_there_cannot_be_ended() {
     std::thread::sleep(Duration::from_secs(1));
     assert_eq!(s.agents(), 2, "neither is closed");
     assert!(s.tmux(&["list-windows", "-t", "work", "-F", "#{window_id}"]).contains(&window));
+    assert!(elsewhere.try_wait().unwrap().is_none(), "it ran all the time");
     let _ = elsewhere.kill();
     let _ = elsewhere.wait();
 }
