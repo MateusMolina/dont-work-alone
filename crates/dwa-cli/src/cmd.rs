@@ -22,18 +22,15 @@ fn key_of(c: &ConfigCmd) -> Option<&str> {
     }
 }
 
-/// `data_dir`, `machine`, `claude-status` and `auto-update` are kept in this machine's config file, not in
+/// `data_dir`, `machine` and `auto-update` are kept in this machine's config file, not in
 /// the state, and are handled before the state is opened.
 pub fn is_machine_config(c: &ConfigCmd) -> bool {
-    matches!(key_of(c), Some(k) if [paths::DATA_DIR_KEY, crate::sync::MACHINE_KEY, route::CLAUDE_STATUS_KEY, update::AUTO_KEY].contains(&k))
+    matches!(key_of(c), Some(k) if [paths::DATA_DIR_KEY, crate::sync::MACHINE_KEY, update::AUTO_KEY].contains(&k))
 }
 
 pub fn machine_config(c: ConfigCmd) -> Result<()> {
     if key_of(&c) == Some(crate::sync::MACHINE_KEY) {
         return machine_name(c);
-    }
-    if key_of(&c) == Some(route::CLAUDE_STATUS_KEY) {
-        return route::status_config(c);
     }
     if key_of(&c) == Some(update::AUTO_KEY) {
         return update::auto_config(c);

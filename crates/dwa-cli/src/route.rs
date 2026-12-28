@@ -8,17 +8,28 @@ use dwa_core::route::{self, AgentStart, Asked, Routed, Runner, AGENT, AGY, UNKNO
 use dwa_core::time::rfc3339;
 use serde_json::{json, Value};
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::io::{BufRead, BufReader, Read};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-/// Names the file with what is left of the Claude plan, in this machine's config file.
-pub const CLAUDE_STATUS_KEY: &str = "claude-status";
-/// How old it may be, in seconds.
-const STATUS_HOLDS: i64 = 30 * 60;
-/// How long `agy` may take to say what is left, or which models it has.
-const AGY_WAITS: Duration = Duration::from_secs(6);
+/// How Claude Code is asked for what is left, by what its SDK uses: no model runs, no session is
+/// kept, and the person's hooks and servers stay out of it.
+const CLAUDE_ARGS: [&str; 10] = [
+    "-p",
+    "--input-format",
+    "stream-json",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--no-session-persistence",
+    "--strict-mcp-config",
+    "--settings",
+    "{\"disableAllHooks\":true}",
+];
+const CLAUDE_ASKED: &str = "{\"type\":\"control_request\",\"request_id\":\"dwa\",\"request\":{\"subtype\":\"get_usage\",\"skip_behaviors\":true}}\n";
+/// How long a program may take to say what is left, or which models it has.
+const WAITS: Duration = Duration::from_secs(6);
 /// Thousands of tokens to read above which another agent reads first.
 const MUCH: u64 = 150;
 
@@ -89,7 +100,7 @@ fn family(model: &str) -> &str {
 /// In what the models file differs from what `agy` offers, so that the person can bring it up to
 /// date; nothing when `agy` does not say.
 fn outdated(m: &Models) -> Vec<String> {
-    let Answer::Said(out) = ask(AGY, &["models"], AGY_WAITS) else { return Vec::new() };
+    let Answer::Said(out) = ask(AGY, &["models"], WAITS) else { return Vec::new() };
     let offered: BTreeSet<&str> = out.lines().filter_map(|l| l.split_once('\t')).map(|(m, _)| family(m.trim())).filter(|m| !m.is_empty() && !m.contains(' ')).collect();
     if offered.is_empty() {
         return Vec::new();
@@ -102,7 +113,10 @@ fn outdated(m: &Models) -> Vec<String> {
 
 // ------------------------------------------------------------------ what is left
 
-const POOLS: [&str; 3] = ["claude", "agy-claude", "agy-gemini"];
+const CLAUDE: &str = "claude";
+const AGY_CLAUDE: &str = "agy-claude";
+const AGY_GEMINI: &str = "agy-gemini";
+const POOLS: [&str; 3] = [CLAUDE, AGY_CLAUDE, AGY_GEMINI];
 
 /// What is left of a pool.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -148,12 +162,22 @@ pub enum Answer {
 
 /// What `program` prints, if it does within `limit`.
 pub fn ask(program: &str, args: &[&str], limit: Duration) -> Answer {
-    let child = Command::new(program).args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn();
+    ask_with(program, args, None, limit)
+}
+
+/// `ask`, with `input` on its standard input.
+fn ask_with(program: &str, args: &[&str], input: Option<&str>, limit: Duration) -> Answer {
+    let stdin = if input.is_some() { Stdio::piped() } else { Stdio::null() };
+    let child = Command::new(program).args(args).stdin(stdin).stdout(Stdio::piped()).stderr(Stdio::null()).spawn();
     let mut child = match child {
         Ok(c) => c,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Answer::Absent,
         Err(_) => return Answer::Nothing,
     };
+    // One that reads nothing may have ended before; dropped, it says that no more comes.
+    if let (Some(mut stdin), Some(input)) = (child.stdin.take(), input) {
+        let _ = stdin.write_all(input.as_bytes());
+    }
     let Some(mut out) = child.stdout.take() else { return Answer::Nothing };
     let (send, said) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
@@ -180,71 +204,62 @@ fn percent(p: f64) -> f64 {
     (p * 1e6).round() / 1e6
 }
 
-fn tighter(left: impl Iterator<Item = f64>) -> Left {
-    left.reduce(f64::min).map_or(Left::Unknown, |p| Left::Percent(percent(p.clamp(0.0, 100.0))))
+/// A window of a pool, as its program gives it.
+#[derive(Debug, PartialEq)]
+struct Window {
+    pool: &'static str,
+    /// Percent.
+    used: f64,
 }
 
-/// From what Claude Code gives a status line.
-fn claude_left(status: &Value) -> Left {
-    let used = ["five_hour", "seven_day"].iter().filter_map(|w| status["rate_limits"][w]["used_percentage"].as_f64());
-    tighter(used.map(|u| 100.0 - u))
-}
-
-/// From `agy usage --json`: (agy-claude, agy-gemini).
-fn agy_left(usage: &Value) -> (Left, Left) {
-    let groups = usage["command"]["data"]["groups"].as_array().cloned().unwrap_or_default();
-    let of = |gemini: bool| {
-        let mine = groups.iter().filter(|g| g["name"].as_str().is_some_and(|n| n.starts_with("Gemini") == gemini));
-        tighter(mine.flat_map(|g| g["buckets"].as_array().into_iter().flatten()).filter_map(|b| b["remaining_fraction"].as_f64()).map(|f| f * 100.0))
+/// From what Claude Code answers to `CLAUDE_ASKED`.
+fn claude_windows(said: &str) -> Vec<Window> {
+    let mut lines = said.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok());
+    let Some(answer) = lines.find(|v| v["type"] == "control_response") else { return Vec::new() };
+    let limits = &answer["response"]["response"]["rate_limits"];
+    let one = |name: &str| {
+        let w = &limits[name];
+        let used = w["utilization_precise"].as_f64().or(w["utilization"].as_f64())?;
+        Some(Window { pool: CLAUDE, used: percent(used) })
     };
-    (of(false), of(true))
+    ["five_hour", "seven_day"].into_iter().filter_map(one).collect()
 }
 
-/// The file the status of the Claude plan is in: the one set, or the one the person's status
-/// line writes, which dwa leaves alone when it must stay in `DWA_HOME`.
-fn status_file() -> Result<Option<PathBuf>> {
-    if let Some(f) = paths::read_value(&paths::config_file()?, CLAUDE_STATUS_KEY)? {
-        return Ok(Some(PathBuf::from(f)));
-    }
-    let home = directories::BaseDirs::new().map(|b| b.home_dir().join(".claude").join("statusline-last.json"));
-    Ok(home.filter(|_| !crate::isolated()))
-}
-
-/// `dwa config get|set|unset claude-status`
-pub fn status_config(c: cmd::ConfigCmd) -> Result<()> {
-    let file = paths::config_file()?;
-    match c {
-        cmd::ConfigCmd::Get { .. } => {}
-        cmd::ConfigCmd::Set { value, .. } => {
-            let path = std::path::absolute(value.trim()).context("claude-status is a file")?;
-            paths::write_value(&file, CLAUDE_STATUS_KEY, Some(&path.to_string_lossy()))?;
-        }
-        cmd::ConfigCmd::Unset { .. } => paths::write_value(&file, CLAUDE_STATUS_KEY, None)?,
-    }
-    match status_file()? {
-        Some(f) => println!("{CLAUDE_STATUS_KEY} = {}", f.display()),
-        None => println!("{CLAUDE_STATUS_KEY} is not set"),
-    }
-    Ok(())
-}
-
-/// What is left of each pool; what is not known, or too old, counts as half.
-fn quota(now: i64) -> Quota {
-    let claude = || -> Option<Left> {
-        let file = status_file().ok()??;
-        let written = std::fs::metadata(&file).ok()?.modified().ok()?.duration_since(UNIX_EPOCH).ok()?.as_secs() as i64;
-        if now - written >= STATUS_HOLDS {
-            return None;
-        }
-        Some(claude_left(&serde_json::from_str(&std::fs::read_to_string(&file).ok()?).ok()?))
+/// From `agy usage --json`.
+fn agy_windows(usage: &Value) -> Vec<Window> {
+    let list = |v: &Value| v.as_array().cloned().unwrap_or_default();
+    let of = |g: Value| {
+        let pool = if g["name"].as_str()?.starts_with("Gemini") { AGY_GEMINI } else { AGY_CLAUDE };
+        let one = |b: &Value| Some(Window { pool, used: percent(100.0 - b["remaining_fraction"].as_f64()? * 100.0) });
+        Some(list(&g["buckets"]).iter().filter_map(one).collect::<Vec<_>>())
     };
-    let (agy_claude, agy_gemini) = match ask(AGY, &["usage", "--json"], AGY_WAITS) {
-        Answer::Said(out) => serde_json::from_str(&out).map_or((Left::Unknown, Left::Unknown), |v| agy_left(&v)),
-        Answer::Nothing => (Left::Unknown, Left::Unknown),
-        Answer::Absent => (Left::Absent, Left::Absent),
+    list(&usage["command"]["data"]["groups"]).into_iter().filter_map(of).flatten().collect()
+}
+
+/// What is left of a pool: of its tighter window.
+fn left(windows: &[Window], pool: &str) -> Left {
+    let of = windows.iter().filter(|w| w.pool == pool).map(|w| 100.0 - w.used);
+    of.reduce(f64::min).map_or(Left::Unknown, |p| Left::Percent(percent(p.clamp(0.0, 100.0))))
+}
+
+/// What is left of each pool, as the programs say; what is not known counts as half.
+fn quota() -> Quota {
+    let (claude, agy) = std::thread::scope(|s| {
+        let claude = s.spawn(|| ask_with(CLAUDE, &CLAUDE_ARGS, Some(CLAUDE_ASKED), WAITS));
+        (claude.join().unwrap_or(Answer::Nothing), ask(AGY, &["usage", "--json"], WAITS))
+    });
+    let mut windows = match &claude {
+        Answer::Said(said) => claude_windows(said),
+        _ => Vec::new(),
     };
-    let left = [claude().unwrap_or(Left::Unknown), agy_claude, agy_gemini];
-    Quota(POOLS.into_iter().zip(left).collect())
+    if let Answer::Said(said) = &agy {
+        windows.extend(serde_json::from_str(said).map_or(Vec::new(), |v| agy_windows(&v)));
+    }
+    let one = |pool| match agy {
+        Answer::Absent if pool != CLAUDE => Left::Absent,
+        _ => left(&windows, pool),
+    };
+    Quota(POOLS.into_iter().map(|p| (p, one(p))).collect())
 }
 
 // ------------------------------------------------------------------ dwa route
@@ -268,11 +283,11 @@ pub fn route(svc: &Svc, t: Task) -> Result<()> {
         ("warm", Some(id)) => Some(svc.run_of(id)?),
         _ => None,
     };
-    let (now, models) = (svc.now(), models()?);
-    // Both ask `agy`, and take their time.
+    let models = models()?;
+    // Both ask the programs, and take their time.
     let (quota, outdated) = std::thread::scope(|s| {
         let outdated = s.spawn(|| outdated(&models));
-        (quota(now), outdated.join().unwrap_or_default())
+        (quota(), outdated.join().unwrap_or_default())
     });
     let left = |pool: &str| quota.of(pool);
     let agent = cmd::own_agent(svc)?;
@@ -531,13 +546,20 @@ mod tests {
 
     #[test]
     fn the_tighter_window_counts() {
-        assert_eq!(claude_left(&json!({"rate_limits": {"five_hour": {"used_percentage": 71}, "seven_day": {"used_percentage": 38.5}}})), Left::Percent(29.0));
-        assert_eq!(claude_left(&json!({"rate_limits": {"seven_day": {"used_percentage": 100}}})), Left::Percent(0.0));
-        assert_eq!(claude_left(&json!({})), Left::Unknown);
+        let claude = |limits: Value| {
+            let said = json!({"type": "control_response", "response": {"subtype": "success", "response": {"rate_limits": limits}}});
+            left(&claude_windows(&format!("{{\"type\":\"system\"}}\nnot json\n{said}\n")), CLAUDE)
+        };
+        assert_eq!(claude(json!({"five_hour": {"utilization": 71, "utilization_precise": 70.6}, "seven_day": {"utilization": 38.5}})), Left::Percent(29.4));
+        assert_eq!(claude(json!({"five_hour": null, "seven_day": {"utilization": 100}})), Left::Percent(0.0));
+        assert_eq!(claude(Value::Null), Left::Unknown);
+        let refused = "{\"type\":\"control_response\",\"response\":{\"subtype\":\"error\",\"error\":\"Unsupported\"}}";
+        assert_eq!(claude_windows(refused), Vec::new());
         let usage = json!({"command": {"data": {"groups": [
             {"name": "Gemini Models", "buckets": [{"remaining_fraction": 0.29}, {"remaining_fraction": 1}]},
             {"name": "Claude and GPT models", "buckets": []}]}}});
-        assert_eq!(agy_left(&usage), (Left::Unknown, Left::Percent(29.0)));
+        let agy = agy_windows(&usage);
+        assert_eq!((left(&agy, AGY_CLAUDE), left(&agy, AGY_GEMINI)), (Left::Unknown, Left::Percent(29.0)));
     }
 
     #[test]

@@ -62,8 +62,9 @@ impl Machine {
         std::fs::create_dir_all(root.join("_")).unwrap();
         let root = std::fs::canonicalize(root).unwrap();
         let m = Machine { root, now: "2026-12-03T09:00:00Z".into(), env: Vec::new() };
-        // No test asks the person's own agy.
+        // No test asks the person's own agents.
         m.script("agy", "exit 1");
+        m.script("claude", "exit 1");
         // Nor their tmux.
         m.script("tmux", "exit 1");
         m
@@ -182,11 +183,11 @@ impl Machine {
         self.hook("SubagentStop", input).silent();
     }
 
-    /// What is left of Claude's plan, in percent.
-    fn left(&self, percent: i64) {
-        let f = self.file("status.json", &json!({"rate_limits": {"five_hour": {"used_percentage": 100 - percent}, "seven_day": {"used_percentage": 0}}}).to_string());
-        // By the clock of the test, it was written just now.
-        assert!(self.dwa(&["config", "set", "claude-status", f.to_str().unwrap()]).ok);
+    /// Claude Code with that much left of its plan, in percent, and as it says so: only when it is asked.
+    fn left(&self, percent: f64) {
+        let limits = json!({"five_hour": {"utilization": 0, "utilization_precise": 100.0 - percent}, "seven_day": {"utilization": 0}});
+        let said = json!({"type": "control_response", "response": {"subtype": "success", "response": {"rate_limits": limits}}});
+        self.script("claude", &format!("case \"$* $(cat)\" in\n*disableAllHooks*get_usage*) echo '{{\"type\":\"system\"}}'; echo '{said}' ;;\n*) exit 1 ;;\nesac"));
     }
 
     /// agy with that much left for its Claude models, and none for its own.
@@ -470,11 +471,9 @@ fn an_agent_that_goes_on_counts_only_what_it_adds() {
 
 #[test]
 fn r_route_by_what_is_left_and_what_agy_offers() {
-    let mut m = Machine::new("quota");
-    // The file with Claude's is as old as it is by the clock of the machine.
-    m.now = Command::new("date").args(["-u", "+%Y-%m-%dT%H:%M:%SZ"]).output().map(|o| String::from_utf8(o.stdout).unwrap().trim().to_string()).unwrap();
-    m.route(&["settled", "--kind", "fix"]).has(&["agy-claude not known", "model \"sonnet\""]).lacks(&["out of date"]);
-    m.left(10);
+    let m = Machine::new("quota");
+    m.route(&["settled", "--kind", "fix"]).has(&["left: claude not known", "agy-claude not known", "model \"sonnet\""]).lacks(&["out of date"]);
+    m.left(9.6);
     m.agy(0.9, "gemini-5-xenon-high gemini-5-xenon-low gemini-helium-low");
     let run = m
         .route(&["settled", "--kind", "fix"])
