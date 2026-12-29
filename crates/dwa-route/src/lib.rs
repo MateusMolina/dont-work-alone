@@ -1,4 +1,4 @@
-//! How agents give work away (`route.medl`): routing, runs, models, quotas, and guard.
+//! How agents give work away (spec/route.medl): routing, runs, models, quotas, and guard.
 
 pub mod guard;
 pub mod models;

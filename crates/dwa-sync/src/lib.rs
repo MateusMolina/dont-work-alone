@@ -1,4 +1,4 @@
-//! Sync a SQLite database through a git repository.
+//! Sync a SQLite database through a git repository (spec/sync.medl).
 
 pub mod db;
 pub mod engine;

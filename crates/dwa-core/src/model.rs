@@ -1,4 +1,4 @@
-//! What dwa records (model/model.medl).
+//! What dwa records (spec/dwa.medl).
 
 use crate::time::Ts;
 

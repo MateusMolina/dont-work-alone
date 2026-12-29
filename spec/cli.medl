@@ -1,0 +1,52 @@
+# The command dwa
+
+`dwa` is one program: the sidebar, the hooks and all commands. This page has the rules of the program itself: how it gets onto a machine, stays new, and where it keeps what it knows.
+What its commands are about is on the other pages: the clock and the sidebar on `dwa.medl`, giving work away on `route.medl`, several machines on `sync.medl`.
+
+## Words
+::words
+
+[:def::state] State
+    All that dwa recorded, and the settings: one file in the @def::data-folder.
+
+[:def::data-folder] Data folder
+    Where the @def::state of this machine is. `dwa where` shows it.
+
+[:def::release] Release
+    A version of dwa that was published, with a program for each system.
+
+## Rules
+::rules
+
+[:rule::setup]
+    `dwa setup` connects the programs of @dwa/agent[:pl] that are on the machine, and tmux, to dwa. It names the files first and writes nothing until the person agrees; `--yes` does not ask. What is not dwa's in those files stays as it is, and a file that it cannot read is left alone. `--check` says what is connected, and `--remove` takes away what it wrote; the @def::state stays.
+    [:case] `hooks.json` of agy has a hook of your own. You run `dwa setup` and answer `n`: nothing was written. You run it again and answer `y`, and later `dwa setup --remove`: your hook is there as before, and nothing of dwa.
+    [:case] The configuration of tmux already starts dwa with a line of your own: `dwa setup` adds none, and `--remove` leaves yours.
+
+[:rule::update]
+    A dwa from a @def::release replaces itself by the latest one: it looks once a day, and also when the sync repository holds the @def::state of a newer dwa. `dwa update` does it at once, and `dwa config set auto-update off` leaves it to that. The new program is taken only if it is the one that was published and runs here; otherwise the old one stays. A dwa built from source never does it by itself.
+    [:case] The download is not what was published: `dwa update` says that its digest differs, and the old program is there unchanged.
+    [:case] The latest release is no newer than yours: `dwa update` says so and changes nothing.
+
+[:rule::data]
+    The @def::data-folder is the usual one of the system, or that of `dwa config set data_dir`, for this machine alone. One that was chosen and is not there is an error: dwa makes no new one, for that would split the history in two. With `DWA_HOME` set, all of dwa stays in that folder, and it reads nothing outside but its sync repository.
+    [:case] The data folder is on a drive that is not plugged in: `dwa status` names the folder, asks whether the drive is plugged in, and creates nothing.
+
+[:rule::settings]
+    `dwa config` shows and changes the settings. They go with the @def::state to every machine that syncs, but for the data folder, the name of the machine and `auto-update`, which each machine has for itself. What it does not know or cannot use it refuses, and the setting stays as it was.
+    [:case] You call one machine `laptop` and the other `desktop`, and set the target to 5 on the first: once both have synced, the target is 5 on both, and each has its own name.
+
+[:rule::scripts]
+    `dwa status --json` gives the clock, the break, the day and the @dwa/agent[:pl] to other programs, and `dwa runs --json` each @def::route/run.
+    [:case] A script reads `dwa status --json` on a day without any time: it gets the target of the day and no agents, not an error.
+
+[:rule::hooks]
+    The hooks that `dwa setup` writes tell dwa what an @dwa/agent does, and refuse only what @route/ask refuses. When one fails, it does so in silence, and the @dwa/agent goes on.
+    [:case] The file with the state cannot be read: the agent works on and shows no error, and only the sidebar misses what it did.
+
+## What you cannot see
+::unseen
+
+- **Needs `gh`:** dwa reaches its releases with that program, logged in. Without it, it stays as old as it is, and only `dwa update` says why.
+- **Kept beside:** when a new dwa changes the format of the state, a copy as it was stays next to it (`dwa.db.format-…`).
+- **After an update:** the hooks are written again as the new dwa has them, and the sidebar is taken over by it, which it says.

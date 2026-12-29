@@ -225,7 +225,7 @@ impl Drop for Machine {
 // ------------------------------------------------------------------ commands
 
 #[test]
-fn an_empty_day_and_the_settings() {
+fn rule_settings_and_scripts_an_empty_day() {
     let m = Machine::new("settings");
     let day = json!({"clock": {"seconds": 0, "of": 2700, "running": false}, "break": null,
                      "day": {"seconds": 0, "circles": 0, "target": 8}, "agents": []});
@@ -250,7 +250,35 @@ fn an_empty_day_and_the_settings() {
     m.exec(Path::new(DWA), &["target", "3"], "", &[("DWA_NOW", "half past nine")]).fails();
 }
 
+#[test]
+fn rule_data_a_chosen_folder_that_is_not_there_is_never_made() {
+    let m = Machine::new("drive");
+    let gone = m.root.join("drive/dwa");
+    let conf = m.file("dwa.conf", &format!("data_dir = {}\n", gone.display()));
+    let env = [("DWA_HOME", ""), ("DWA_CONFIG", conf.to_str().unwrap())];
+    m.exec(Path::new(DWA), &["status"], "", &env).fails().has(&[gone.to_str().unwrap(), "is the drive plugged in?"]);
+    assert!(!m.root.join("drive").exists());
+    std::fs::create_dir_all(&gone).unwrap();
+    m.exec(Path::new(DWA), &["target", "3"], "", &env).has(&["3 circles"]);
+    assert!(gone.join("dwa.db").exists());
+}
+
 // ------------------------------------------------------------------ hooks
+
+#[test]
+fn rule_hooks_a_state_that_cannot_be_read_stops_no_agent() {
+    let m = Machine::new("broken");
+    m.dwa(&["target", "3"]);
+    let db = m.dwa(&["where"]).out.lines().next().unwrap().trim_start_matches("state").trim().split(" (").next().unwrap().to_string();
+    for beside in ["-wal", "-shm"] {
+        let _ = std::fs::remove_file(format!("{db}{beside}"));
+    }
+    std::fs::write(&db, "no database at all, but long enough to be looked at as if it were one").unwrap();
+    m.dwa(&["status"]).fails();
+    for event in ["UserPromptSubmit", "PreToolUse", "Stop"] {
+        m.hook(event, json!({"session_id": "a", "cwd": m.root.join("_"), "tool_name": "Read", "tool_input": {}})).silent();
+    }
+}
 
 #[test]
 fn an_agent_says_what_it_does() {
@@ -279,7 +307,7 @@ fn an_agent_says_what_it_does() {
 }
 
 #[test]
-fn a_hook_fails_in_silence_and_leaves_agents_of_programs_alone() {
+fn rule_hooks_one_fails_in_silence_and_leaves_agents_of_programs_alone() {
     let m = Machine::new("silence");
     let here = json!({"session_id": "a", "cwd": m.root.join("_")}).to_string();
     let hook = |stdin: &str, env: &[(&str, &str)]| m.exec(Path::new(DWA), &["hook", "UserPromptSubmit"], stdin, env);
@@ -349,7 +377,7 @@ fn rule_route_an_answer_has_a_model() {
     m.route(&["meaning", "--kind", "write"]).has(&["yourself", "left: claude"]).lacks(&["run "]);
     m.route(&["small", "--kind", "fix"]).has(&["yourself"]);
     assert_eq!(m.json(&["runs", "--json"]), json!([]));
-    let judged = m.route(&["judgment", "--kind", "build"]).has(&["on opus", "dwa run ", "brief.md", "brief:", "200 words", "ok|fixed|redone"]).run();
+    let judged = m.route(&["judgment", "--kind", "build"]).has(&["on opus", "dwa run ", "brief.md", "brief:", "200 words", "a git worktree of its own", "ok|fixed|redone"]).run();
     m.now = "2026-12-03T09:02:00Z".into();
     m.route(&["settled", "--kind", "build", "--reading", "151"]).has(&["on sonnet", "haiku subagent return the excerpts"]);
     m.route(&["settled", "--kind", "build", "--reading", "150"]).lacks(&["excerpts that matter"]);
@@ -715,7 +743,7 @@ fn rule_route_by_what_is_left_and_what_agy_offers() {
 // ------------------------------------------------------------------ setup and updates
 
 #[test]
-fn setup_connects_the_agents_that_are_there_and_leaves_the_rest() {
+fn rule_setup_connects_the_agents_that_are_there_and_leaves_the_rest() {
     let m = Machine::new("setup");
     let (claude, agy) = ("person/.claude/skills/dwa/hooks/hooks.json", "person/.gemini/config/hooks.json");
     let title = "person/.gemini/antigravity-cli/settings.json";
@@ -763,7 +791,7 @@ fn setup_connects_the_agents_that_are_there_and_leaves_the_rest() {
 }
 
 #[test]
-fn an_update_replaces_the_program_only_by_a_right_one() {
+fn rule_update_replaces_the_program_only_by_a_right_one() {
     let m = Machine::new("update");
     m.script("gh", "cd \"$(dirname \"$0\")/..\"\ncase \"$1 $2\" in\n'release view') cat rel/tag;;\n'release download') for d; do :; done; cp rel/dwa-* rel/SHA256SUMS \"$d\";;\nesac");
     // release <version> <what its program does>
@@ -800,7 +828,7 @@ fn an_update_replaces_the_program_only_by_a_right_one() {
 // ------------------------------------------------------------------ sync
 
 #[test]
-fn two_machines_share_all_but_the_agents() {
+fn rule_sync_two_machines_share_all_but_the_agents() {
     let (a, mut b) = (Machine::new("laptop"), Machine::new("desktop"));
     let remote = a.root.join("remote.git");
     let remote = remote.to_str().unwrap();
