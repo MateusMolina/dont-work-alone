@@ -64,7 +64,7 @@ pub struct App {
     help: bool,
     pub turn: usize,
     /// How the last sync went.
-    sync: Option<crate::sync::seen::Seen>,
+    sync: Option<dwa_sync::seen::Seen>,
     /// What did not come of a key here, until the next one.
     pub notice: Option<String>,
 }

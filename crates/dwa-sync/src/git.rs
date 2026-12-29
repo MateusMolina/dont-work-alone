@@ -48,6 +48,11 @@ pub fn no_network(why: &str) -> bool {
     SIGNS.iter().any(|s| why.contains(s))
 }
 
+/// Why the remote did not answer, in short when it is the network.
+pub fn in_short(why: &str) -> String {
+    if no_network(why) { "offline".into() } else { why.into() }
+}
+
 impl Git {
     pub fn new(dir: impl Into<PathBuf>) -> Git {
         let mut g = Git { dir: dir.into(), ssh: None };

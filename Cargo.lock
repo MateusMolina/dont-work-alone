@@ -375,6 +375,7 @@ dependencies = [
  "directories",
  "dwa-core",
  "dwa-store",
+ "dwa-sync",
  "notify-rust",
  "ratatui",
  "rusqlite",
@@ -404,6 +405,14 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "dwa-sync"
+version = "0.2.5"
+dependencies = [
+ "anyhow",
+ "rusqlite",
 ]
 
 [[package]]

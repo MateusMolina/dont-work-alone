@@ -5,7 +5,7 @@
 //! THIRD_PARTY_LICENSES.
 
 use crate::place::Checkout;
-use crate::sync::seen::{Seen, Went};
+use dwa_sync::seen::{Seen, Went};
 use dwa_core::model::{Agent, AgentState, Home};
 use dwa_core::service::Status;
 use dwa_core::time::{fmt_clock, Ts};

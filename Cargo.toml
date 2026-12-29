@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/dwa-core", "crates/dwa-store", "crates/dwa-cli"]
+members = ["crates/dwa-core", "crates/dwa-store", "crates/dwa-sync", "crates/dwa-cli"]
 
 [workspace.package]
 version = "0.2.5"
@@ -11,6 +11,7 @@ repository = "https://github.com/MateusMolina/dont-work-alone"
 [workspace.dependencies]
 dwa-core = { path = "crates/dwa-core" }
 dwa-store = { path = "crates/dwa-store" }
+dwa-sync = { path = "crates/dwa-sync" }
 serde = { version = "1.0.210", features = ["derive"] }
 serde_json = { version = "1.0.128", features = ["raw_value"] }
 chrono = { version = "0.4.38", default-features = false, features = ["clock", "std"] }

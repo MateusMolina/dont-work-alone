@@ -5,21 +5,13 @@
 //! No machine holds the data: each works on its own copy and merges the others' edits in, so
 //! nothing waits on dwa being closed, or reachable, on another machine.
 
-mod db;
-mod engine;
-mod git;
-pub mod lock;
-mod merge;
-pub mod seen;
-
 use crate::paths::{self, Location, Source};
 use crate::style::*;
 use crate::update;
 use anyhow::{bail, Result};
 use clap::Subcommand;
-pub use engine::Keep;
-use engine::{Outcome, Syncer, HELD};
-use merge::Report;
+pub use dwa_sync::Keep;
+use dwa_sync::{db, git, lock, seen, Newer, Outcome, Report, State, Syncer, HELD};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -62,7 +54,7 @@ pub fn enabled(loc: &Location) -> bool {
 
 /// Why the remote did not answer, in short when it is the network.
 fn in_short(why: &str) -> String {
-    if git::no_network(why) { "offline".into() } else { why.into() }
+    git::in_short(why)
 }
 
 /// How the last sync went; nothing without a sync repository, or before the first.
@@ -70,18 +62,30 @@ pub fn seen() -> Option<seen::Seen> {
     seen::read(&mirror(&paths::location().ok()?))
 }
 
+const STATE: State = State {
+    version: dwa_store::VERSION,
+    first: dwa_store::FIRST,
+    own_table: Some("agent"),
+    moments: &[("stretch", "seen_at")],
+    record_tables: &["stretch", "run"],
+    open: |path| {
+        crate::open_store(path)?;
+        Ok(())
+    },
+};
+
 fn files(loc: &Location) -> Vec<(&'static str, PathBuf)> {
     vec![("dwa.db", loc.db.clone())]
 }
 
 fn syncer(loc: &Location) -> Syncer {
-    Syncer::new(mirror(loc), files(loc), machine()).new_format(update::released())
+    Syncer::new(mirror(loc), files(loc), machine(), STATE).new_format(update::released())
 }
 
 /// Passes on what a sync gave; when the repo holds the state of a newer dwa, looks for that dwa
 ///.
 fn newer<T>(done: Result<T>) -> Result<T> {
-    if done.as_ref().is_err_and(|e| e.downcast_ref::<merge::Newer>().is_some()) {
+    if done.as_ref().is_err_and(|e| e.downcast_ref::<Newer>().is_some()) {
         update::look(update::Why::Newer);
     }
     done
@@ -211,7 +215,7 @@ fn work(loc: &Location, stop: &AtomicBool, said: &Mutex<Option<String>>) {
     let wal = loc.db.with_extension("db-wal");
     let written = || [&loc.db, &wal].map(|p| std::fs::metadata(p).and_then(|m| m.modified()).ok());
     // What it held then but for what changes too often to be sent each time.
-    let holds = || db::hash_but_moments(&loc.db).ok().flatten();
+    let holds = || db::hash_but_moments(&loc.db, &STATE).ok().flatten();
     let (mut seen, mut held, mut trouble) = (None, None, None);
     let (mut looked, mut synced) = (Instant::now(), None::<SystemTime>);
     let (mut due, mut held_back) = (false, None::<Instant>);
@@ -352,7 +356,7 @@ fn init(loc: &Location, url: &str, keep: Option<Keep>, new_format: bool) -> Resu
     git::clone(url, &m)?;
     let done = (|| -> Result<()> {
         let s = syncer(loc).new_format(new_format || update::released());
-        let local = db::has_records(&loc.db)?;
+        let local = db::has_records(&loc.db, &STATE)?;
         let (remote_state, remote_records) = s.remote_data()?;
         match (local, remote_state, remote_records, keep) {
             (true, _, true, None) => bail!(

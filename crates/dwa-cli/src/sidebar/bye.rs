@@ -4,7 +4,7 @@
 
 use super::splash::{self, Typing};
 use super::{tmux, view};
-use crate::sync::seen::{self, Seen, Went};
+use dwa_sync::seen::{self, Seen, Went};
 use crate::{programs, Svc};
 use anyhow::Result;
 use dwa_core::model::{Agent, AgentState};
