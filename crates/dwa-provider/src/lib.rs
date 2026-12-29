@@ -150,6 +150,9 @@ pub trait Provider: Sync {
 
     // -------------------------------------------------------------- its conversations
 
+    /// The command that opens it for the person to talk to, before what it is told first.
+    fn talks(&self) -> &'static str;
+
     /// The command that resumes the conversation `{id}`.
     fn resume(&self) -> &'static str;
 

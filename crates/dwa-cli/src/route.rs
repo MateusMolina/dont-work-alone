@@ -32,6 +32,10 @@ pub struct Task {
 
 pub fn route(svc: &Svc, t: Task) -> Result<()> {
     let (answer, kind) = route::answer_and_kind(t.answer.as_deref(), t.kind.as_deref())?;
+    if answer == "person" {
+        println!("{}", for_person());
+        return Ok(());
+    }
     let old = match (answer.as_str(), &t.run) {
         ("warm", None) => bail!("dwa route warm --kind {kind} --run <id>: name the run whose subagent goes on (`dwa runs --json` lists them)"),
         ("warm", Some(id)) => Some(svc.run_of(id)?),
@@ -70,6 +74,19 @@ pub fn route(svc: &Svc, t: Task) -> Result<()> {
         println!("tell the person: the models file {} is out of date: {}", models_file()?.display(), outdated.join("; "));
     }
     Ok(())
+}
+
+/// How to open an agent that the person talks to (::person).
+fn for_person() -> String {
+    let [first, others @ ..] = dwa_provider::ALL.map(|p| p.talks());
+    let others: String = others.iter().map(|o| format!(", or `{o}`")).collect();
+    format!(
+        "open it in a window of its own, without a route; dwa records nothing of it:
+       tmux new-window -d -n <name> -c <folder> \"{first} 'Read <file> and go on from there with me'\"
+       with `{first}`{others}, whichever the person wants; <file> says what they want, in their words, and what is known
+       if it changes files, in a git worktree of its own
+then:  tell the person the window, and leave the work to the two of them"
+    )
 }
 
 fn show(svc: &Svc, r: &Routed, reading: Option<u64>, continues: Option<String>) {

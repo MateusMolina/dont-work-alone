@@ -50,7 +50,8 @@ Claude and agy are treated alike: each rule holds for both.
     [:case] A subagent wants to push a branch, which needs your permission: it does not push. The agent that gave the work hears so, and can ask you.
 
 [:rule::person]
-    An @dwa/agent for the person to talk to needs no @route: it is opened in a @dwa/window, and nothing is recorded of it here.
+    An @dwa/agent for the person to talk to needs no @route: it is opened in a @dwa/window, and nothing is recorded of it here. An agent opens one when the person asks for an agent to talk to, or when the work needs what they think as it goes; `dwa route person` says how. For any other work the person is not asked who does it.
+    [:case] You say "start a new agent to mock some changes of the sidebar". A mock needs what you think of each change: the agent opens it in a window, tells you which, and leaves it to you.
     [:case] An agent opens a claude in a new window to plan the checkout with you: it opens at once, without a route, and nothing is recorded.
 
 [:rule::runs]

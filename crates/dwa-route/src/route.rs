@@ -31,7 +31,8 @@ fn random_id() -> String {
 }
 
 /// What may be true of a task, each with what it means: the answer is the first that is.
-pub const ANSWERS: [(&str, &str); 6] = [
+pub const ANSWERS: [(&str, &str); 7] = [
+    ("person", "the person asked for an agent to talk to, or the work needs what they think as it goes, such as a mock or a plan"),
     ("meaning", "it carries the person's meaning, such as their decisions or the wording of a specification"),
     ("small", "what it needs is in your context and the change is a few edits"),
     ("warm", "an agent that already read the material still answers (with --run <id>, its run)"),
@@ -171,6 +172,10 @@ pub fn answer_and_kind(answer: Option<&str>, kind: Option<&str>) -> Result<(Stri
     let find = |given: Option<&str>, among: &[(&str, &str)]| among.iter().find(|(n, _)| given.map(str::trim) == Some(n)).map(|(n, _)| n.to_string());
     let answer = find(answer, &ANSWERS)
         .ok_or_else(|| Error::invalid(format!("dwa route <answer> --kind <kind>, <answer> the first of these that is true of the task:\n{}", meanings(&ANSWERS))))?;
+    // An agent for the person is no run, and has no kind.
+    if answer == "person" {
+        return Ok((answer, String::new()));
+    }
     let kind = find(kind, &KINDS)
         .ok_or_else(|| Error::invalid(format!("dwa route {answer} --kind <kind>, <kind> what sort of work it is:\n{}", meanings(&KINDS))))?;
     Ok((answer, kind))
