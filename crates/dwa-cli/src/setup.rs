@@ -228,7 +228,7 @@ fn agy_title_entry(program: &str) -> Value {
 fn runs_dwa_hook(raw: &RawValue) -> bool {
     let Ok(v) = serde_json::from_str::<Value>(raw.get()) else { return false };
     let Some(cmd) = v["command"].as_str() else { return false };
-    if crate::shell::runs_of(cmd, "dwa").iter().any(|args| args.first().is_some_and(|w| !w.open && w.text == "hook")) {
+    if dwa_route::shell::runs_of(cmd, "dwa").iter().any(|args| args.first().is_some_and(|w| !w.open && w.text == "hook")) {
         return true;
     }
     let trimmed = cmd.trim_start();

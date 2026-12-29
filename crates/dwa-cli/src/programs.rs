@@ -4,7 +4,7 @@
 use crate::{mux, sidebar, Svc};
 use anyhow::Result;
 use dwa_core::model::Program;
-use dwa_core::route::Process;
+use dwa_route::Process;
 use std::ffi::OsString;
 use std::path::Path;
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
