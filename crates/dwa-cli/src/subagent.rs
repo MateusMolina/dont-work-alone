@@ -4,6 +4,7 @@
 use crate::{cmd, mux, place, programs, Svc};
 use anyhow::{bail, Context, Result};
 use dwa_provider::{Ending, Task};
+use dwa_route::Process;
 use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
 use std::collections::HashSet;
 use std::io::{Read, Write};
@@ -45,6 +46,18 @@ fn read(mut out: impl Read + Send + 'static) -> Receiver<Vec<u8>> {
     said
 }
 
+/// Fails while a `dwa run` still works in `conversation`: two at once would write to it.
+pub fn free(svc: &Svc, conversation: &str) -> Result<()> {
+    let mut sys = sysinfo::System::new();
+    for v in svc.runs()? {
+        let at_work = v.agents.iter().filter(|a| a.ended_at.is_none() && !a.continued && a.agent.as_deref() == Some(conversation));
+        if at_work.filter_map(|a| Process::of(&a.start)).any(|p| programs::runs(&mut sys, p.pid, p.started)) {
+            bail!("the subagent of run {} still works: wait until it ends, or end its `dwa run` first", v.run.id);
+        }
+    }
+    Ok(())
+}
+
 /// Has the program of the run do what the file `brief` says, and gives the status to end with.
 /// `what` is the id of a run, or with `no_route`, why there is none, `<program>:<model>`.
 pub fn run(svc: &Svc, what: &str, brief: &Path, no_route: Option<&str>) -> Result<i32> {
@@ -62,6 +75,9 @@ pub fn run(svc: &Svc, what: &str, brief: &Path, no_route: Option<&str>) -> Resul
             svc.unrouted(cmd::own_agent(svc)?.as_deref(), program, Some(model))?.id
         }
     };
+    if let Some(c) = svc.conversation(&id)? {
+        free(svc, &c)?;
+    }
     let (run, start) = svc.begin(&id, programs::this())?;
     let by = dwa_provider::named(&run.runner).unwrap_or_else(dwa_provider::unnamed);
     let program = by.name();
@@ -108,7 +124,8 @@ pub fn run(svc: &Svc, what: &str, brief: &Path, no_route: Option<&str>) -> Resul
     });
     // Once it started: it may be killed, and `dwa run` with it.
     if let Some(c) = &conversation {
-        svc.talks(&start, c)?;
+        // It works by now: what cannot be recorded does not stop it.
+        let _ = svc.talks(&start, c);
     }
     let parts = child.stdout.take().map(read);
     // Passed on, not inherited: else what it leaves running would hold that of `dwa run` open.

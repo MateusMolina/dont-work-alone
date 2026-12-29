@@ -27,7 +27,7 @@ Claude and agy are treated alike: each rule holds for both.
     [:case] Ten tasks of one kind that Opus did were all `ok`: the next goes to Sonnet.
 
 [:rule::run]
-    `dwa run`, with the @def::route and a file that says what to do, starts the @subagent, waits until it ends, and gives back its answer. It is the same for every program. dwa records the time and the tokens by itself. A later @def::run can go on with the same conversation. Asked to end, it ends its @subagent. A run that was stopped, killed or failed can go on by the same conversation, with a correction; asked to end, `dwa run` says how.
+    `dwa run`, with the @def::route and a file that says what to do, starts the @subagent, waits until it ends, and gives back its answer. It is the same for every program. dwa records the time and the tokens by itself. A later @def::run can go on with the same conversation. Asked to end, it ends its @subagent. A run that was stopped, killed or failed can go on by the same conversation, with a correction; asked to end, `dwa run` says how. While it works, no other goes on with its conversation.
     [:case] You see that a brief was wrong and stop its run. The agent asks `dwa route warm --kind fix --run <id>`, and the subagent goes on with the correction, without reading everything again.
     [:case] A route says agy. The subagent works 12 minutes and uses 41,000 tokens: dwa records both, and the agent only gives the outcome.
     [:case] An agent got a route at 10:00, reads for 20 minutes, and starts the subagent at 10:20: it is refused as too old, and the agent asks for a new route.

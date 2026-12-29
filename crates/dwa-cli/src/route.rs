@@ -1,6 +1,6 @@
 //! `dwa route` and what goes with it (::route): the models file, and what is left of each pool.
 
-use crate::{cmd, paths, Svc};
+use crate::{cmd, paths, subagent, Svc};
 use anyhow::{bail, Result};
 use dwa_core::time::rfc3339;
 use dwa_route::{models, quota, route, Routed};
@@ -51,6 +51,9 @@ pub fn route(svc: &Svc, t: Task) -> Result<()> {
             None
         }
         (_, Some(old)) => {
+            for c in svc.runs()?.iter().filter(|v| v.run.id == old.id).flat_map(|v| &v.agents).filter_map(|a| a.agent.as_deref()) {
+                subagent::free(svc, c)?;
+            }
             let routed = svc.route_warm(&old.id, &kind, agent.as_deref(), &left)?;
             if routed.is_none() {
                 println!("too little is left of {} for the subagent of run {} to go on: route the task again, with another answer than warm", old.pool.as_deref().unwrap_or("its pool"), old.id);

@@ -686,6 +686,11 @@ fn rule_run_one_that_was_stopped_goes_on_with_a_correction() {
     let brief = m.file("brief.md", "x").to_str().unwrap().to_string();
     let child = m.command(Path::new(DWA), &["run", &run, &brief], &[]).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
     m.until("it works", || m.text("started").is_some());
+    // While it does, nobody else goes on with its conversation.
+    let db = m.dwa(&["where"]).out.lines().next().unwrap().trim_start_matches("state").trim().split(" (").next().unwrap().to_string();
+    let known = || rusqlite::Connection::open(&db).unwrap().query_row("SELECT count(agent) FROM run_agent", [], |r| r.get::<_, i64>(0)).unwrap();
+    m.until("its conversation is known", || known() == 1);
+    m.route(&["warm", "--kind", "fix", "--run", &run]).fails().has(&[&format!("run {run} still works")]);
     Command::new("kill").arg(child.id().to_string()).status().unwrap();
     let said = String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap();
     assert!(said.contains(&format!("dwa route warm --kind fix --run {run}\n")), "{said}");
