@@ -2,7 +2,7 @@
 
 use crate::ask::{ask_with, left, percent, Answer, Window, WAITS};
 use crate::connect::{home, read, Connection, Now, NAME};
-use crate::{env, new_tokens, text, Call, Doing, Event, Left, Provider, Session, Step, Task, Told, Used, Verdict};
+use crate::{env, new_tokens, text, Call, Doing, Event, Left, Provider, Session, Step, Stream, Task, Tells, Told, Used, Verdict};
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
@@ -38,11 +38,40 @@ impl Provider for Claude {
     }
 
     fn arguments<'a>(&self, task: &Task<'a>) -> Vec<&'a str> {
-        let mut args = vec!["-p", task.prompt, "--model", task.model, "--permission-mode", "auto", "--output-format", "json", "--add-dir", task.also];
+        let mut args = vec![
+            "-p",
+            "--input-format",
+            "stream-json",
+            "--output-format",
+            "stream-json",
+            "--verbose",
+            "--model",
+            task.model,
+            "--permission-mode",
+            "auto",
+            "--add-dir",
+            task.also,
+        ];
         args.extend(task.conversation.iter().flat_map(|c| ["--resume", c]));
         // Not with `--resume`, which it takes only for a copy of the conversation.
         args.extend(task.new.iter().filter(|_| task.conversation.is_none()).flat_map(|c| ["--session-id", c]));
         args
+    }
+
+    fn message(&self, text: &str) -> String {
+        json!({"type": "user", "message": {"role": "user", "content": text}}).to_string()
+    }
+
+    fn tells(&self) -> Tells {
+        Tells::During
+    }
+
+    fn stream(&self, line: &str) -> Vec<Stream> {
+        let Ok(v) = serde_json::from_str::<Value>(line) else { return Vec::new() };
+        match v {
+            Value::Array(all) => all.iter().flat_map(stream_value).collect(),
+            v => stream_value(&v),
+        }
     }
 
     fn new_conversation(&self) -> Option<String> {
@@ -54,15 +83,6 @@ impl Provider for Claude {
         let name = format!("{conversation}.jsonl");
         let mut projects = std::fs::read_dir(folder()?.join("projects")).ok()?.flatten().map(|p| p.path().join(&name));
         used(&projects.find(|t| t.is_file())?, not).ok()
-    }
-
-    fn told(&self, said: &[u8]) -> Told {
-        match serde_json::from_slice(said) {
-            // Set to be verbose, it lists all that happened, the result last.
-            Ok(Value::Array(mut all)) => Told::of(&all.pop().unwrap_or_default(), RESULT, denied),
-            Ok(v) => Told::of(&v, RESULT, denied),
-            Err(_) => Told::unread(said),
-        }
     }
 
     fn preferred(&self) -> bool {
@@ -211,6 +231,33 @@ fn uuid() -> String {
 
 /// Where its result has the answer, the conversation and what was denied.
 const RESULT: [&str; 3] = ["result", "session_id", "permission_denials"];
+
+fn stream_value(v: &Value) -> Vec<Stream> {
+    match v["type"].as_str() {
+        Some("result") => vec![Stream::Result(Told::of(v, RESULT, denied))],
+        Some("system") => text(v, "session_id").map(|id| Stream::Conversation(id.into())).into_iter().collect(),
+        Some("assistant") => v["message"]["content"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|b| b["type"] == "tool_use")
+            .filter_map(tool_use)
+            .map(Stream::Tool)
+            .collect(),
+        None if v["result"].is_string() || v["is_error"].is_boolean() => vec![Stream::Result(Told::of(v, RESULT, denied))],
+        _ => Vec::new(),
+    }
+}
+
+fn tool_use(block: &Value) -> Option<String> {
+    let name = text(block, "name")?;
+    let input = &block["input"];
+    let what = ["command", "file_path", "path", "pattern", "query", "url", "description"].iter().find_map(|k| text(input, k));
+    Some(match what {
+        Some(what) => format!("{name}: {what}"),
+        None => name.to_string(),
+    })
+}
 
 /// What was denied: the tool, and what it was for.
 fn denied(v: &Value) -> String {

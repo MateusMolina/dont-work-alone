@@ -156,6 +156,7 @@ pub fn run(svc: &Svc, cmd: Cmd) -> Result<()> {
     match cmd {
         Cmd::Sync { .. } | Cmd::RunAgent { .. } | Cmd::Sidebar { .. } | Cmd::Hook { .. } | Cmd::Setup(_) | Cmd::Update { .. } | Cmd::Updated => unreachable!("handled in main"),
         Cmd::Run { run, brief, no_route } => std::process::exit(subagent::run(svc, &run, &brief, no_route.as_deref())?),
+        Cmd::Tell { run, message } => subagent::tell(svc, &run, &message)?,
         Cmd::Agent { state, id, open, agent } => {
             let state = AgentState::parse(state.trim()).ok_or_else(|| anyhow!("an agent is working, waiting, done or closed, not '{state}'"))?;
             let id = id.trim();

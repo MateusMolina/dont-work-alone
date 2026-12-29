@@ -3,7 +3,7 @@
 
 use crate::ask::{ask, left, percent, Answer, Window, WAITS};
 use crate::connect::{self, home, write, Connection, Now, NAME};
-use crate::{text, Call, Doing, Event, Left, Provider, Step, Task, Told, Verdict};
+use crate::{text, Call, Doing, Event, Left, Provider, Step, Stream, Task, Tells, Told, Verdict};
 use anyhow::{Context, Result};
 use serde::de::{MapAccess, Visitor};
 use serde::Deserialize;
@@ -29,14 +29,52 @@ impl Provider for Agy {
     }
 
     fn arguments<'a>(&self, task: &Task<'a>) -> Vec<&'a str> {
-        let mut args = vec!["-p", task.prompt, "--model", task.model, "--mode", "auto", "--output-format", "json", "--add-dir", task.also];
+        let mut args = vec![
+            "--print=",
+            "--input-format",
+            "stream-json",
+            "--output-format",
+            "stream-json",
+            "--model",
+            task.model,
+            "--mode",
+            "auto",
+            "--add-dir",
+            task.also,
+        ];
         args.extend(task.conversation.iter().flat_map(|c| ["--conversation", c]));
         args
     }
 
-    fn told(&self, said: &[u8]) -> Told {
+    fn message(&self, text: &str) -> String {
+        json!({"event": "user", "message": {"content": text}}).to_string()
+    }
+
+    fn tells(&self) -> Tells {
+        Tells::AfterTurn
+    }
+
+    fn stream(&self, line: &str) -> Vec<Stream> {
+        let Ok(v) = serde_json::from_str::<Value>(line) else { return Vec::new() };
         let denied = |v: &Value| v.as_str().map_or_else(|| v.to_string(), str::to_string);
-        serde_json::from_slice(said).map_or_else(|_| Told::unread(said), |v| Told::of(&v, ["response", "conversation_id", "denied_actions"], denied))
+        let result = |r: &Value| {
+            let mut told = Told::of(r, ["response", "conversation_id", "denied_actions"], denied);
+            if r["status"].as_str().is_some_and(|s| s != "SUCCESS") {
+                told.end.failed = true;
+            }
+            Stream::Result(told)
+        };
+        match v["event"].as_str() {
+            Some("result") if v["result"].is_object() => vec![result(&v["result"])],
+            Some("step_update") => {
+                let step = &v["step_update"];
+                let conversation = text(step, "conversation_id").map(|c| Stream::Conversation(c.into()));
+                conversation.into_iter().chain(step_tool(step).map(Stream::Tool)).collect()
+            }
+            Some(_) => text(&v, "conversation_id").map(|c| Stream::Conversation(c.into())).into_iter().collect(),
+            None if v["response"].is_string() || v["status"].is_string() => vec![result(&v)],
+            None => Vec::new(),
+        }
     }
 
     fn offers(&self) -> Option<Vec<String>> {
@@ -167,6 +205,14 @@ impl Provider for Agy {
     fn resume(&self) -> &'static str {
         "agy --conversation {id}"
     }
+}
+
+/// The tool that a `step_update` says is begun, and what it is for. It says so again at its end.
+fn step_tool(step: &Value) -> Option<String> {
+    let name = text(step, "tool_name").filter(|_| step["state"] == "ACTIVE")?;
+    let given = &step["tool_info"]["parameters"];
+    let what = ["CommandLine", "AbsolutePath", "TargetFile", "Path", "Query", "Url"].iter().find_map(|k| text(given, k));
+    Some(what.map_or_else(|| name.to_string(), |w| format!("{name}: {w}")))
 }
 
 /// From `agy usage --json`.
