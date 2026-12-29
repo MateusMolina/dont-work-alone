@@ -65,8 +65,10 @@ in another way. So this is dwa alone, six runs of the twelve allowed: **a baseli
 | Mechanical: two tests made to fail, in two crates | gemini-helium-low | 19,000 | 9 s | both reported, with line and values | nothing |
 
 - The known problems are those in `feedback.md` at `22dec53` and `447b8f9`, matched by hand. The one more is the same in both reviews: `q` sends no
-  last sync when none runs yet. Whether it is real was not checked, so false findings were not counted.
-- What was found is the work of the model, not of the router. dwa's part: it chose agy each time, which had clearly more left, sent the
+  last sync when none runs yet. By the
+  code it is real, in a short moment, and still there in 0.2.6 (`Tracker::rest`); not reproduced. Other findings were not checked, so false
+  ones were not counted.
+- What was found is the work of the model, not of the router. dwa's part: it chose agy each time, by what was left, sent the
   reviews to the highest tier and the mechanical run to the lowest, and recorded tokens of all but the stopped claude.
 
 ## Not tested
