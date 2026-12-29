@@ -77,6 +77,14 @@ impl Machine {
         p
     }
 
+    /// The sockets of a run: beside the state, or in the folder for temporary files where that path is too long for one.
+    fn sockets(&self, run: &str) -> Vec<PathBuf> {
+        let list = |d: &Path| std::fs::read_dir(d).into_iter().flatten().flatten().map(|e| e.path()).collect::<Vec<_>>();
+        let named = |p: &Path, with: &str| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with(with));
+        let short = list(&std::env::temp_dir()).into_iter().filter(|p| named(p, "dwa-tell-"));
+        short.chain([self.root.join("home/tell")]).flat_map(|d| list(&d)).filter(|p| named(p, &format!("{run}."))).collect()
+    }
+
     fn text(&self, path: &str) -> Option<String> {
         std::fs::read_to_string(self.root.join(path)).ok()
     }
@@ -575,10 +583,9 @@ while IFS= read -r _; do :; done"#,
     m.until("claude ready", || m.text("ready").is_some());
 
     // Socket dir and socket are readable by the user alone.
-    let tell_dir = m.root.join("home/tell");
-    assert_eq!(std::fs::metadata(&tell_dir).unwrap().permissions().mode() & 0o777, 0o700);
-    let socks: Vec<_> = std::fs::read_dir(&tell_dir).unwrap().map(|e| e.unwrap().path()).collect();
+    let socks = m.sockets(&run);
     assert_eq!(socks.len(), 1);
+    assert_eq!(std::fs::metadata(socks[0].parent().unwrap()).unwrap().permissions().mode() & 0o777, 0o700);
     assert_eq!(std::fs::metadata(&socks[0]).unwrap().permissions().mode() & 0o777, 0o600);
 
     m.dwa(&["tell", &run, "first secret-msg"]).has(&[&format!("told run {run}"), "seen during the work"]);
@@ -594,7 +601,7 @@ while IFS= read -r _; do :; done"#,
     assert_eq!(m.json(&["runs", "--json"])[0]["tokens"], 30);
 
     // Carrier is gone and nothing of the message is stored in dwa's state.
-    assert_eq!(std::fs::read_dir(&tell_dir).unwrap().count(), 0);
+    assert!(m.sockets(&run).is_empty());
     let db = std::fs::read(m.root.join("home/dwa.db")).unwrap();
     assert!(!db.windows(10).any(|w| w == b"secret-msg"), "message stored in db");
 }
@@ -708,8 +715,9 @@ fn rule_tell_ended_unknown_crashed_and_race_at_last_result() {
     m.until("crashed run up", || m.text("up").is_some());
     child.kill().unwrap();
     child.wait().unwrap();
+    assert_eq!(m.sockets(&crashed).len(), 1);
     m.dwa(&["tell", &crashed, "after crash"]).fails().has(&[&format!("dwa route warm --kind fix --run {crashed}")]);
-    assert_eq!(std::fs::read_dir(m.root.join("home/tell")).unwrap().count(), 0, "stale socket removed");
+    assert!(m.sockets(&crashed).is_empty(), "stale socket removed");
 
     // Race as the last result arrives: either answered or refused, never lost in silence.
     m.script(
