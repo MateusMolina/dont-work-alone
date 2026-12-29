@@ -31,7 +31,7 @@ use tmux::Snapshot;
 /// A pane that is seen reads the state this often, and one that is not, or tmux, less.
 const TICK: Duration = Duration::from_secs(1);
 const SLOW: Duration = Duration::from_secs(4);
-const TURN: Duration = Duration::from_millis(120);
+const TURN: Duration = Duration::from_millis(100);
 /// How soon a pane notices that another window is looked at.
 const NOTICE: Duration = Duration::from_millis(50);
 

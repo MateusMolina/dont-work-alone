@@ -128,7 +128,7 @@ impl App {
         self.status.as_ref()?.agents.iter().find(|a| a.id == beside).map(|a| a.id.clone())
     }
 
-    /// Whether a spinner turns.
+    /// Whether a strip moves.
     pub fn turns(&self) -> bool {
         let working = |st: &Status| st.agents.iter().any(|a| a.state == AgentState::Working);
         !self.help && self.status.as_ref().is_some_and(working)

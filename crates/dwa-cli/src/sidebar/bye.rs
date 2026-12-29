@@ -141,7 +141,7 @@ fn show(svc: &Svc, bye: &Bye, again: bool, terminal: &mut ratatui::DefaultTermin
 fn draw(f: &mut Frame, bye: &Bye, asks: bool, heard: bool, sync: Option<&Seen>, risen: f64) {
     let part = |secs: i64| (secs as f64 * risen).round() as i64;
     let st = &bye.st;
-    let color = if st.reached() { Color::Green } else { Color::Cyan };
+    let color = if st.reached() { view::GREEN } else { view::CYAN };
     let (bold, dim) = (Style::new().add_modifier(Modifier::BOLD), Style::new().fg(Color::DarkGray));
     let total = st.total();
     let minutes = part(total) / 60;
@@ -186,10 +186,10 @@ fn draw(f: &mut Frame, bye: &Bye, asks: bool, heard: bool, sync: Option<&Seen>, 
 
     if asks && !bye.waiting.is_empty() {
         let n = bye.waiting.len();
-        lines.push(Line::styled(if n == 1 { "An agent waits for you".into() } else { format!("{n} agents wait for you") }, Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD)));
+        lines.push(Line::styled(if n == 1 { "An agent waits for you".into() } else { format!("{n} agents wait for you") }, Style::new().fg(view::YELLOW).add_modifier(Modifier::BOLD)));
         for a in bye.waiting.iter().take(NAMES) {
             let title = bye.titles.get(&a.id).map(String::as_str).unwrap_or_default();
-            lines.push(Line::from(vec![Span::styled("? ", Style::new().fg(Color::Yellow)), Span::raw(view::cut(&format!("{}  {title}", a.home().name()), NAME + BAR + TIME - 2))]));
+            lines.push(Line::from(vec![Span::styled("? ", Style::new().fg(view::YELLOW)), Span::raw(view::cut(&format!("{}  {title}", a.home().name()), NAME + BAR + TIME - 2))]));
         }
         lines.push(Line::raw(""));
     }

@@ -38,27 +38,27 @@ Once `dwa setup` has run (below), dwa starts with tmux, with an agent or without
 at the left of every window, and one of 3 in windows of less than 100 columns:
 
 ```
-   23:00 / 45                    the clock: how far the circle is; or the break
-   ●●●○○○○○  2/8                 the circles of the day, the grey one half full, and the target
+   23:00 / 45        ●●◐○○○○○    the clock, or the break; and the circles of the day, up to the target
    1h53 in 2 repositories
   ──────────────────────────
- dont-work-alone  ●○             a repository, and its circles today
- 1 ⠹ Build the parser            window 1, its agent and what it is about
-     ⌥ main                      its branch, grey: nothing to push or pull
-     48m today
- 3   zsh                         a window without an agent
-     ⌥ fix-parser ↑2             another branch, with 2 commits not pushed
-     □ parser                    and the folder of its worktree
+ dont-work-alone           ●○    a repository, and its circles today
+ 1▌Build the parser              window 1, the one chosen: its agent and what it is about
+  ▌⌥ main                        its branch, grey: nothing to push or pull
+▀▀▘48m today
+ 3 zsh                           a window without an agent
+   ⌥ fix-parser ↑2               another branch, with 2 commits not pushed
+   □ parser                      and the folder of its worktree
   ──────────────────────────
- notes  ●○
- 2 ? Fix the links
-     waiting for you · 6m
- other:0 ✓ Review the draft      an agent in another tmux session
+ notes                     ●○
+▌2 Fix the links
+▘  waiting for you · 6m
+▘  other:0 Review the draft      an agent in another tmux session
  ? keys · C-b a comes here  ↕
 ```
 
-`⠹` is an agent at work, `?` one that waits for you and `✓` one that is done; the names of the windows
-show the same.
+The strip at the left says what an agent does: blue, with a light running down it, while it works, yellow when it
+waits for you, green when it is done. That of the window chosen is wide, behind its number, and grey without an
+agent. The names of the windows in tmux say the same with `⠹`, `?` and `✓`.
 
 - The time goes to the repository of the pane you used last, whichever agent works meanwhile. A folder in
   no repository leaves it to the one used last in that window. The first thing you do in tmux on a day
@@ -79,7 +79,7 @@ show the same.
   it: keys count once you pause for a moment, or when you press the same one three times.
 - After 5 minutes without input to the machine, in whatever app and during a video too, a break starts.
   A locked screen or sleep starts it at once. Off macOS only sleep is noticed.
-- The git line is all grey on the main branch, in the main folder and even with the remote, and has magenta
+- The git line is all grey on the main branch, in the main folder and even with the remote, and has violet
   symbols otherwise: `⌥` the branch, `↑` commits not pushed, `↓` commits of the remote that are not here, as of the last
   `git fetch` (dwa does not fetch), `□` the folder of a worktree, or of a repository open in several. Commits only: not changed files.
 - Thin, it counts on. When no terminal shows tmux, detached, closed or ended, nothing counts.
