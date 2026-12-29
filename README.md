@@ -136,6 +136,10 @@ dwa runs                           # per kind of task and tier: runs, agents, to
 - `dwa run` is the same for Claude Code and agy: a subagent without a terminal, whose time and tokens dwa
   records. What it was not allowed to do is said with its answer. A route holds for every subagent of the same
   task, a swarm too, for 15 minutes after the latest start.
+- A run can be stopped and go on with a correction: end its `dwa run`, write what to do differently in a
+  file, and `dwa route warm --kind <kind> --run <id>` has the same conversation read it. So does a run that
+  was killed or failed. The tokens of a stopped run on claude are read from its transcript, without the
+  request that was cut off; those of a `dwa run` that was itself killed stay unknown.
 - A subagent started in any other way, with the tool of Claude Code or agy or as `claude -p` or `agy -p`, is refused,
   and the agent is told what to run. If it says why no route fits (`no route: <why>` in the description of the
   tool, or `dwa run claude:<model> brief.md --no-route "<why>"`), its program asks you, each time. This stops

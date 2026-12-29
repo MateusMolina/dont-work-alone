@@ -10,6 +10,7 @@ pub mod shell;
 use anyhow::Result;
 use connect::Connection;
 use serde_json::Value;
+use std::collections::HashSet;
 use std::path::PathBuf;
 
 /// All of them. The first is the one meant where none is named (see `unnamed`).
@@ -43,6 +44,18 @@ pub trait Provider: Sync {
 
     /// The arguments with which it answers one prompt and ends.
     fn arguments<'a>(&self, task: &Task<'a>) -> Vec<&'a str>;
+
+    /// The id of a conversation that is about to begin, for a program that lets its caller choose it:
+    /// a subagent that is stopped before it says its own can then go on. None for one that does not.
+    fn new_conversation(&self) -> Option<String> {
+        None
+    }
+
+    /// What the transcript of `conversation` says it used, the messages `not` left out, and which
+    /// messages it has; for a subagent that ends without saying. None where that cannot be read.
+    fn spent(&self, _conversation: &str, _not: &HashSet<String>) -> Option<(Used, HashSet<String>)> {
+        None
+    }
 
     /// What it printed until its end says.
     fn told(&self, said: &[u8]) -> Told;
@@ -143,6 +156,8 @@ pub struct Task<'a> {
     pub also: &'a str,
     /// The one it goes on with, if any.
     pub conversation: Option<&'a str>,
+    /// Without such a one: the id that the new one gets, from `new_conversation`.
+    pub new: Option<&'a str>,
 }
 
 /// How a subagent of `dwa run` ended, as its program says.
@@ -378,9 +393,10 @@ mod tests {
 
     #[test]
     fn both_are_asked_alike() {
-        let of = |name: &str, conversation: Option<&str>| named(name).unwrap().arguments(&Task { prompt: "P", model: "m", also: "/x", conversation }).join(" ");
-        assert_eq!(of("claude", Some("c1")), "-p P --model m --permission-mode auto --output-format json --add-dir /x --resume c1");
-        assert_eq!(of("agy", None), "-p P --model m --mode auto --output-format json --add-dir /x");
+        let of = |name: &str, conversation: Option<&str>, new: Option<&str>| named(name).unwrap().arguments(&Task { prompt: "P", model: "m", also: "/x", conversation, new }).join(" ");
+        assert_eq!(of("claude", Some("c1"), None), "-p P --model m --permission-mode auto --output-format json --add-dir /x --resume c1");
+        assert_eq!(of("claude", None, Some("u1")), "-p P --model m --permission-mode auto --output-format json --add-dir /x --session-id u1");
+        assert_eq!(of("agy", None, None), "-p P --model m --mode auto --output-format json --add-dir /x");
     }
 
     #[test]

@@ -40,7 +40,20 @@ impl Provider for Claude {
     fn arguments<'a>(&self, task: &Task<'a>) -> Vec<&'a str> {
         let mut args = vec!["-p", task.prompt, "--model", task.model, "--permission-mode", "auto", "--output-format", "json", "--add-dir", task.also];
         args.extend(task.conversation.iter().flat_map(|c| ["--resume", c]));
+        // Not with `--resume`, which it takes only for a copy of the conversation.
+        args.extend(task.new.iter().filter(|_| task.conversation.is_none()).flat_map(|c| ["--session-id", c]));
         args
+    }
+
+    fn new_conversation(&self) -> Option<String> {
+        Some(uuid())
+    }
+
+    /// `projects/<folder>/<id>.jsonl`, one of its undocumented files.
+    fn spent(&self, conversation: &str, not: &HashSet<String>) -> Option<(Used, HashSet<String>)> {
+        let name = format!("{conversation}.jsonl");
+        let mut projects = std::fs::read_dir(folder()?.join("projects")).ok()?.flatten().map(|p| p.path().join(&name));
+        used(&projects.find(|t| t.is_file())?, not).ok()
     }
 
     fn told(&self, said: &[u8]) -> Told {
@@ -188,6 +201,14 @@ impl Provider for Claude {
     }
 }
 
+/// A random UUID (version 4).
+fn uuid() -> String {
+    let random = || std::hash::BuildHasher::hash_one(&std::collections::hash_map::RandomState::new(), 0u8);
+    let n = (u128::from(random()) << 64 | u128::from(random())) & !(0xf << 76) & !(0x3 << 62) | 0x4 << 76 | 0x2 << 62;
+    let h = format!("{n:032x}");
+    format!("{}-{}-{}-{}-{}", &h[..8], &h[8..12], &h[12..16], &h[16..20], &h[20..])
+}
+
 /// Where its result has the answer, the conversation and what was denied.
 const RESULT: [&str; 3] = ["result", "session_id", "permission_denials"];
 
@@ -292,6 +313,14 @@ fn old_plugin(dir: &Path) -> Result<Option<String>> {
 mod tests {
     use super::*;
     use crate::continued;
+
+    #[test]
+    fn a_new_conversation_has_a_uuid_of_its_own() {
+        let id = uuid();
+        assert_eq!(id.split('-').map(str::len).collect::<Vec<_>>(), [8, 4, 4, 4, 12]);
+        assert!(id.as_bytes()[14] == b'4' && b"89ab".contains(&id.as_bytes()[19]), "{id}");
+        assert_ne!(id, uuid());
+    }
 
     #[test]
     fn the_tighter_window_counts() {

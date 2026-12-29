@@ -572,6 +572,10 @@ impl<S: Store> Service<S> {
         Ok(self.router().begin(id, by)?)
     }
 
+    pub fn talks(&self, start: &str, conversation: &str) -> Result<()> {
+        Ok(self.router().talks(start, conversation)?)
+    }
+
     pub fn over(&self, start: &str, end: Ending) -> Result<()> {
         Ok(self.router().over(start, end)?)
     }
