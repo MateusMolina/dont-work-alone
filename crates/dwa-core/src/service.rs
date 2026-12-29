@@ -35,7 +35,8 @@ pub mod keys {
             AWAY => Some("5"),
             DAY_START => Some("4"),
             TARGET => Some("8"),
-            GIT | ROUTE => Some("on"),
+            GIT => Some("on"),
+            ROUTE => Some("off"),
             _ => Some(dwa_provider::named(resume_kind(key)?)?.resume()),
         }
     }
@@ -305,7 +306,12 @@ impl<S: Store> Service<S> {
 
     /// Whether a subagent that `dwa run` does not start is refused.
     pub fn routes(&self) -> Result<bool> {
-        Ok(self.store.setting(keys::ROUTE)?.as_deref() != Some("off"))
+        Ok(self.routing_chosen()? == Some(true))
+    }
+
+    /// The same as the person chose it, if they did.
+    pub fn routing_chosen(&self) -> Result<Option<bool>> {
+        Ok(self.store.setting(keys::ROUTE)?.map(|v| v == "on"))
     }
 
     /// The seconds without input after which the person is away.

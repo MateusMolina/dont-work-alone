@@ -116,7 +116,10 @@ dwa status --json      # clock, break, day and agents, for status lines and scri
 
 ## Giving work away
 
-An agent that gives a task to another asks dwa who does it:
+This part is off until you turn it on: `dwa setup` asks, and `dwa config set route on` or `off` changes it at any
+time, for all machines that sync. While it is off no subagent is refused, and the sidebar still counts them.
+
+With it on, an agent that gives a task to another asks dwa who does it:
 
 ```sh
 dwa route settled --kind fix       # who does it, on which model, how to start it, what to tell it
@@ -145,8 +148,6 @@ dwa runs                           # per kind of task and tier: runs, agents, to
   and the agent is told what to run. If it says why no route fits (`no route: <why>` in the description of the
   tool, or `dwa run claude:<model> brief.md --no-route "<why>"`), its program asks you, each time. This stops
   habit and mistakes, not an agent that means to get around it.
-- `dwa config set route off` turns all of this off, at once and on every machine that syncs: no subagent is refused,
-  and the sidebar still counts them. `dwa config set route on` turns it on again.
 - An agent for you to talk to (`claude`, `agy -i`) needs no route. `dwa route person` tells an agent how to open
   one in a window, for work that needs what you think as it goes.
 

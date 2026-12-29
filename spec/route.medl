@@ -21,6 +21,11 @@ Claude and agy are treated alike: each rule holds for both.
 ## Rules
 ::rules
 
+[:rule::switch]
+    Routing is a part of dwa that is off until the person turns it on: `dwa setup` asks, once, and `dwa config set route on` or `off` changes it at any time. While it is off nothing is refused and no @dwa/agent is told of it; the @dwa/sidebar still counts the @subagent[:pl], and each is recorded, without an @def::outcome. `dwa route` and `dwa run` work for whoever calls them. A change holds at once, also for agents that are open, and goes to every machine that syncs.
+    [:case] You install dwa and press Enter when `dwa setup` asks about routing: it stays off, and is not asked again. Claude starts subagents with its own tool, `+2 subagents` shows, and nobody is asked.
+    [:case] You turn it on in the middle of the day: the next subagent that an open claude starts with its own tool is refused.
+
 [:rule::route]
     An @dwa/agent that wants to give work away asks for a @def::route with `dwa route`. What is small, or carries what the person means, dwa tells it to do itself. For the rest the kind of the work, what similar @def::run[:pl] came to, and what is left of each quota give the model. For work that changes files it says to give the @subagent a git worktree of its own, so that the person can go on in theirs. After ten in a row that were `ok` the next is a model cheaper, after a bad one it goes back.
     [:case] An agent wants a typo fixed in a file that it has open: dwa tells it to do that itself.
@@ -40,14 +45,10 @@ Claude and agy are treated alike: each rule holds for both.
     [:case] You run `dwa tell` on a run that has ended, crashed, or is not known, or as the last result closes it: it fails and names `dwa route warm --kind <kind> --run <id>`.
 
 [:rule::ask]
-    A @subagent started in any other way is refused, and its @dwa/agent is told to ask for a @def::route. If it says why none fits, its program asks the person, who sees the reason. A yes holds for that one start, also when the person chose not to be asked again. Where nobody can answer, it stays refused.
+    With routing on, a @subagent started in any other way is refused, and its @dwa/agent is told to ask for a @def::route. If it says why none fits, its program asks the person, who sees the reason. A yes holds for that one start, also when the person chose not to be asked again. Where nobody can answer, it stays refused.
     [:case] A claude starts a subagent with its own tool, and gives no reason: it is refused and told to ask for a route. You are not asked.
     [:case] It tries again with the reason "it needs a browser". You say yes, and it starts a second one in the same way: you are asked again.
     [:case] A subagent, itself without a terminal, wants to start another without a route, and gives a reason: it is refused, for nobody can answer there.
-
-[:rule::switch]
-    Routing is a part that the person can turn off: `dwa config set route off`, and `on` again. While it is off nothing is refused and no @dwa/agent is told of it; the @dwa/sidebar still counts the @subagent[:pl], and each is recorded, without a @def::outcome. `dwa route` and `dwa run` work for whoever calls them. It holds at once, also for agents that are open, and goes to every machine that syncs.
-    [:case] You turn it off and ask claude for a large change with `/batch`: its subagents start with its own tool, and nobody is asked. You turn it on again, and the next one is refused.
 
 [:rule::denied]
     A @subagent that needs a permission does not get it. What was denied is told to the @dwa/agent that gave the work, with the result.

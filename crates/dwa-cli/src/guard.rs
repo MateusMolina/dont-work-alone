@@ -1,5 +1,5 @@
 //! What the hooks of agents do about subagents: one that `dwa run` does not start is
-//! refused, unless the person lets it through or has turned that off (::ask, ::switch), and then it is counted and recorded.
+//! refused where the person turned routing on, unless they let it through (::switch, ::ask), and then it is counted and recorded.
 
 use crate::{programs, route, subagent};
 use anyhow::Result;
@@ -9,7 +9,7 @@ use serde_json::Value;
 /// What `p` is to say to a tool call, if anything.
 pub fn check(p: &dyn Provider, input: &Value) -> Option<Verdict> {
     // The state is opened only for the few calls that there is something to say to.
-    dwa_route::guard::check(p, input, subagent::inside(), &route::needs_no_route).filter(|_| programs::open().and_then(|svc| Ok(svc.routes()?)).unwrap_or(true))
+    dwa_route::guard::check(p, input, subagent::inside(), &route::needs_no_route).filter(|_| programs::open().and_then(|svc| Ok(svc.routes()?)).unwrap_or(false))
 }
 
 /// `p` started the subagent `id` itself, in the session `session`, or that ended.
