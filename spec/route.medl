@@ -45,6 +45,10 @@ Claude and agy are treated alike: each rule holds for both.
     [:case] It tries again with the reason "it needs a browser". You say yes, and it starts a second one in the same way: you are asked again.
     [:case] A subagent, itself without a terminal, wants to start another without a route, and gives a reason: it is refused, for nobody can answer there.
 
+[:rule::switch]
+    Routing is a part that the person can turn off: `dwa config set route off`, and `on` again. While it is off nothing is refused and no @dwa/agent is told of it; the @dwa/sidebar still counts the @subagent[:pl], and each is recorded, without a @def::outcome. `dwa route` and `dwa run` work for whoever calls them. It holds at once, also for agents that are open, and goes to every machine that syncs.
+    [:case] You turn it off and ask claude for a large change with `/batch`: its subagents start with its own tool, and nobody is asked. You turn it on again, and the next one is refused.
+
 [:rule::denied]
     A @subagent that needs a permission does not get it. What was denied is told to the @dwa/agent that gave the work, with the result.
     [:case] A subagent wants to push a branch, which needs your permission: it does not push. The agent that gave the work hears so, and can ask you.

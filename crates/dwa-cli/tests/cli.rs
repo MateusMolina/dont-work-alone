@@ -853,6 +853,24 @@ fn rule_ask_without_a_route_only_the_person_lets_a_subagent_start() {
 }
 
 #[test]
+fn rule_switch_turned_off_nothing_is_refused_and_all_is_counted() {
+    let m = Machine::new("switch");
+    m.hook("SessionStart", json!({"session_id": "a", "source": "startup"})).silent();
+    m.hook("UserPromptSubmit", json!({"session_id": "a"})).silent();
+    let starts = [("Agent", "Do it"), ("Agent", "no route: x"), ("Bash", "claude -p hi"), ("Bash", "dwa run claude:opus b.md --no-route x")];
+    let refused = |env: &[(&str, &str)]| [false, true].iter().map(|agy| starts.iter().filter(|(tool, text)| m.asks(*agy, tool, text, env, "default").is_some()).count()).sum::<usize>();
+    assert_eq!(refused(&[]), 8);
+    m.dwa(&["config", "set", "route", "off"]).has(&["route = off"]);
+    assert_eq!((refused(&[]), refused(&[("DWA_RUN", "r")])), (0, 0));
+    m.hook("SubagentStart", json!({"session_id": "a", "agent_id": "s1", "agent_type": "general-purpose"})).silent();
+    assert_eq!(m.json(&["runs", "--json"]).as_array().unwrap().len(), 1);
+    m.route(&["settled", "--kind", "fix"]).has(&["dwa run "]);
+    m.dwa(&["config", "set", "route", "maybe"]).fails();
+    m.dwa(&["config", "set", "route", "on"]);
+    assert_eq!(refused(&[]), 8);
+}
+
+#[test]
 fn rule_ask_one_that_stands_in_for_a_tool_needs_none() {
     let m = Machine::new("free");
     let input = |kind: &str| json!({"session_id": "a", "tool_name": "Agent", "tool_input": {"description": "x", "subagent_type": kind}});
