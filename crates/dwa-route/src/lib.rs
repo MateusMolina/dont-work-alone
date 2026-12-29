@@ -4,11 +4,11 @@ pub mod guard;
 pub mod models;
 pub mod quota;
 pub mod route;
-pub mod shell;
 
 pub use route::{
-    answer_and_kind, meanings, pick, tier, Ending, Process, Routed, Router, RunView, Runner, AGENT, AGY, ANSWERS, KINDS, LOST, OUTCOMES, TIERS, UNKNOWN, UNROUTED,
+    answer_and_kind, meanings, pick, tier, Process, Routed, Router, RunView, Runner, ANSWERS, KINDS, LOST, OUTCOMES, TIERS, UNKNOWN, UNROUTED,
 };
+pub use dwa_provider::Ending;
 use thiserror::Error;
 
 /// Unix timestamp in seconds.
@@ -54,7 +54,7 @@ pub struct Run {
     pub tier: String,
     /// The model it was routed to, as the models file names it.
     pub model: Option<String>,
-    /// The program that runs it (`route::AGENT`, `route::AGY`).
+    /// The program that runs it, by the name of its provider.
     pub runner: String,
     /// The quota it draws on.
     pub pool: Option<String>,

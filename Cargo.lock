@@ -374,6 +374,7 @@ dependencies = [
  "clap",
  "directories",
  "dwa-core",
+ "dwa-provider",
  "dwa-route",
  "dwa-store",
  "dwa-sync",
@@ -393,6 +394,7 @@ name = "dwa-core"
 version = "0.2.6"
 dependencies = [
  "chrono",
+ "dwa-provider",
  "dwa-route",
  "serde",
  "serde_json",
@@ -400,10 +402,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "dwa-provider"
+version = "0.2.6"
+dependencies = [
+ "anyhow",
+ "directories",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "dwa-route"
 version = "0.2.6"
 dependencies = [
  "anyhow",
+ "dwa-provider",
  "serde_json",
  "thiserror 1.0.69",
  "toml",

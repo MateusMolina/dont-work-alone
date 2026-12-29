@@ -25,8 +25,6 @@ pub mod keys {
     /// Whether the sidebar shows what git says of each window: `on` or `off`.
     pub const GIT: &str = "show-git";
     pub const USER: &[&str] = &[CIRCLE, BREAK, AWAY, DAY_START, GIT];
-    pub const CLAUDE: &str = "claude";
-    pub const AGY: &str = "agy";
 
     pub fn default_of(key: &str) -> Option<&'static str> {
         match key {
@@ -36,9 +34,7 @@ pub mod keys {
             DAY_START => Some("4"),
             TARGET => Some("8"),
             GIT => Some("on"),
-            "agent.claude.resume" => Some("claude --resume {id}"),
-            "agent.agy.resume" => Some("agy --conversation {id}"),
-            _ => None,
+            _ => Some(dwa_provider::named(resume_kind(key)?)?.resume()),
         }
     }
 

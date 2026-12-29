@@ -1,8 +1,9 @@
 //! The models file (`models.toml`): which runners make a tier, and which types need no route.
 
-use crate::quota::{ask, Answer, POOLS, WAITS};
-use crate::route::{self, Runner, AGENT, AGY};
+use crate::quota::pools;
+use crate::route::{self, Runner};
 use anyhow::{bail, Context, Result};
+use dwa_provider::Provider;
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -43,14 +44,14 @@ pub fn parse(text: &str) -> Result<Models> {
         let list = t.get(tier).and_then(|v| v.as_array()).with_context(|| format!("the tier `{tier}` has no list of runners"))?;
         let one = |v: &toml::Value| {
             let get = |k: &str| v.get(k).and_then(|v| v.as_str()).map(str::to_string).with_context(|| format!("a runner of `{tier}` has no `{k}`"));
-            // A models file from before `dwa run` has "agent" for claude.
-            let program = Some(get("runner")?).filter(|p| p != "agent").unwrap_or_else(|| AGENT.into());
+            // A models file from before `dwa run` has "agent" for the only one there was.
+            let program = Some(get("runner")?).filter(|p| p != "agent").unwrap_or_else(|| dwa_provider::unnamed().name().into());
             let r = Runner { program, model: get("model")?, pool: get("pool")? };
-            if ![AGENT, AGY].contains(&r.program.as_str()) {
-                bail!("the runner of {} is \"{AGENT}\" or \"{AGY}\", not \"{}\"", r.model, r.program);
+            if dwa_provider::named(&r.program).is_none() {
+                bail!("the runner of {} is {}, not \"{}\"", r.model, dwa_provider::choice("\"{}\""), r.program);
             }
-            if !POOLS.contains(&r.pool.as_str()) {
-                bail!("the pool of {} is one of {}, not \"{}\"", r.model, POOLS.join(", "), r.pool);
+            if !pools().any(|p| p == r.pool) {
+                bail!("the pool of {} is one of {}, not \"{}\"", r.model, pools().collect::<Vec<_>>().join(", "), r.pool);
             }
             Ok(r)
         };
@@ -60,7 +61,7 @@ pub fn parse(text: &str) -> Result<Models> {
     Ok(Models { tiers: [runners(low)?, runners(middle)?, runners(high)?], unrouted: texts("unrouted")?, free_types: texts("free-types")? })
 }
 
-/// Whether a subagent of Claude Code of this type only stands in for a tool. A models file that
+/// Whether a subagent of this type only stands in for a tool. A models file that
 /// cannot be read lets none through that the one dwa comes with does not.
 pub fn needs_no_route(file: Option<&Path>, kind: &str) -> bool {
     file.and_then(|f| load(f).ok())
@@ -68,23 +69,22 @@ pub fn needs_no_route(file: Option<&Path>, kind: &str) -> bool {
         .is_some_and(|m| m.free_types.iter().any(|t| t == kind))
 }
 
-/// A model without its reasoning effort, which `agy` offers each with.
-fn family(model: &str) -> &str {
-    ["-low", "-medium", "-high", "-xhigh"].iter().find_map(|e| model.strip_suffix(e)).unwrap_or(model)
+/// In what the models file differs from what the programs offer, so that the person can bring it up
+/// to date; nothing of one that does not say.
+pub fn outdated(m: &Models) -> Vec<String> {
+    dwa_provider::ALL.into_iter().flat_map(|p| p.offers().map(|o| differs(m, p, &o)).unwrap_or_default()).collect()
 }
 
-/// In what the models file differs from what `agy` offers, so that the person can bring it up to
-/// date; nothing when `agy` does not say.
-pub fn outdated(m: &Models) -> Vec<String> {
-    let Answer::Said(out) = ask(AGY, &["models"], WAITS) else { return Vec::new() };
-    let offered: BTreeSet<&str> = out.lines().filter_map(|l| l.split_once('\t')).map(|(m, _)| family(m.trim())).filter(|m| !m.is_empty() && !m.contains(' ')).collect();
+/// `outdated`, of `p`, which offers `models`.
+fn differs(m: &Models, p: &dyn Provider, models: &[String]) -> Vec<String> {
+    let offered: BTreeSet<&str> = models.iter().map(|m| p.family(m)).collect();
     if offered.is_empty() {
         return Vec::new();
     }
-    let routed = m.tiers.iter().flatten().filter(|r| r.program == AGY).map(|r| r.model.as_str());
-    let named: BTreeSet<&str> = routed.chain(m.unrouted.iter().map(String::as_str)).map(family).collect();
-    let new = offered.difference(&named).map(|m| format!("agy offers {m}, which it does not name"));
-    new.chain(named.difference(&offered).map(|m| format!("agy no longer offers {m}"))).collect()
+    let routed = m.tiers.iter().flatten().filter(|r| r.program == p.name()).map(|r| r.model.as_str());
+    let named: BTreeSet<&str> = routed.chain(m.unrouted.iter().map(String::as_str)).map(|m| p.family(m)).collect();
+    let new = offered.difference(&named).map(|m| format!("{} offers {m}, which it does not name", p.name()));
+    new.chain(named.difference(&offered).map(|m| format!("{} no longer offers {m}", p.name()))).collect()
 }
 
 #[cfg(test)]
@@ -96,7 +96,7 @@ mod tests {
         let m = parse(DEFAULT_MODELS).unwrap();
         assert_eq!(m.tiers.each_ref().map(Vec::len), [2, 3, 3]);
         for (tier, runners) in route::TIERS.iter().zip(&m.tiers) {
-            assert_eq!((runners[0].program.as_str(), runners[0].model.as_str()), (AGENT, *tier));
+            assert_eq!((runners[0].program.as_str(), runners[0].model.as_str()), ("claude", *tier));
         }
         assert!(m.unrouted.len() == 5 && m.free_types.contains(&"web-fetch".to_string()));
         for bad in ["opus = 1", "haiku = []\nsonnet = []", &DEFAULT_MODELS.replace("\"agy\"", "\"x\""), &DEFAULT_MODELS.replace("agy-gemini", "x")] {

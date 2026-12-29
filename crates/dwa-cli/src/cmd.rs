@@ -5,6 +5,7 @@ use anyhow::{anyhow, bail, Result};
 use clap::Subcommand;
 use dwa_core::model::{Agent, AgentState};
 use dwa_core::service::{keys, Report};
+use dwa_provider::ALL;
 
 #[derive(Subcommand)]
 pub enum ConfigCmd {
@@ -67,13 +68,13 @@ fn print_json(v: &serde_json::Value) {
     println!("{v}");
 }
 
-/// The agent that runs this command, as Claude Code names it, or when dwa does not know that one,
+/// The agent that runs this command, as its program names it, or when dwa does not know that one,
 /// as the mark of its pane does; within a run, the one that gave that away.
 pub fn own_agent(svc: &Svc) -> Result<Option<String>> {
     if let Some(top) = subagent::top(svc) {
         return Ok(Some(top));
     }
-    let named = mux::env_nonempty("CLAUDE_CODE_SESSION_ID");
+    let named = ALL.iter().find_map(|p| p.own_session());
     if let Some(id) = &named {
         if svc.agent(id)?.is_some() {
             return Ok(named);
@@ -82,9 +83,9 @@ pub fn own_agent(svc: &Svc) -> Result<Option<String>> {
     match mux::current_mark() {
         Some(id) if svc.agent(&id)?.is_some() => Ok(Some(id)),
         _ if named.is_some() => Ok(named),
-        // agy outside tmux has neither.
-        _ => match programs::above(keys::AGY) {
-            Some(agy) => Ok(svc.programs()?.into_iter().rfind(|p| p.pid == agy.pid).map(|p| p.agent)),
+        // Outside tmux one may have neither: its process is recorded where it does not say that it ends.
+        _ => match ALL.iter().filter(|p| p.ends_unsaid()).find_map(|p| programs::above(p.name())) {
+            Some(own) => Ok(svc.programs()?.into_iter().rfind(|p| p.pid == own.pid).map(|p| p.agent)),
             None => Ok(None),
         },
     }
@@ -100,7 +101,10 @@ pub fn go(svc: &Svc, id: &str) -> Result<Agent> {
                 mux::mark_pane(&win.pane_target(), &agent.id, false)?;
                 win
             }
-            Some(running::Place::Background(pid)) => bail!("this agent still runs in the background (process {pid}): `claude agents` shows it"),
+            Some(running::Place::Background(pid, by)) => {
+                let shown = by.shows_background().map_or(String::new(), |c| format!(": `{c}` shows it"));
+                bail!("this agent still runs in the background (process {pid}){shown}")
+            }
             Some(running::Place::Elsewhere(pid)) => {
                 bail!("this agent still runs outside tmux (process {pid}): go to its terminal, or close it there first")
             }
@@ -188,7 +192,7 @@ pub fn run(svc: &Svc, cmd: Cmd) -> Result<()> {
                 for k in keys::USER {
                     println!("{k} = {} (default {})", svc.setting(k)?, keys::default_of(k).unwrap_or("-"));
                 }
-                for k in [keys::CLAUDE, keys::AGY].map(keys::resume_key) {
+                for k in ALL.map(|p| keys::resume_key(p.name())) {
                     println!("{k} = {} (default {})", svc.setting(&k)?, keys::default_of(&k).unwrap_or("-"));
                 }
             }

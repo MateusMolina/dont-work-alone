@@ -13,7 +13,7 @@ fn models_file() -> Result<PathBuf> {
     Ok(paths::config_file()?.with_file_name("models.toml"))
 }
 
-/// Whether a subagent of Claude Code of this type only stands in for a tool. A models file that
+/// Whether a subagent of this type only stands in for a tool. A models file that
 /// cannot be read lets none through that the one dwa comes with does not.
 pub fn needs_no_route(kind: &str) -> bool {
     models::needs_no_route(models_file().ok().as_deref(), kind)
