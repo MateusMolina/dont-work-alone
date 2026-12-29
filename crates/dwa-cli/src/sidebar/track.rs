@@ -117,6 +117,9 @@ pub fn run() {
     let (renewed, server) = (tmux::renewed(), tmux::server());
     let mut gone = 0;
     let mut tracker = None;
+    // Whether the next quit still has to send what is left; unknown while it was never seen on.
+    // Kept here, as the tracker is dropped when a turn fails.
+    let mut owed = None;
     // Whether another tmux server is in the place of this one.
     let mut another = false;
     while gone < 3 && !another {
@@ -134,9 +137,13 @@ pub fn run() {
                 if tracker.is_none() {
                     tracker = Tracker::open().ok();
                 }
+                let off = tmux::off();
+                if !off {
+                    owed = Some(true);
+                }
                 if let Some(t) = &mut tracker {
                     // Whatever failed, the next turn begins with the state as it is.
-                    if (if tmux::off() { t.rest(&s) } else { t.turn(s) }).is_err() {
+                    if (if off { t.rest(&s, &mut owed) } else { t.turn(s) }).is_err() {
                         tracker = None;
                     }
                 }
@@ -223,14 +230,21 @@ impl Tracker {
     }
 
     /// While dwa is off here nothing counts (::quit), but the agents still end with tmux.
-    fn rest(&mut self, s: &Snapshot) -> Result<()> {
+    /// What is left is sent once for each time it is quit: `owed` says whether that is still to do,
+    /// and where it cannot, a screen of `q` that waits for it does.
+    fn rest(&mut self, s: &Snapshot, owed: &mut Option<bool>) -> Result<()> {
         self.marks = marks(s);
         (self.away, self.keys) = (Watch::default(), Keys::default());
-        if let Some(sync) = self.sync.take() {
+        if self.sync.is_some() || self.svc.status()?.running.is_some_and(|r| r.machine == self.machine) {
             self.stop()?;
-            std::thread::spawn(move || sync.finish());
-        } else if self.svc.status()?.running.is_some_and(|r| r.machine == self.machine) {
-            self.stop()?;
+        }
+        if owed.unwrap_or_else(crate::sync::awaited) {
+            let (sync, loc) = (self.sync.take(), paths::location()?);
+            std::thread::spawn(move || match sync {
+                Some(sync) => sync.finish(),
+                None => crate::sync::last(&loc),
+            });
+            *owed = Some(false);
         }
         Ok(())
     }

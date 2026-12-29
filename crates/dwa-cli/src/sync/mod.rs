@@ -168,6 +168,18 @@ pub fn hold() -> Option<lock::Lock> {
     (0..10).find_map(|_| lock::try_exclusive(&hold_file(&loc)).or_else(|| { std::thread::sleep(Duration::from_millis(5)); None }))
 }
 
+/// Whether a screen of `q` is open, which holds syncs back and waits for the last one.
+pub fn awaited() -> bool {
+    paths::location().ok().filter(enabled).is_some_and(|loc| lock::try_exclusive(&hold_file(&loc)).is_none())
+}
+
+/// The last sync, where no `Live` is there to make it.
+pub fn last(loc: &Location) {
+    if enabled(loc) {
+        let _ = newer(syncer(loc).last_sync());
+    }
+}
+
 /// Syncs in a thread of its own until it is dropped, so that nothing waits for it.
 /// What counts (`sidebar::track`) has it.
 pub struct Live {

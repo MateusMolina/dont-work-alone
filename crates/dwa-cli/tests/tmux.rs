@@ -303,6 +303,35 @@ fn rule_sync_once_when_quitting() {
     assert_eq!(commits(), sent + 1);
 }
 
+/// Every turn fails here, on an agent that cannot be read, and drops what counts with its sync.
+#[test]
+fn rule_sync_when_quitting_after_a_turn_that_failed() {
+    let Some(s) = Server::new("failed") else { return };
+    let remote = s.root.join("remote.git");
+    let remote = remote.to_str().unwrap();
+    assert!(s.command("git").args(["init", "-q", "--bare", "-b", "main", remote]).status().unwrap().success());
+    assert!(s.dwa(&["sync", "init", remote]).status.success());
+    let seen = || std::fs::read_to_string(s.root.join("home/.sync/.git/dwa-seen")).unwrap_or_default();
+    let screen = || s.run(&s.outer(), &["capture-pane", "-p"]);
+    s.start();
+    s.attach();
+    s.until("the sidebar", || s.sidebar().len() == 1);
+    for state in ["done", "closed"] {
+        assert!(s.dwa(&["agent", state, "--id", "b", "--open"]).status.success());
+    }
+    let db = rusqlite::Connection::open(s.root.join("home/dwa.db")).unwrap();
+    assert_eq!(db.execute("UPDATE agent SET since = 'x' WHERE id = 'b'", []).unwrap(), 1);
+    let pane = s.tmux(&["list-panes", "-a", "-F", "#{@dwa-sidebar-pane} #{pane_id}"]);
+    let pane = pane.lines().find_map(|l| l.strip_prefix(' ')).expect("a pane").to_string();
+    s.tmux(&["set-option", "-p", "-t", &pane, "@dwa-agent-session", "b"]);
+    // Until a turn failed, and what it dropped has sent its own.
+    std::thread::sleep(Duration::from_secs(4));
+    let before = seen();
+    s.quit();
+    s.until("the last one, and the screen closes by itself", || seen() != before && s.sidebar().is_empty() && !screen().contains("dwa is off"));
+    assert!(seen().contains("last") && seen().contains("well"), "{}", seen());
+}
+
 #[test]
 fn rule_quit_five_minutes_more_and_who_waits() {
     let Some(s) = Server::new("asks") else { return };
