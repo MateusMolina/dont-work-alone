@@ -203,6 +203,10 @@ impl Provider for Claude {
         Ok(vec![folder])
     }
 
+    fn talks(&self) -> &'static str {
+        "claude"
+    }
+
     fn resume(&self) -> &'static str {
         "claude --resume {id}"
     }

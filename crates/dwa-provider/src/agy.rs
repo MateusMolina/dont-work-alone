@@ -202,6 +202,10 @@ impl Provider for Agy {
         Ok(from)
     }
 
+    fn talks(&self) -> &'static str {
+        "agy -i"
+    }
+
     fn resume(&self) -> &'static str {
         "agy --conversation {id}"
     }

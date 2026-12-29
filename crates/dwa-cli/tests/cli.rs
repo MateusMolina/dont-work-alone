@@ -868,6 +868,10 @@ fn rule_person_an_agent_to_talk_to_needs_no_route() {
             assert_eq!(m.asks(agy, "Bash", c, &[], "default"), None, "{c}");
         }
     }
+    // The first of the answers, so that it is not taken for work of a subagent; it has no kind, and asks no quota.
+    let answers = m.route(&[]).fails().err;
+    assert!(answers.lines().nth(1).is_some_and(|l| l.trim().starts_with("person")), "{answers}");
+    m.route(&["person"]).has(&["tmux new-window", "claude", "agy -i", "tell the person the window"]).lacks(&["dwa run", "left:"]);
     assert_eq!(m.json(&["runs", "--json"]), json!([]));
 }
 
