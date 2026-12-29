@@ -123,7 +123,7 @@ pub fn glyphs(text: &str) -> Vec<String> {
 fn draw(f: &mut Frame, st: &Status, heard: bool, failed: &str) {
     let Some(b) = &st.rest else { return };
     let over = b.overdue();
-    let color = if over { Color::Yellow } else { Color::Green };
+    let color = if over { view::YELLOW } else { view::GREEN };
     let bold = Style::new().fg(color).add_modifier(Modifier::BOLD);
     let dim = Style::new().fg(Color::DarkGray);
     let mut lines = vec![Line::styled(if over && b.meant > 0 { "The break is over" } else { "Break" }, bold), Line::raw("")];
@@ -133,7 +133,7 @@ fn draw(f: &mut Frame, st: &Status, heard: bool, failed: &str) {
     lines.extend([Line::raw(""), Line::styled(under, dim), Line::raw(""), Line::from(view::day_circles(st, Style::new())), Line::raw("")]);
     let keys = if over { "any key  go on" } else { "+ -  5 min more, less   ·   Space  go on   ·   Esc  hide this" };
     lines.push(Line::styled(if heard { keys } else { TYPING }, dim));
-    lines.push(Line::styled(failed.to_string(), Style::new().fg(Color::Red)));
+    lines.push(Line::styled(failed.to_string(), Style::new().fg(view::RED)));
     let area = f.area();
     let height = (lines.len() as u16).min(area.height);
     let at = Rect { y: area.y + (area.height - height) / 2, height, ..area };

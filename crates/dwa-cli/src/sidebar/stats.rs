@@ -1,14 +1,14 @@
 //! The stats: a popup of tmux with the time in each repository and what came of the runs, over
 //! the last days, weeks or months (::stats).
 
-use super::view::{cut, hours, DIM};
+use super::view::{self, cut, hours, DIM};
 use super::{splash, tmux};
 use crate::{programs, Svc};
 use anyhow::Result;
 use dwa_core::stats::{Every, Stats, Tally};
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEventKind};
 use ratatui::layout::{Constraint, Layout};
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use ratatui::Frame;
@@ -146,9 +146,9 @@ fn tally(t: &Tally) -> Vec<Span<'static>> {
     let n = |n: usize, style: Style| if n == 0 { Span::styled("·", DIM) } else { Span::styled(n.to_string(), style) };
     vec![
         n(t.runs, Style::new()),
-        n(t.ok, Style::new().fg(Color::Green)),
-        n(t.fixed, Style::new().fg(Color::Yellow)),
-        n(t.redone, Style::new().fg(Color::Red)),
+        n(t.ok, Style::new().fg(view::GREEN)),
+        n(t.fixed, Style::new().fg(view::YELLOW)),
+        n(t.redone, Style::new().fg(view::RED)),
         n(t.unjudged(), DIM),
         Span::raw(tokens(t.tokens)),
     ]

@@ -17,13 +17,24 @@ use ratatui::Frame;
 use std::collections::{BTreeSet, HashMap};
 
 pub const DIM: Style = Style::new().fg(Color::DarkGray);
-const FOCUS: Color = Color::Cyan;
-const SELECTED: Color = Color::Indexed(236);
-const WARN: Style = Style::new().fg(Color::Black).bg(Color::Yellow).add_modifier(Modifier::BOLD);
-const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+/// The palette: of the 256 colours that every terminal has beside those of its theme.
+pub const YELLOW: Color = Color::Indexed(221);
+pub const RED: Color = Color::Indexed(204);
+pub const BLUE: Color = Color::Indexed(75);
+pub const GREEN: Color = Color::Indexed(79);
+pub const VIOLET: Color = Color::Indexed(141);
+pub const CYAN: Color = Color::Indexed(80);
+/// The blues of one that works, dark to light: neighbours, so that no step is a leap.
+const BLUES: [u8; 4] = [67, 68, 74, 75];
+/// The strip of a selected window without an agent.
+const NO_AGENT: Color = Color::Indexed(245);
+const FOCUS: Color = CYAN;
+const WARN: Style = Style::new().fg(Color::Black).bg(YELLOW).add_modifier(Modifier::BOLD);
+/// How many turns the light takes to come down the strip of one that works: about 3 seconds.
+const WAVE: usize = 32;
 
 const KEYS: [(&str, &str); 11] = [
-    ("↑ ↓", "move the bar"),
+    ("↑ ↓", "choose a window"),
     ("Enter", "go to that window"),
     ("x", "close it"),
     ("Space", "break, and go on"),
@@ -59,7 +70,7 @@ pub struct View<'a> {
     pub git: Option<HashMap<&'a str, &'a Checkout>>,
     /// What has the bar.
     pub here: Option<Key>,
-    /// Counts up while a spinner turns.
+    /// Counts up while an agent works.
     pub turn: usize,
     /// How the last sync went, when there is one.
     pub sync: Option<&'a Seen>,
@@ -71,10 +82,10 @@ pub struct View<'a> {
     pub prefix: &'a str,
 }
 
-/// What stands for a state; on a tile that of `working` turns.
+/// What stands for a state before the name of a window of tmux.
 pub fn state_icon(state: AgentState) -> &'static str {
     match state {
-        AgentState::Working => SPINNER[2],
+        AgentState::Working => "⠹",
         AgentState::Waiting => "?",
         AgentState::Done => "✓",
         AgentState::Closed => "○",
@@ -83,11 +94,33 @@ pub fn state_icon(state: AgentState) -> &'static str {
 
 fn icon_style(state: AgentState) -> Style {
     match state {
-        AgentState::Working => Style::new().fg(Color::Blue),
-        AgentState::Waiting => Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD),
-        AgentState::Done => Style::new().fg(Color::Green),
+        AgentState::Working => Style::new().fg(BLUE),
+        AgentState::Waiting => Style::new().fg(YELLOW).add_modifier(Modifier::BOLD),
+        AgentState::Done => Style::new().fg(GREEN),
         AgentState::Closed => DIM,
     }
+}
+
+/// The colour of what an agent does, for its strip and its number; none for a closed one.
+fn colour(state: AgentState) -> Option<Color> {
+    match state {
+        AgentState::Working => Some(BLUE),
+        AgentState::Waiting => Some(YELLOW),
+        AgentState::Done => Some(GREEN),
+        AgentState::Closed => None,
+    }
+}
+
+/// The colour of its strip on a line of its tile: down that of one that works runs a light.
+fn strip(v: &View, a: &Agent, line: usize) -> Option<Color> {
+    if a.state == AgentState::Working { Some(wave(v.turn, line)) } else { colour(a.state) }
+}
+
+/// The light at a line: it swells and fades there, and a little later on the line below.
+fn wave(turn: usize, line: usize) -> Color {
+    let at = (turn % WAVE) as f32 / WAVE as f32 - line as f32 * 0.17;
+    let light = (1.0 + (at * std::f32::consts::TAU).cos()) / 2.0;
+    Color::Indexed(BLUES[((light * BLUES.len() as f32) as usize).min(BLUES.len() - 1)])
 }
 
 /// A window of tmux.
@@ -181,7 +214,7 @@ pub fn sync_mark(s: &Seen) -> Span<'static> {
     let style = match s.went {
         Went::Well => DIM,
         Went::GoesOn => Style::new().add_modifier(Modifier::BOLD),
-        Went::Badly(_) => Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD),
+        Went::Badly(_) => Style::new().fg(YELLOW).add_modifier(Modifier::BOLD),
     };
     Span::styled("↕", style)
 }
@@ -191,7 +224,7 @@ pub fn sync_line(s: &Seen) -> Line<'static> {
     let (text, style) = match &s.went {
         Went::Well => (format!("synced {}", crate::sync::when(s.well_at).trim_start_matches("today ")), DIM),
         Went::GoesOn => ("syncing".into(), Style::new()),
-        Went::Badly(why) => (format!("not synced: {why}"), Style::new().fg(Color::Yellow)),
+        Went::Badly(why) => (format!("not synced: {why}"), Style::new().fg(YELLOW)),
     };
     Line::from(vec![sync_mark(s), Span::styled(format!(" {text}"), style)])
 }
@@ -203,25 +236,23 @@ fn draw_thin(f: &mut Frame, v: &View, st: &Status) {
     let width = area.width as usize;
     let (text, style) = match &st.rest {
         Some(r) if r.overdue() => (format!("+{}", ((r.length - r.meant) / 60).min(99)), WARN),
-        Some(r) => (format!("{}", r.length / 60), Style::new().fg(Color::Green).add_modifier(Modifier::BOLD)),
+        Some(r) => (format!("{}", r.length / 60), Style::new().fg(GREEN).add_modifier(Modifier::BOLD)),
         None => (format!("{}", st.total() % st.full / 60), if st.running.is_some() { Style::new().add_modifier(Modifier::BOLD) } else { DIM }),
     };
-    let mut lines = vec![Line::styled(text, style), Line::styled(format!("{}●", st.count()), if st.reached() { Style::new().fg(Color::Green) } else { Style::new() })];
+    let mut lines = vec![Line::styled(text, style), Line::styled(format!("{}●", st.count()), if st.reached() { Style::new().fg(GREEN) } else { Style::new() })];
     let tiles = rows(st, v.windows, v.elsewhere);
     let mut reach = 0;
     for (i, row) in tiles.iter().enumerate() {
         if i == 0 || tiles[i - 1].home() != row.home() {
             lines.push(Line::styled("─".repeat(width), DIM));
         }
-        let mut spans = vec![Span::styled(row.number().map(|n| n.to_string()).unwrap_or_default(), DIM)];
-        if let Row::Agent(a, _) = row {
-            let icon = if a.state == AgentState::Working { SPINNER[v.turn % SPINNER.len()] } else { state_icon(a.state) };
-            spans.push(Span::styled(icon, icon_style(a.state)));
-        }
-        let mut own = [Line::from(spans)];
+        let agent = if let Row::Agent(a, _) = row { Some(*a) } else { None };
+        let edge = agent.and_then(|a| strip(v, a, 0)).map_or(Span::raw(" "), |c| Span::styled("▌", Style::new().fg(c)));
+        let number = Span::styled(format!("{:<2}", row.number().map(|n| n.to_string()).unwrap_or_default()), number_style(agent.and_then(|a| colour(a.state))));
+        let mut own = vec![Line::from(vec![edge, number])];
         let has_bar = v.here.as_ref() == Some(&row.key());
         if has_bar {
-            bar(&mut own, width);
+            own = widened(own, |line| agent.and_then(|a| strip(v, a, line)));
         }
         lines.extend(own);
         if has_bar {
@@ -252,7 +283,7 @@ pub fn draw(f: &mut Frame, v: &View) {
         foot.push(Line::styled(" Enter gives · Esc drops", DIM));
     } else {
         if let Some((said, failed)) = v.said {
-            let style = if failed { Style::new().fg(Color::Red) } else { DIM };
+            let style = if failed { Style::new().fg(RED) } else { DIM };
             foot.extend(words(said, width.saturating_sub(2)).into_iter().take(8).map(|l| Line::styled(format!(" {l}"), style)));
         }
         let reach = if v.prefix.is_empty() { String::new() } else { format!(" · {} a comes here", v.prefix) };
@@ -284,8 +315,7 @@ pub fn draw(f: &mut Frame, v: &View) {
 }
 
 fn head(st: &Status, width: usize) -> Vec<Line<'static>> {
-    let mut lines = vec![clock(st)];
-    lines.extend(day(st, width));
+    let mut lines = day(st, width);
     // One only passed through is not counted.
     let homes: BTreeSet<&Home> = st.spent.iter().map(|s| &s.home).filter(|h| st.in_home(h) >= 60).collect();
     let n = homes.len();
@@ -296,55 +326,74 @@ fn head(st: &Status, width: usize) -> Vec<Line<'static>> {
 }
 
 /// The time in the circle, or that of the break.
-fn clock(st: &Status) -> Line<'static> {
-    let bold = |text: String, color: Color| Line::styled(text, Style::new().fg(color).add_modifier(Modifier::BOLD));
+fn clock(st: &Status) -> Vec<Span<'static>> {
+    let bold = |text: String, color: Color| vec![Span::styled(text, Style::new().fg(color).add_modifier(Modifier::BOLD))];
     match &st.rest {
-        Some(r) if r.overdue() => Line::from(vec![Span::raw("  "), Span::styled(format!(" break +{} ", fmt_clock(r.length - r.meant)), WARN)]),
-        Some(r) => bold(format!("   break {} / {}", fmt_clock(r.length), r.meant / 60), Color::Green),
+        Some(r) if r.overdue() => vec![Span::raw("  "), Span::styled(format!(" break +{} ", fmt_clock(r.length - r.meant)), WARN)],
+        Some(r) => bold(format!("   break {} / {}", fmt_clock(r.length), r.meant / 60), GREEN),
         None => {
             let text = format!("   {} / {}", fmt_clock(st.total() % st.full), st.full / 60);
             match st.running {
                 Some(_) => bold(text, Color::Reset),
-                None if st.total() == 0 => Line::raw(""),
-                None => Line::styled(format!("{text}  away"), DIM),
+                None if st.total() == 0 => Vec::new(),
+                None => vec![Span::styled(format!("{text}  away"), DIM)],
             }
         }
     }
 }
 
 /// `secs` in circles, at least `least` of them: the full ones, one half full when the
-/// rest is a half or more, and empty ones. The half one is a full one in grey: many fonts lack
-/// `◐`, and that of another font stands higher or lower than the others.
+/// rest is a half or more, and empty ones.
 fn circles(secs: i64, full: i64, least: usize, style: Style) -> Vec<Span<'static>> {
     let (whole, rest) = ((secs / full) as usize, secs % full);
     let half = usize::from(rest * 2 >= full);
     let empty = usize::from(rest > 0 && half == 0).max(least.saturating_sub(whole + half));
-    let parts = [("●", whole, style), ("●", half, DIM), ("○", empty, style)];
-    parts.into_iter().filter(|(_, n, _)| *n > 0).map(|(c, n, style)| Span::styled(c.repeat(n), style)).collect()
+    [("●", whole), ("◐", half), ("○", empty)].into_iter().filter(|(_, n)| *n > 0).map(|(c, n)| Span::styled(c.repeat(n), style)).collect()
 }
 
-/// The day in circles, with empty ones for those that miss to the target.
+/// The circles of the day, with empty ones for those that miss to the target.
+fn of_day(st: &Status, style: Style) -> Vec<Span<'static>> {
+    circles(st.total(), st.full, st.target as usize, style)
+}
+
+/// The day in circles, and in numbers.
 pub fn day_circles(st: &Status, style: Style) -> Vec<Span<'static>> {
-    let mut spans = circles(st.total(), st.full, st.target as usize, style);
+    let mut spans = of_day(st, style);
     let gap = if spans.is_empty() { "" } else { "  " };
     spans.push(Span::styled(format!("{gap}{}/{}", st.count(), st.target), style));
     spans
 }
 
-/// The circles of the day, and whether they reach the target.
+/// The clock, the circles of the day at its right, and whether they reach the target.
 fn day(st: &Status, width: usize) -> Vec<Line<'static>> {
     let done = st.reached();
-    let style = Style::new().fg(if done { Color::Green } else { Color::Reset });
-    let mut lines: Vec<Line> = fold(day_circles(st, style), width.saturating_sub(4).max(1)).into_iter().map(indented).collect();
+    let style = Style::new().fg(if done { GREEN } else { Color::Reset });
+    let mut lines = beside(clock(st), of_day(st, style), width);
     if done {
         lines.push(Line::styled("   the day is done", style));
     }
     lines
 }
 
-fn indented(mut spans: Vec<Span<'static>>) -> Line<'static> {
-    spans.insert(0, Span::raw("   "));
-    Line::from(spans)
+/// `left`, and `circles` at the right edge but for one column: in the same line, or in lines of
+/// their own below it when they do not fit there with two columns between.
+fn beside(left: Vec<Span<'static>>, circles: Vec<Span<'static>>, width: usize) -> Vec<Line<'static>> {
+    let taken = |spans: &[Span]| spans.iter().map(Span::width).sum::<usize>();
+    let at_right = |mut first: Vec<Span<'static>>, circles: Vec<Span<'static>>| {
+        let gap = width.saturating_sub(1 + taken(&first) + taken(&circles));
+        first.push(Span::raw(" ".repeat(gap)));
+        first.extend(circles);
+        Line::from(first)
+    };
+    if circles.is_empty() {
+        return vec![Line::from(left)];
+    }
+    if taken(&left) + 2 + taken(&circles) < width {
+        return vec![at_right(left, circles)];
+    }
+    let mut lines = vec![Line::from(left)];
+    lines.extend(fold(circles, width.saturating_sub(4).max(1)).into_iter().map(|c| at_right(Vec::new(), c)));
+    lines
 }
 
 /// `spans` in lines of `width` columns, broken anywhere.
@@ -380,7 +429,7 @@ fn draw_tiles(f: &mut Frame, area: Rect, v: &View, st: &Status) {
             lines.extend(place(st, row, &tiles, width));
             let n = background(st, v, &row.home());
             if n > 0 {
-                lines.push(Line::styled(format!("   +{n} in the background"), Style::new().fg(Color::Blue)));
+                lines.push(Line::styled(format!("   +{n} in the background"), Style::new().fg(BLUE)));
             }
         }
         let number = format!("{:<wide$}", row.number().map(|n| n.to_string()).unwrap_or_default());
@@ -390,7 +439,8 @@ fn draw_tiles(f: &mut Frame, area: Rect, v: &View, st: &Status) {
         };
         let has_bar = v.here.as_ref() == Some(&row.key());
         if has_bar {
-            bar(&mut own, width);
+            let agent = if let Row::Agent(a, _) = row { Some(*a) } else { None };
+            own = widened(own, |line| agent.and_then(|a| strip(v, a, line)));
         }
         lines.extend(own);
         if has_bar {
@@ -405,60 +455,75 @@ fn draw_tiles(f: &mut Frame, area: Rect, v: &View, st: &Status) {
 }
 
 /// The name of the repository or folder of a tile, and the circles of all time there today, that
-/// of closed agents too: beside the name, or below it when they do not fit.
+/// of closed agents too.
 fn place(st: &Status, row: &Row, all: &[Row], width: usize) -> Vec<Line<'static>> {
     let home = row.home();
     let homes: Vec<Home> = all.iter().map(Row::home).collect();
     let (name, secs) = (home.label(homes.iter()), st.in_home(&home));
-    let name = name.as_str();
     let circles = if secs >= 60 { circles(secs, st.full, 0, Style::new()) } else { Vec::new() };
-    let taken: usize = circles.iter().map(Span::width).sum();
-    if columns(name) + 2 + taken <= width.saturating_sub(3) {
-        let mut line = vec![Span::raw(format!(" {name}  "))];
-        line.extend(circles);
-        return vec![Line::from(line)];
-    }
-    let mut lines = vec![Line::raw(format!(" {}", cut(name, width.saturating_sub(3))))];
-    if !circles.is_empty() {
-        lines.extend(fold(circles, width.saturating_sub(5).max(1)).into_iter().map(indented));
-    }
-    lines
+    beside(vec![Span::raw(format!(" {}", cut(&name, width.saturating_sub(2))))], circles, width)
+}
+
+/// The number of a window, in the colour of what its agent does.
+fn number_style(colour: Option<Color>) -> Style {
+    colour.map_or(DIM, |c| Style::new().fg(c).add_modifier(Modifier::BOLD))
+}
+
+/// The lines of a tile: the number of its window on the first, and at the left edge of all a
+/// strip half a column wide. It ends half a line early, so that that of the next tile is another.
+fn on_strip(number: &str, colour: Option<Color>, strip: impl Fn(usize) -> Option<Color>, lines: Vec<Vec<Span<'static>>>) -> Vec<Line<'static>> {
+    let (blank, last) = (" ".repeat(columns(number)), lines.len() - 1);
+    lines.into_iter().enumerate().map(|(i, mut l)| {
+        let edge = strip(i).map_or(Span::raw(" "), |c| Span::styled(if i == last { "▘" } else { "▌" }, Style::new().fg(c)));
+        l.insert(0, edge);
+        l.insert(1, Span::styled(if i == 0 { number.to_string() } else { blank.clone() }, number_style(colour)));
+        Line::from(l)
+    }).collect()
+}
+
+/// The columns a tile has beside its strip and number.
+fn room(number: &str, width: usize) -> usize {
+    width.saturating_sub(2 + columns(number))
 }
 
 /// A window without an agent: its name, and while it is looked at the time spent so in its
 /// repository.
 fn plain_tile(v: &View, st: &Status, w: &Window, number: &str, width: usize) -> Vec<Line<'static>> {
-    let mut lines = vec![Line::styled(format!(" {number}  {}", cut(&w.name, width.saturating_sub(5 + number.len()))), DIM)];
+    let room = room(number, width);
+    let mut lines = vec![vec![Span::styled(cut(&w.name, room), DIM)]];
     if let Some(b) = v.git.as_ref().and_then(|g| g.get(w.id.as_str())) {
-        let by = " ".repeat(number.len());
-        lines.extend(branch(b, folder(v, st, &w.home, b), width.saturating_sub(5 + number.len())).into_iter().map(|mut l| {
-            l.insert(0, Span::raw(by.clone()));
-            indented(l)
-        }));
+        lines.extend(branch(b, folder(v, st, &w.home, b), room));
     }
     let looked_at = v.window == Some(w.id.as_str()) && st.running.as_ref().is_some_and(|s| s.agent.is_none() && s.home == w.home);
     if looked_at {
         let secs = st.spent.iter().filter(|s| s.agent.is_none() && s.home == w.home).map(|s| s.secs).sum();
-        lines.push(Line::raw(format!("   {}{} today", " ".repeat(number.len()), hours(secs))));
+        lines.push(vec![Span::raw(format!("{} today", hours(secs)))]);
+    }
+    on_strip(number, None, |_| None, lines)
+}
+
+/// The selected tile: its strip is so wide that the number is on it; grey without an agent. It ends
+/// half a line early as the others do, but not on the line of the number.
+fn widened(mut lines: Vec<Line<'static>>, strip: impl Fn(usize) -> Option<Color>) -> Vec<Line<'static>> {
+    let last = lines.len() - 1;
+    for (i, l) in lines.iter_mut().enumerate() {
+        let c = strip(i).unwrap_or(NO_AGENT);
+        let (on, edge) = (Style::new().fg(Color::Indexed(16)).bg(c).add_modifier(Modifier::BOLD), Style::new().fg(c));
+        let number = l.spans[1].content.to_string();
+        // Half of the column after the number is of the strip too, where there is one.
+        let (text, half) = number.strip_suffix(' ').map_or((number.as_str(), ""), |t| (t, "▌"));
+        let wide = if i == last && i > 0 {
+            vec![Span::styled("▀".repeat(1 + columns(text)), edge), Span::styled(if half.is_empty() { "" } else { "▘" }, edge)]
+        } else {
+            vec![Span::styled(format!(" {text}"), on), Span::styled(half, edge)]
+        };
+        l.spans.splice(0..2, wide);
     }
     lines
 }
 
-/// Draws the bar on the lines of a tile.
-fn bar(lines: &mut [Line], width: usize) {
-    for l in lines {
-        let rest = width.saturating_sub(l.width());
-        l.spans.push(Span::raw(" ".repeat(rest)));
-        l.style = l.style.bg(SELECTED);
-    }
-}
-
 /// An agent: what it does, its title and where it is; while it is looked at, the time it has had.
 fn tile(v: &View, a: &Agent, focused: bool, number: &str, width: usize) -> Vec<Line<'static>> {
-    let icon = match a.state {
-        AgentState::Working => SPINNER[v.turn % SPINNER.len()],
-        other => state_icon(other),
-    };
     let quiet = matches!(a.state, AgentState::Done | AgentState::Closed) && !focused;
     let text = if quiet { DIM } else { Style::new() };
 
@@ -467,8 +532,9 @@ fn tile(v: &View, a: &Agent, focused: bool, number: &str, width: usize) -> Vec<L
         Some((session, n)) => format!("{}:{n} ", cut(session, 8)),
         None => format!("{at} "),
     });
-    let first_by = at.unwrap_or_else(|| number.to_string());
-    let room = width.saturating_sub(5 + columns(&first_by).max(number.len()));
+    let at = at.unwrap_or_default();
+    let all = room(number, width);
+    let room = all.saturating_sub(columns(&at));
     let title = v.titles.get(a.id.as_str()).copied().filter(|t| !t.trim().is_empty());
     // One without a title goes by its branch.
     let title = title.or(a.branch.as_deref().filter(|_| v.git.is_none())).unwrap_or(&a.kind);
@@ -480,33 +546,24 @@ fn tile(v: &View, a: &Agent, focused: bool, number: &str, width: usize) -> Vec<L
     let bold = text.add_modifier(if focused { Modifier::BOLD } else { Modifier::empty() });
     let mut title = title.into_iter().map(|l| Span::styled(l, bold));
     let first = title.next().unwrap_or_default();
-    let mut below: Vec<Vec<Span>> = title.map(|l| vec![l]).collect();
+    let mut lines = vec![vec![Span::styled(at, DIM), first]];
+    lines.extend(title.map(|l| vec![l]));
     if let Some(git) = &v.git {
-        below.extend(git.get(a.id.as_str()).iter().flat_map(|c| branch(c, v.status.and_then(|st| folder(v, st, &a.home(), c)), room)));
+        lines.extend(git.get(a.id.as_str()).iter().flat_map(|c| branch(c, v.status.and_then(|st| folder(v, st, &a.home(), c)), all)));
     }
     if let Some(st) = v.status.filter(|_| focused) {
         let secs = st.spent.iter().filter(|s| s.agent.as_ref() == Some(&a.id)).map(|s| s.secs).sum();
-        below.push(vec![Span::raw(format!("{} today", hours(secs)))]);
+        lines.push(vec![Span::raw(format!("{} today", hours(secs)))]);
     }
     let subagents = v.status.map_or(0, |st| st.subagents(&a.id));
     if subagents > 0 {
-        below.push(vec![Span::styled(format!("+{subagents} subagent{}", if subagents == 1 { "" } else { "s" }), Style::new().fg(Color::Blue))]);
+        lines.push(vec![Span::styled(format!("+{subagents} subagent{}", if subagents == 1 { "" } else { "s" }), Style::new().fg(BLUE))]);
     }
+    let since = hours(v.now - a.since);
     if a.state == AgentState::Waiting {
-        below.push(vec![Span::styled(format!("waiting for you · {}", hours(v.now - a.since)), icon_style(a.state))]);
+        lines.push(vec![Span::styled(format!("waiting for you · {since}"), icon_style(a.state))]);
     }
-
-    let mut lines = vec![Line::from(vec![
-        Span::styled(format!(" {first_by}"), DIM),
-        Span::styled(format!("{icon} "), icon_style(a.state)),
-        first,
-    ])];
-    let by = " ".repeat(number.len());
-    lines.extend(below.into_iter().map(|mut l| {
-        l.insert(0, Span::raw(by.clone()));
-        indented(l)
-    }));
-    lines
+    on_strip(number, colour(a.state), |line| strip(v, a, line), lines)
 }
 
 /// The folder of `c`, a checkout of `home`: when it is a worktree, or `home` is open here in more
@@ -526,7 +583,7 @@ fn folder<'a>(v: &View, st: &Status, home: &Home, c: &'a Checkout) -> Option<&'a
 /// A branch with what is not pushed and not pulled, and its folder below it;
 /// all grey when nothing is special about it (::git). The fonts of Terminal, Menlo, SF Mono and Fira Code have the symbols.
 fn branch(c: &Checkout, folder: Option<&str>, width: usize) -> Vec<Vec<Span<'static>>> {
-    let style = if c.plain() { DIM } else { Style::new().fg(Color::Magenta) };
+    let style = if c.plain() { DIM } else { Style::new().fg(VIOLET) };
     let sign = |s: &'static str| Span::styled(s, style);
     let arrows: String = [("↑", c.ahead), ("↓", c.behind)].iter().filter(|(_, n)| *n > 0).map(|(a, n)| format!(" {a}{n}")).collect();
     // A long name gives way to the arrows.
@@ -669,26 +726,26 @@ mod tests {
         assert_eq!(
             lines(&v, 14),
             [
-                "   23:00 / 45",
-                "   ●●●○○○○○  2/8",
+                "   23:00 / 45        ●●◐○○○○○",
                 "   1h53 in 2 repositories",
                 RULE,
-                " dont-work-alone  ●○",
-                " 0 ⠹ all three tasks done.",
-                "     48m today",
+                " dont-work-alone           ●○",
+                " 0▌all three tasks done.",
+                "▀▀▘48m today",
                 RULE,
-                " notes  ●○",
-                " 1 ? Fix the parser",
-                "     waiting for you · 6m",
+                " notes                     ●○",
+                "▌1 Fix the parser",
+                "▘  waiting for you · 6m",
                 RULE,
+                "",
                 "",
                 " ? keys",
             ]
         );
         let b = buffer(&v, 15);
-        assert_eq!((b[(5, 4)].bg, b[(5, 5)].bg, b[(5, 9)].bg), (Color::Reset, SELECTED, Color::Reset));
-        // The half one is the grey one.
-        assert_eq!([b[(4, 1)].fg, b[(5, 1)].fg, b[(6, 1)].fg], [Color::Reset, Color::DarkGray, Color::Reset]);
+        // That of the selected one is behind its number too; the others are at the edge.
+        assert_eq!([0, 1, 2].map(|x| b[(x, 4)].bg), [wave(2, 0), wave(2, 0), Color::Reset]);
+        assert_eq!([(2, 4), (0, 5), (0, 8), (1, 8), (0, 9)].map(|at| b[at].fg), [wave(2, 0), wave(2, 1), YELLOW, YELLOW, YELLOW]);
     }
 
     fn names(rows: &[Row]) -> Vec<String> {
@@ -703,9 +760,9 @@ mod tests {
         assert_eq!(names(&rows(&st, &windows, None)), ["a", "c", "b", "d", "e"], "two of one name are two");
         let l = lines(&View { windows: &windows, ..view(&st) }, 24);
         // The circles are those of the repository, with the time of an agent that is over.
-        assert_eq!(l[4..9], [" dont-work-alone  ●●○", " 0 ⠋ b-a", "     30m today", " 2 ⠋ b-c", RULE]);
+        assert_eq!(l[3..8], [" dont-work-alone          ●●○", " 0▌b-a", "▀▀▘30m today", "▘2 b-c", RULE]);
         st.spent[0].secs = 10 * 2700;
-        assert_eq!(lines(&View { windows: &windows, ..view(&st) }, 24)[5..7], [" dont-work-alone", "   ●●●●●●●●●●●●"], "no room beside it");
+        assert_eq!(lines(&View { windows: &windows, ..view(&st) }, 24)[4..6], [" dont-work-alone", "                 ●●●●●●●●●●●◐"], "no room beside it");
     }
 
     #[test]
@@ -719,7 +776,7 @@ mod tests {
         assert_eq!(names(&rows(&st, &windows, Some(&elsewhere))), ["a", "d", "e"]);
         let l = lines(&View { windows: &windows, elsewhere: Some(&elsewhere), ..view(&st) }, 24);
         assert!(l.contains(&"   +1 in the background".to_string()), "b: {l:?}");
-        assert!(["     +2 subagents", "     +1 subagent"].iter().all(|n| l.iter().any(|l| l == n)), "of a and of d: {l:?}");
+        assert!(["▀▀▘+2 subagents", "▘  +1 subagent"].iter().all(|n| l.iter().any(|l| l == n)), "of a and of d: {l:?}");
     }
 
     #[test]
@@ -733,7 +790,7 @@ mod tests {
         let windows = [window(1, OWN, &["c"]), window(12, OWN, &["a"])];
         let elsewhere = HashMap::from([("d".into(), "other:0".into())]);
         let l = lines(&View { windows: &windows, elsewhere: Some(&elsewhere), ..view(&st) }, 24);
-        assert_eq!(l[3..11], [RULE, " dont-work-alone  ○", " 1  ✓ b-c", " 12 ✓ b-a", "      10m today", RULE, " gone", " other:0 ✓ b-d"]);
+        assert_eq!(l[2..10], [RULE, " dont-work-alone            ○", "▘1  b-c", " 12▌b-a", "▀▀▀▘10m today", RULE, " gone", "▘   other:0 b-d"]);
     }
 
     #[test]
@@ -748,12 +805,12 @@ mod tests {
         let titles = HashMap::from([("a", "Limits"), ("b", "Fix the login"), ("c", "Cart")]);
         let v = View { git: Some(git), titles, windows: &windows, ..view(&st) };
         let shown = [
-            " 0 ✓ Limits", "     ⌥ main", " 1 ✓ Fix the login", "     ⌥ fix-login ↑2", "     □ api-login", " 2   zsh", "     ⌥ main ↑1",
-            RULE, " web", " 3 ✓ Cart", "     ⌥ feature/keep-t… ↑1 ↓3",
+            " 0▌Limits", "▀▀▘⌥ main", "▌1 Fix the login", "▌  ⌥ fix-login ↑2", "▘  □ api-login", " 2 zsh", "   ⌥ main ↑1",
+            RULE, " web", "▌3 Cart", "▘  ⌥ feature/keep-the-… ↑1 ↓3",
         ];
-        assert_eq!(lines(&v, 24)[4..15], shown);
+        assert_eq!(lines(&v, 24)[3..14], shown);
         let b = buffer(&v, 24);
-        assert_eq!([5, 7, 10].map(|y| b[(5, y)].fg), [Color::DarkGray, Color::Magenta, Color::Magenta]);
+        assert_eq!([4, 6, 9].map(|y| b[(3, y)].fg), [Color::DarkGray, VIOLET, VIOLET]);
         assert!(!lines(&View { git: None, ..v }, 24).concat().contains('⌥'));
     }
 
@@ -765,7 +822,7 @@ mod tests {
         let st = status(vec![], vec![]);
         let git = HashMap::from([("@0", &shop), ("@1", &web), ("@2", &bobs)]);
         let l = lines(&View { git: Some(git), windows: &windows, ..view(&st) }, 24);
-        let shown = [" alice/shop-web", " 0   zsh", "     ⌥ main", "     □ shop", " 1   zsh", "     ⌥ main", "     □ web", RULE, " bob/shop-web", " 2   zsh", "     ⌥ main", RULE, " notes"];
+        let shown = [" alice/shop-web", " 0 zsh", "   ⌥ main", "   □ shop", " 1 zsh", "   ⌥ main", "   □ web", RULE, " bob/shop-web", " 2 zsh", "   ⌥ main", RULE, " notes"];
         assert_eq!(l.iter().skip_while(|l| !l.contains("alice")).take(13).collect::<Vec<_>>(), shown.iter().collect::<Vec<_>>());
     }
 
@@ -774,9 +831,9 @@ mod tests {
         let st = status(vec![spent("me/handbook", "gone", 50)], vec![]);
         let with = |windows: &[Window]| lines(&View { windows, ..view(&st) }, 12);
         let l = with(&[window(3, "me/handbook", &["gone"])]);
-        assert_eq!(l[4..6], [" handbook  ●○", " 3   zsh"]);
+        assert_eq!(l[3..5], [" handbook                  ●○", " 3 zsh"]);
         let l = with(&[]);
-        assert!(l[2].contains("50m in 1 repository") && !l.concat().contains("handbook"));
+        assert!(l[1].contains("50m in 1 repository") && !l.concat().contains("handbook"));
     }
 
     #[test]
@@ -787,7 +844,8 @@ mod tests {
         t.draw(|f| draw(f, &View { windows: &windows, ..view(&st) })).unwrap();
         let b = t.backend().buffer();
         let l: Vec<String> = (0..7).map(|y| (0..3).map(|x| b[(x, y)].symbol()).collect::<String>().trim_end().to_string()).collect();
-        assert_eq!(l, ["10", "1●", "───", "0?", "───", "1", ""]);
+        assert_eq!(l, ["10", "1●", "───", " 0▌", "───", " 1", ""]);
+        assert_eq!([(0, 3), (1, 3), (0, 5)].map(|at| b[at].bg), [YELLOW, YELLOW, Color::Reset]);
     }
 
     #[test]
@@ -796,9 +854,26 @@ mod tests {
         let st = status(vec![spent(OWN, "", 10), spent(OWN, "a", 20)], vec![agent("a", OWN, AgentState::Done)]);
         let v = View { windows: &windows, window: Some("@0"), here: Some(Key::Window("@0".into())), ..view(&st) };
         let l = lines(&v, 14);
-        assert_eq!(l[2..11], ["   30m in 1 repository", RULE, " dont-work-alone  ●", " 0   zsh", "     10m today", " 1 ✓ b-a", RULE, " notes", " 2   zsh"]);
+        assert_eq!(l[1..10], ["   30m in 1 repository", RULE, " dont-work-alone            ◐", " 0▌zsh", "▀▀▘10m today", "▘1 b-a", RULE, " notes", " 2 zsh"]);
         let b = buffer(&v, 14);
-        assert_eq!((b[(5, 5)].bg, b[(5, 5)].fg, b[(5, 7)].bg), (SELECTED, Color::DarkGray, Color::Reset));
+        assert_eq!([(0, 4), (1, 4)].map(|at| b[at].bg), [NO_AGENT; 2], "selected, with no state to show");
+        assert_eq!([(0, 6), (1, 9)].map(|at| b[at].fg), [GREEN, Color::DarkGray]);
+    }
+
+    #[test]
+    fn the_strip_of_each_state() {
+        let states = [AgentState::Working, AgentState::Waiting, AgentState::Done, AgentState::Closed];
+        let mut st = one();
+        let colours = states.map(|state| {
+            st.agents[0].state = state;
+            strip(&view(&st), &st.agents[0], 0)
+        });
+        assert_eq!(colours, [Some(wave(0, 0)), Some(YELLOW), Some(GREEN), None]);
+        // The light comes to the second line later than to the first.
+        let brightest = |line| (0..WAVE).filter(|t| wave(*t, line) == Color::Indexed(BLUES[3])).collect::<Vec<_>>();
+        assert!(brightest(0).contains(&0) && !brightest(1).contains(&0) && brightest(1).contains(&6), "{:?}", brightest(1));
+        // It comes back to where it began without a leap.
+        assert_eq!((wave(WAVE, 0), wave(WAVE - 1, 0)), (wave(0, 0), wave(1, 0)));
     }
 
     #[test]
@@ -806,28 +881,30 @@ mod tests {
         let day = |minutes| {
             let mut st = one();
             st.spent = vec![spent(OWN, "a", minutes)];
-            lines(&view(&st), 9)[1..3].to_vec()
+            lines(&view(&st), 9)[..2].to_vec()
         };
-        assert_eq!(day(8 * 45 + 18), ["   ●●●●●●●●○  8/8", "   the day is done"]);
-        assert_eq!(day(3 * 45 + 18)[0], "   ●●●○○○○○  3/8");
-        assert_eq!(day(3 * 45 + 23)[0], "   ●●●●○○○○  3/8", "from its half on");
+        assert_eq!(day(8 * 45 + 18), ["   18:00 / 45       ●●●●●●●●○", "   the day is done"]);
+        assert_eq!(day(3 * 45 + 18)[0], "   18:00 / 45        ●●●○○○○○");
+        assert_eq!(day(3 * 45 + 23)[0], "   23:00 / 45        ●●●◐○○○○", "from its half on");
+        // Those that do not fit beside the clock are below it.
+        assert_eq!(day(30 * 45), ["   00:00 / 45", "   ●●●●●●●●●●●●●●●●●●●●●●●●●●"]);
         let mut st = one();
         (st.target, st.spent) = (0, Vec::new());
-        assert_eq!(lines(&view(&st), 9)[1], "   0/0");
+        assert_eq!(lines(&view(&st), 9)[0], "   00:00 / 45", "without a target there is none to fill");
     }
 
     #[test]
     fn the_clock_through_the_day() {
         let clock = |st: &Status| lines(&view(st), 12)[0].clone();
         let mut st = one();
-        assert_eq!(clock(&st), "   18:00 / 45");
+        assert_eq!(clock(&st), "   18:00 / 45        ○○○○○○○○");
         st.running = None;
-        assert_eq!(clock(&st), "   18:00 / 45  away");
+        assert_eq!(clock(&st), "   18:00 / 45  away  ○○○○○○○○");
         st.rest = Some(RestView { id: "r".into(), length: 200, meant: 300 });
-        assert_eq!(clock(&st), "   break 03:20 / 5");
+        assert_eq!(clock(&st), "   break 03:20 / 5   ○○○○○○○○");
         st.rest = Some(RestView { id: "r".into(), length: 362, meant: 300 });
-        assert_eq!(clock(&st), "   break +01:02");
-        assert_eq!(clock(&status(vec![], vec![])), "", "before the first thing done");
+        assert_eq!(clock(&st), "   break +01:02      ○○○○○○○○");
+        assert_eq!(clock(&status(vec![], vec![])), "                     ○○○○○○○○", "before the first thing done");
     }
 
     #[test]
@@ -838,7 +915,7 @@ mod tests {
         let windows = [window(0, long, &["a"])];
         let title = "a title of so many words that three lines would not be enough for it";
         let l = lines(&View { titles: HashMap::from([("a", title)]), windows: &windows, ..view(&st) }, 12);
-        assert_eq!(l[4..8], [" a-project-with-quite-a-lon…", " 0 ⠋ a title of so many", "     words that three lines…", "     18m today"]);
+        assert_eq!(l[3..7], [" a-project-with-quite-a-long…", " 0▌a title of so many words", "  ▌that three lines would no…", "▀▀▘18m today"]);
         assert_eq!(cut("日本語", 5), "日本…");
         assert_eq!(cells("日本語", 4), ["日本", "語"]);
     }
@@ -853,7 +930,7 @@ mod tests {
         assert!(l[12].ends_with("x▏") && l[13] == " Enter gives · Esc drops", "{l:?}");
         let v = View { said: Some(("something that failed, with more words than fit", true)), help: true, prefix: "C-b", ..view(&st) };
         let l = lines(&v, 20);
-        assert_eq!(l[6], " Space break, and go on");
+        assert_eq!(l[5], " Space break, and go on");
         assert_eq!(l[17..], [" something that failed, with", " more words than fit", " ? keys · C-b a comes here"]);
     }
 

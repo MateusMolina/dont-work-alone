@@ -23,7 +23,7 @@ How agents give work to others is on `route.medl`, several machines on `sync.med
     What counts the time of @def::focus. It runs or stands still.
 
 [:def::circle] Circle
-    45 minutes on the @clock, a setting. Shown `●` when full, a grey `●` from the half, `○` before.
+    45 minutes on the @clock, a setting. Shown `●` when full, `◐` from the half, `○` before.
 
 [:def::break] Break
     Rest: the @clock stands still. After a full @def::circle it is meant to last 10 minutes, a setting, and is overdue after that; any other is overdue from its start.
@@ -52,7 +52,7 @@ How agents give work to others is on `route.medl`, several machines on `sync.med
 
 [:rule::circle]
     A @def::circle fills however its time is split. The @day has the circles of all its time, a @repository those of its own.
-    [:case] 30 minutes in `shop-api`, then 30 in `shop-web`: the day shows `●○`, each repository a grey `●`, and the break came 15 minutes into `shop-web`.
+    [:case] 30 minutes in `shop-api`, then 30 in `shop-web`: the day shows `●○`, each repository `◐`, and the break came 15 minutes into `shop-web`.
 
 [:rule::break]
     A full @def::circle starts a @def::break, and so does Space in the @sidebar. It covers every terminal that shows tmux, thin @sidebar or not, and what is typed there reaches no @agent; until it is overdue Esc uncovers it, and the @def::break goes on. Typing that was under way when it comes does nothing there: keys count once none came for a second and a half, or from the third press of the same one in a row, and until then the screen says so. After it the @clock goes on where it stood, however long the @def::break was.
@@ -94,15 +94,15 @@ How agents give work to others is on `route.medl`, several machines on `sync.med
     [:case] You hide it in one of two sessions while a third shares a window with it: the shared window keeps the sidebar, the rest of that session loses it, and the clock runs on.
 
 [:rule::windows]
-    The @sidebar lists every @window of its tmux session, with its number, in their order, but those of one @repository together where the first of them is. One with @agent[:pl] has a line for each, under the @repository of that @agent, with its state: a turning sign while it works, `?` when it waits for the person, `✓` when it is done. The arrows choose a line for the keys. Of other tmux sessions it lists only the @agent[:pl], and where they are. Of the @agent[:pl] in the background, in no @window, it shows how many work for a @repository, and lists one only while it waits for the person. A @window chosen, or an @agent gone to, changes only the terminal where that was done, even when grouped tmux sessions show the same @window[:pl] in two.
+    The @sidebar lists every @window of its tmux session, with its number, in their order, but those of one @repository together where the first of them is. One with @agent[:pl] has a line for each, under the @repository of that @agent, with its state as a strip of colour at the left edge: blue with a moving light while it works, yellow when it waits for the person, green when it is done. The arrows choose a line for the keys: its strip is wide, behind the number, and grey without an @agent. Of other tmux sessions it lists only the @agent[:pl], and where they are. Of the @agent[:pl] in the background, in no @window, it shows how many work for a @repository, and lists one only while it waits for the person. A @window chosen, or an @agent gone to, changes only the terminal where that was done, even when grouped tmux sessions show the same @window[:pl] in two.
     [:case] Windows 0 `shop-api`, 1 `shop-web`, 2 `notes`, 3 `shop-api` are listed as 0, 3, 1, 2.
     [:case] You send two agents of `notes` to the background while they work, and open a third in window 2: `notes` shows 2 and `+2 in the background`, until those finish.
     [:case] You send the agent of window 2 to the background in the middle of its work, and window 2 still shows that conversation: it has the line of window 2, and is not counted in the background too.
-    [:case] You send an agent of `notes` to the background, and it asks for a permission: it has a line with `?` and no number under `notes`, until you answer.
+    [:case] You send an agent of `notes` to the background, and it asks for a permission: it has a line with a yellow strip and no number under `notes`, until you answer.
     [:case] Two terminals show `work` and its group `other`, in windows 0 and 1: you choose window 2 in the sidebar of the second, or go to the agent in it, and only the second shows it, in `other`, the first staying in window 0 of `work`, whichever you used last.
 
 [:rule::git]
-    Below a @window stands where its folder is in git: `⌥` the branch, `↑` commits not pushed, `↓` those of the remote that are not here, and `□` its folder, if that is a worktree or the @repository is open in several. All of it is grey when that is the main branch, in the main folder, with nothing to push or pull; else the symbols are magenta. `g` hides it, and shows it again.
+    Below a @window stands where its folder is in git: `⌥` the branch, `↑` commits not pushed, `↓` those of the remote that are not here, and `□` its folder, if that is a worktree or the @repository is open in several. All of it is grey when that is the main branch, in the main folder, with nothing to push or pull; else the symbols are violet. `g` hides it, and shows it again.
     [:case] You commit twice in the worktree `api-login` on the branch `fix-login`, which was never pushed: it shows `⌥ fix-login ↑2` and below it `□ api-login`. A window on `main` with everything pushed shows `⌥ main`, all grey.
     [:case] `alice/shop-web` is cloned in the folders `shop` and `web`, and `bob/shop-web` is another: the first two stand together under `alice/shop-web`, one with `□ shop` and one with `□ web`, and the third under `bob/shop-web`.
 

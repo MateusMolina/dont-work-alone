@@ -1,30 +1,38 @@
 #!/bin/sh
 # The real dwa in a tmux server of its own, with made-up data. Nothing of yours is read or written.
-#   mock.sh           open it as it was left, fresh the first time
-#   mock.sh reload    put the latest build into the open mock
-#   mock.sh new       start tmux empty, as on a new day: one shell, no agent
-#   mock.sh names     add windows: shop-web cloned twice, and others of that name
-#   mock.sh calm      no agent waits for you;   mock.sh waits    one does
-#   mock.sh offline   no network;   mock.sh refused   the login is refused;   mock.sh online   all well
-#   mock.sh five      the 5 minutes of `+` are over
-#   mock.sh full      the circle is full in 10 seconds
-#   mock.sh away      you are away after 1 minute without input, not 5
-#   mock.sh subagents the agent in `api` gives work to one more (each time);   mock.sh fewer    one ends
-#   mock.sh swarm     it gives work to three, two in claude and one in agy, for 30 seconds
-#   mock.sh other     an agent opens another for you, in shop-web;   mock.sh same    in a worktree of shop-api
-#   mock.sh bypass    what claude and agy are told when an agent starts another without a route
-#   mock.sh reset     start over;   mock.sh stop    close it
+#   mock           open it as it was left, fresh the first time
+#   mock reload    put the latest build into the open mock
+#   mock new       start tmux empty, as on a new day: one shell, no agent
+#   mock names     add windows: shop-web cloned twice, and others of that name
+#   mock calm      no agent waits for you;   mock waits    one does
+#   mock offline   no network;   mock refused   the login is refused;   mock online   all well
+#   mock five      the 5 minutes of `+` are over
+#   mock full      the circle is full in 10 seconds
+#   mock away      you are away after 1 minute without input, not 5
+#   mock subagents the agent in `api` gives work to one more (each time);   mock fewer    one ends
+#   mock swarm     it gives work to three, two in claude and one in agy, for 30 seconds
+#   mock other     an agent opens another for you, in shop-web;   mock same    in a worktree of shop-api
+#   mock bypass    what claude and agy are told when an agent starts another without a route
+#   mock states    add windows, so that each colour of the strip is there: working, waiting, done, none
+#   mock reset     start over;   mock stop    close it
+# In the mock the command is `mock`; from outside, the path of this file. Its data is in `.mock/`, which git ignores.
 # DWA_MOCK=<name> makes a second copy beside it.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd); repo=$(dirname "$here")
 name=${DWA_MOCK:-dwa-mock}
-root=${DWA_MOCK_ROOT:-$HOME/.cache/$name}
+root=${DWA_MOCK_ROOT:-$repo/.mock/$name}
 export DWA="$root/bin/dwa" DWA_HOME="$root/home"
 export CLAUDE_CONFIG_DIR="$root/claude"
+# Whether this runs inside the very mock it is about: attached to itself, it would show itself without end.
+case ${TMUX:-} in */"$name",*) inside=yes ;; *) inside= ;; esac
 unset TMUX TMUX_PANE DWA_NOW 2>/dev/null || true
+# A window opened from here gets the PATH of this script, not that of its tmux.
+export PATH="$root/bin:$PATH"
 t() { tmux -L "$name" "$@"; }
 
-build() { (cd "$repo" && cargo build -q -p dwa-cli); mkdir -p "$root/bin"; cp "$repo/target/debug/dwa" "$DWA.new"; mv "$DWA.new" "$DWA"; }
+build() { mkdir -p "$repo/.mock"; echo "*" > "$repo/.mock/.gitignore"; (cd "$repo" && cargo build -q -p dwa-cli); mkdir -p "$root/bin"; cp "$repo/target/debug/dwa" "$DWA.new"; mv "$DWA.new" "$DWA"
+  # So that `mock` is a command in the shells of the mock.
+  printf '#!/bin/sh\nDWA_MOCK=%s exec "%s/mock.sh" "$@"\n' "$name" "$here" > "$root/bin/mock"; chmod +x "$root/bin/mock"; }
 
 project() { # name branch
   d="$root/work/$1"; mkdir -p "$d"; cd "$d"
@@ -40,6 +48,8 @@ conf() {
   cat > "$root/tmux.conf" <<C
 set -g default-terminal "tmux-256color"
 set -s focus-events on
+# Not a login shell, which would set PATH anew.
+set -g default-command "$SHELL"
 set -g status-right "MOCK"
 set-environment -g PATH "$root/bin:$PATH"
 run-shell -b '$DWA sidebar auto'
@@ -50,8 +60,8 @@ data() {
   "$DWA" status >/dev/null 2>&1 || true
   now=$(date +%s)
   row() { # id repository minutes-ago length
-    s=$((now - $3 * 60)); echo "INSERT INTO stretch VALUES('$1','mock','example.com/mock/$2',NULL,NULL,$s,$((s + $4 * 60)),$((s + $4 * 60)));"; }
-  { row a shop-api 150 45; row b shop-web 95 25; row c notes 65 20; row d shop-api 40 18
+    s=$((now - $3 * 60)); echo "INSERT INTO stretch VALUES('$1','mock','mock/$2',NULL,NULL,$s,$((s + $4 * 60)),$((s + $4 * 60)));"; }
+  { row a shop-api 150 45; row b shop-web 95 25; row c notes 65 20; row d shop-api 40 25
     echo "INSERT INTO rest VALUES('r1',$((now - 105 * 60)),$((now - 96 * 60)),0),('r2',$((now - 45 * 60)),$((now - 41 * 60)),0);"; } | sqlite3 "$DWA_HOME/dwa.db"
 }
 
@@ -93,6 +103,13 @@ opens() { t new-window -d -n new -c "$root/work/$1" "'$here/claude' m$(date +%s)
 down() { up && t kill-server; for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do pgrep -f "$root/bin/dwa" >/dev/null || return 0; sleep 1; done; }
 up() { t has-session 2>/dev/null; }
 
+if [ -n "$inside" ]; then
+  case ${1:-open} in
+    open) echo 'You are in the mock already. `mock help` lists what it can do.'; exit 0 ;;
+    new|reset) echo "This closes the mock you are in. Run it from outside: $here/mock.sh $1"; exit 1 ;;
+  esac
+fi
+
 case ${1:-open} in
   open) [ -d "$DWA_HOME" ] || fresh; up || full; [ -n "${NO_ATTACH:-}" ] || exec tmux -L "$name" attach ;;
   new) [ -d "$DWA_HOME" ] || fresh; down
@@ -119,6 +136,10 @@ case ${1:-open} in
             echo "claude, its Agent tool, \"$why\""; echo '{"session_id":"m1","tool_name":"Agent","tool_use_id":"b","tool_input":{"description":"'"$why"'"}}' | said PreToolUse
             echo "agy, invoke_subagent, \"$why\""; echo '{"conversationId":"m1","toolCall":{"id":"b","name":"invoke_subagent","args":{"Subagents":[{"Role":"'"$why"'"}]}}}' | said --agent agy PreToolUse
           done; "$DWA" agent waiting --id m1 ;;
+  states) up || { echo 'open it first'; exit 1; }
+          t new-window -d -n import -c "$root/work/shop-web" "'$here/claude' m7 done 'Import the old orders'; exec $SHELL"
+          t new-window -d -n search -c "$root/work/shop-web" "'$here/claude' m8 working 'Search as you type'; exec $SHELL"
+          t new-window -d -n style -c "$root/work/shop-web" "'$here/claude' m9 done 'Colours of the buttons'; exec $SHELL" ;;
   offline) answers "echo 'ssh: Could not resolve hostname example.com' >&2; false" ;;
   refused) answers "echo 'git@example.com: Permission denied (publickey).' >&2; false" ;;
   online) answers 'sleep 1; git-upload-pack' ;;
@@ -132,5 +153,5 @@ case ${1:-open} in
   away) "$DWA" config set away-after 1 ;;
   reset) down; rm -rf "$root"; exec "$0" open ;;
   stop) down ;;
-  *) sed -n '2,18p' "$0"; exit 1 ;;
+  *) sed -n '2,19p' "$0"; exit 1 ;;
 esac
