@@ -10,7 +10,7 @@
 //! `dwa run` starts every subagent that has a route. One that the person let through without a
 //! route is recorded too, as `UNROUTED`: dwa hears of it from the hooks of its program.
 
-use crate::{Clock, Error, Result, Run, RunAgent, RunStore, Ts};
+use crate::{Clock, Ending, Error, Result, Run, RunAgent, RunStore, Ts};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::hash::{BuildHasher, Hasher};
@@ -57,17 +57,13 @@ pub const OUTCOMES: [&str; 3] = ["ok", "fixed", "redone"];
 /// The levels of model, from low to high.
 pub const TIERS: [&str; 3] = ["haiku", "sonnet", "opus"];
 
-/// The program that runs a model.
-pub const AGENT: &str = "claude";
-pub const AGY: &str = "agy";
-
 /// In place of an answer, that of a run without a route, and the kind of such a one.
 pub const UNROUTED: &str = "unrouted";
 const OTHER: &str = "other";
 
 /// How long a route holds, since it was made or a subagent was last started for it.
 const HOLDS: Ts = 15 * 60;
-/// Percentage points by which that of Claude may have less left than another and still be taken,
+/// Percentage points by which that of a preferred program may have less left than another and still be taken,
 /// and the least a pool should have left.
 const CLOSE: f64 = 10.0;
 const LEAST: f64 = 15.0;
@@ -77,7 +73,7 @@ pub const UNKNOWN: f64 = 50.0;
 /// A model of a tier.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Runner {
-    /// `AGENT` or `AGY`.
+    /// The name of a provider.
     pub program: String,
     pub model: String,
     pub pool: String,
@@ -112,18 +108,6 @@ pub struct Routed {
     pub usual: usize,
     /// Runs of the same orchestrator that came back without an outcome; each is listed once.
     pub unjudged: Vec<Run>,
-}
-
-/// How a subagent of `dwa run` ended, as its program says.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Ending {
-    pub conversation: Option<String>,
-    /// Without what was read from the cache.
-    pub tokens: Option<i64>,
-    /// Whether those are of the whole conversation, with what earlier runs of it used.
-    pub whole: bool,
-    /// It did not finish its work, which says nothing about its model.
-    pub failed: bool,
 }
 
 /// A run and the subagents started for it.
@@ -226,14 +210,15 @@ pub fn tier<'a>(answer: &str, outcomes: impl IntoIterator<Item = &'a str>) -> us
     at
 }
 
-/// The runner whose pool has the most left, or one of Claude Code that has little less;
+/// The runner whose pool has the most left, or one of a preferred program that has little less;
 /// `left` gives the percentage left of a pool.
 pub fn pick<'a>(runners: &'a [Runner], left: &dyn Fn(&str) -> f64) -> Option<&'a Runner> {
     let has = |r: &&Runner| left(&r.pool);
     let enough: Vec<&Runner> = runners.iter().filter(|r| has(r) >= LEAST).collect();
     let among = if enough.is_empty() { runners.iter().collect() } else { enough };
     let most = among.iter().map(has).fold(f64::MIN, f64::max);
-    let near = among.iter().filter(|r| r.program == AGENT && has(r) >= most - CLOSE).max_by(|a, b| has(a).total_cmp(&has(b)));
+    let preferred = |r: &Runner| dwa_provider::named(&r.program).is_some_and(|p| p.preferred());
+    let near = among.iter().filter(|r| preferred(r) && has(r) >= most - CLOSE).max_by(|a, b| has(a).total_cmp(&has(b)));
     near.or_else(|| among.iter().find(|r| has(r) >= most)).copied()
 }
 
@@ -508,7 +493,7 @@ mod tests {
     #[test]
     fn a_runner_is_chosen_by_what_is_left() {
         let r = |program: &str, pool: &str| Runner { program: program.into(), model: pool.into(), pool: pool.into() };
-        let runners = [r(AGENT, "claude"), r(AGY, "agy-claude"), r(AGY, "agy-gemini")];
+        let runners = [r("claude", "claude"), r("agy", "agy-claude"), r("agy", "agy-gemini")];
         let picked = |claude: f64, a: f64, g: f64| {
             let left = |p: &str| match p {
                 "claude" => claude,

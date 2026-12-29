@@ -1,6 +1,6 @@
 //! `dwa update`: this program replaced by that of the latest release, by hand or by itself, and what follows.
 
-use dwa_route::quota::{ask, Answer};
+use dwa_provider::ask::{ask, Answer};
 use crate::sidebar::{self, notice};
 use crate::{cmd, paths, setup, sync};
 use anyhow::{bail, Context, Result};

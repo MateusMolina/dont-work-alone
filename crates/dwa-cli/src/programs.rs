@@ -1,4 +1,4 @@
-//! The programs of agents that do not say when they end, such as `agy`:
+//! The programs of agents that do not say when they end:
 //! which process ran their hooks, whether it still runs, and what to do once it does not.
 
 use crate::{mux, sidebar, Svc};

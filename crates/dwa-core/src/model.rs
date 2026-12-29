@@ -105,7 +105,7 @@ impl AgentState {
     }
 }
 
-/// A conversation with an agent such as Claude Code or agy.
+/// A conversation with an agent.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Agent {
     /// As its program names it.
@@ -128,7 +128,7 @@ impl Agent {
     }
 }
 
-/// The process that runs an agent which does not say when it ends, such as agy: a record of
+/// The process that runs an agent which does not say when it ends: a record of
 /// this machine, which sync does not carry.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Program {

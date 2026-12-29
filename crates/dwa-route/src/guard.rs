@@ -1,25 +1,13 @@
-//! Recognition of subagent starts without a route, and transcript usage.
+//! Recognition of subagent starts without a route.
 
-use crate::route::{self as rules, AGENT, AGY};
-use crate::shell;
-use anyhow::{Context, Result};
+use crate::route as rules;
+use dwa_provider::{shell, Call, Provider, Verdict, ALL};
 use serde_json::Value;
-use std::collections::{HashMap, HashSet};
-use std::io::{BufRead, BufReader};
-use std::path::Path;
 
 /// What an agent writes with a start that is to have no route.
 const NO_ROUTE: &str = "no route:";
 /// The same of `dwa run`.
 const OPTION: &str = "--no-route";
-
-/// What is said to a start without a route; how, is up to each program.
-#[derive(Debug, PartialEq)]
-pub enum Verdict {
-    Refuse(String),
-    /// Its program asks the person, and nobody else lets it through.
-    Ask(String),
-}
 
 /// How a tool call starts a subagent past `dwa route`.
 #[derive(Debug, PartialEq)]
@@ -27,38 +15,10 @@ enum Start {
     /// With the tool of the program, or by `dwa run --no-route`, and why, if it says so.
     Tool(Option<String>),
     Run(Option<String>),
-    /// By a shell command: `claude -p` or `agy -p`.
+    /// By a shell command, such as `claude -p`.
     Shell,
     /// More than one that the person should let through.
     Several,
-}
-
-/// The first words of `claude` and `agy` after which no prompt comes.
-const OTHER: [&str; 20] = [
-    "acp", "agent", "agents", "agentview", "auth", "changelog", "config", "conversations", "doctor", "help", "install", "login", "logout", "mcp", "models", "plugin", "plugins",
-    "setup-token", "update", "usage",
-];
-
-/// Whether `claude` or `agy`, started with these arguments, answers one prompt and ends.
-pub fn headless(args: &[String]) -> bool {
-    let own: Vec<&String> = args.iter().take_while(|a| *a != "--").collect();
-    if own.first().is_some_and(|a| OTHER.contains(&a.as_str())) || own.iter().any(|a| ["--help", "-h", "--version"].contains(&a.as_str())) {
-        return false;
-    }
-    let mut args = own.into_iter();
-    while let Some(a) = args.next() {
-        let name = a.trim_start_matches('-').split('=').next().unwrap_or_default();
-        match name {
-            _ if !a.starts_with('-') => {}
-            "p" | "print" | "prompt" => return true,
-            // Joined, as Claude Code takes them: `-cp`.
-            _ if !a.starts_with("--") && a.len() <= 4 && a.contains('p') && name.chars().all(|c| "cpr".contains(c)) => return true,
-            // The next one is a prompt of the person's, whatever it starts with.
-            "i" | "prompt-interactive" if !a.contains('=') => drop(args.next()),
-            _ => {}
-        }
-    }
-    false
 }
 
 /// What follows `NO_ROUTE` in one of the texts in `v`.
@@ -76,11 +36,11 @@ fn why(v: &Value) -> Option<String> {
 
 fn in_shell(command: &str) -> Option<Start> {
     // Every shell command comes by here: most are settled by this.
-    if ![AGY, AGENT, OPTION].iter().any(|w| command.contains(w)) {
+    if !ALL.iter().map(|p| p.name()).chain([OPTION]).any(|w| command.contains(w)) {
         return None;
     }
     let runs = |program: &str| shell::runs_of(command, program).into_iter().map(|words| words.into_iter().map(|w| w.text).collect::<Vec<_>>());
-    if runs(AGENT).chain(runs(AGY)).any(|args| headless(&args)) {
+    if ALL.iter().any(|p| runs(p.name()).any(|args| p.headless(&args))) {
         return Some(Start::Shell);
     }
     let mut unrouted = runs("dwa").filter(|args| args.first().is_some_and(|a| a == "run")).filter_map(|args| {
@@ -92,30 +52,15 @@ fn in_shell(command: &str) -> Option<Start> {
     Some(if unrouted.next().is_some() { Start::Several } else { first })
 }
 
-/// The start in a call of Claude Code's tools.
-fn by_claude(input: &Value, free: &dyn Fn(&str) -> bool) -> Option<Start> {
-    let given = &input["tool_input"];
-    match input["tool_name"].as_str()? {
-        "Agent" | "Task" => {
-            let kind = given["subagent_type"].as_str().unwrap_or_default().trim();
-            (!free(kind)).then(|| Start::Tool(why(given)))
+/// The start in a call of the tools of `p`; `free` says which types of subagent need no route.
+fn start(p: &dyn Provider, input: &Value, free: &dyn Fn(&str) -> bool) -> Option<Start> {
+    match p.call(input)? {
+        Call::Subagents { kind: Some(kind), .. } if free(kind) => None,
+        Call::Subagents { many, given, .. } => {
+            let why = why(given);
+            Some(if why.is_some() && many > 1 { Start::Several } else { Start::Tool(why) })
         }
-        "Bash" | "Monitor" => in_shell(given["command"].as_str()?),
-        _ => None,
-    }
-}
-
-/// The start in a call of agy's tools.
-fn by_agy(input: &Value) -> Option<Start> {
-    let call = &input["toolCall"];
-    match call["name"].as_str()? {
-        "invoke_subagent" => {
-            let why = why(&call["args"]);
-            let several = why.is_some() && call["args"]["Subagents"].as_array().is_some_and(|s| s.len() > 1);
-            Some(if several { Start::Several } else { Start::Tool(why) })
-        }
-        "run_command" => in_shell(call["args"]["CommandLine"].as_str()?),
-        _ => None,
+        Call::Shell(command) => in_shell(command),
     }
 }
 
@@ -137,7 +82,9 @@ fn verdict(start: Start, asks: bool) -> Verdict {
         kinds.join(", ")
     );
     if asks {
-        said.push_str(&format!("\nOnly if no route fits: `dwa run {AGENT}:<model> brief.md {OPTION} \"<why>\"`, or {AGY}:<model>"));
+        let [first, others @ ..] = ALL.map(|p| p.name());
+        said.push_str(&format!("\nOnly if no route fits: `dwa run {first}:<model> brief.md {OPTION} \"<why>\"`"));
+        others.iter().for_each(|p| said.push_str(&format!(", or {p}:<model>")));
         if matches!(start, Start::Tool(_)) {
             said.push_str(&format!(", or this tool with `{NO_ROUTE} <why>` in the description"));
         }
@@ -146,71 +93,15 @@ fn verdict(start: Start, asks: bool) -> Verdict {
     Verdict::Refuse(said)
 }
 
-/// `dwa hook PreToolUse` of Claude Code: what to say to the call, if anything.
-pub fn claude(input: &Value, inside_subagent: bool, free: &dyn Fn(&str) -> bool) -> Option<Verdict> {
-    // Set to never ask, Claude Code may take a question for a yes.
-    let asks = !inside_subagent && !matches!(input["permission_mode"].as_str(), Some("bypassPermissions" | "dontAsk"));
-    by_claude(input, free).map(|s| verdict(s, asks))
-}
-
-/// The same of agy.
-pub fn agy(input: &Value, inside_subagent: bool) -> Option<Verdict> {
-    by_agy(input).map(|s| verdict(s, !inside_subagent))
-}
-
-/// Whether Claude Code, at the end of an answer, runs no subagent any more; it says what runs.
-pub fn none_left(input: &Value) -> bool {
-    input["background_tasks"].as_array().is_some_and(|all| !all.iter().any(|t| matches!(t["type"].as_str(), Some("subagent" | "teammate" | "workflow"))))
-}
-
-/// What a transcript says was used.
-#[derive(Debug, Default)]
-pub struct Used {
-    pub messages: HashSet<String>,
-    /// Of its last message.
-    pub model: Option<String>,
-    /// Input, output and cache writes. Cache reads, the same context read again at each step,
-    /// would drown the rest.
-    pub tokens: i64,
-}
-
-/// Sums a transcript, the messages `not` left out. A message takes several lines, each with its
-/// usage so far: the last counts.
-pub fn used(transcript: &Path, not: &HashSet<String>) -> Result<Used> {
-    let file = std::fs::File::open(transcript).with_context(|| format!("reading {}", transcript.display()))?;
-    let mut by: HashMap<String, i64> = HashMap::new();
-    let mut model = None;
-    for line in BufReader::new(file).split(b'\n') {
-        let line = line?;
-        let Ok(v) = serde_json::from_slice::<Value>(&line) else { continue };
-        let m = &v["message"];
-        let (Some("assistant"), Some(id)) = (v["type"].as_str(), m["id"].as_str()) else { continue };
-        let Some(usage) = m["usage"].as_object().filter(|_| !not.contains(id)) else { continue };
-        let sum = ["input_tokens", "output_tokens", "cache_creation_input_tokens"].iter().filter_map(|k| usage.get(*k)?.as_i64()).sum();
-        by.insert(id.to_string(), sum);
-        // Claude Code's own messages, such as of an error, name a model in brackets.
-        if let Some(name) = m["model"].as_str().filter(|m| !m.starts_with('<')) {
-            model = Some(name.to_string());
-        }
-    }
-    Ok(Used { tokens: by.values().sum(), messages: by.into_keys().collect(), model })
+/// What `p` is to say to a tool call, if anything.
+pub fn check(p: &dyn Provider, input: &Value, inside_subagent: bool, free: &dyn Fn(&str) -> bool) -> Option<Verdict> {
+    start(p, input, free).map(|s| verdict(s, !inside_subagent && p.asks(input)))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
-
-    #[test]
-    fn one_that_answers_one_prompt() {
-        let of = |args: &[&str]| headless(&args.iter().map(|a| a.to_string()).collect::<Vec<_>>());
-        for args in [&["-p", "hi"][..], &["--model", "m", "--print", "hi"], &["--prompt=hi"], &["-p=hi"]] {
-            assert!(of(args), "{args:?}");
-        }
-        for args in [&[][..], &["-i", "hi"], &["-i", "-p is a flag"], &["-i", "--print"], &["--print-timeout", "5s"], &["-c"], &["p"]] {
-            assert!(!of(args), "{args:?}");
-        }
-    }
 
     #[test]
     fn a_start_in_a_shell_command() {
@@ -233,29 +124,7 @@ mod tests {
         let two = in_shell("dwa run claude:opus a.md --no-route x; dwa run claude:opus b.md --no-route y").unwrap();
         assert!(matches!(verdict(two, true), Verdict::Refuse(why) if why.contains("one at a time")));
         let agy = |n: usize| json!({"toolCall": {"name": "invoke_subagent", "args": {"Subagents": vec![json!({"Role": "no route: x"}); n]}}});
-        assert_eq!((by_agy(&agy(1)), by_agy(&agy(2))), (Some(Start::Tool(Some("x".into()))), Some(Start::Several)));
-    }
-
-    #[test]
-    fn nothing_is_left_when_it_says_so() {
-        assert!(none_left(&json!({"background_tasks": [{"type": "shell"}]})));
-        assert!(!none_left(&json!({"background_tasks": [{"type": "subagent"}]})));
-        assert!(!none_left(&json!({})), "an older one does not say");
-    }
-
-    #[test]
-    fn a_transcript_counts_each_message_once() {
-        let file = std::env::temp_dir().join(format!("dwa-transcript-{}.jsonl", std::process::id()));
-        let line = |id: &str, model: &str, out: i64| {
-            json!({"type": "assistant", "message": {"id": id, "model": model, "usage":
-                {"input_tokens": 2, "output_tokens": out, "cache_creation_input_tokens": 100, "cache_read_input_tokens": 9000}}})
-            .to_string()
-        };
-        let text = [line("a", "m1", 1), "{\"type\":\"user\"}".into(), line("a", "m1", 10), line("b", "m2", 5), line("c", "<synthetic>", 0), "not json".into()];
-        std::fs::write(&file, text.join("\n")).unwrap();
-        let u = used(&file, &HashSet::new()).unwrap();
-        assert_eq!((u.tokens, u.model.as_deref()), (112 + 107 + 102, Some("m2")));
-        assert_eq!(used(&file, &HashSet::from(["a".to_string()])).unwrap().tokens, 107 + 102);
-        std::fs::remove_file(&file).unwrap();
+        let start = |input: &Value| start(dwa_provider::named("agy").unwrap(), input, &|_| false);
+        assert_eq!((start(&agy(1)), start(&agy(2))), (Some(Start::Tool(Some("x".into()))), Some(Start::Several)));
     }
 }

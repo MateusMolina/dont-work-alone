@@ -20,7 +20,7 @@ mod update;
 
 use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand};
-use dwa_core::service::{keys, Service};
+use dwa_core::service::Service;
 use dwa_core::time::{Clock, FixedClock, SystemClock};
 use dwa_store::SqliteStore;
 use std::path::{Path, PathBuf};
@@ -56,13 +56,13 @@ pub enum Cmd {
         #[arg(long)]
         open: bool,
         /// The kind of agent, for one dwa does not know yet
-        #[arg(long, default_value = keys::CLAUDE)]
+        #[arg(long, default_value = dwa_provider::unnamed().name())]
         agent: String,
     },
     /// Take the JSON of an agent's hook on standard input (run by what `dwa setup` writes)
     Hook {
         /// The kind of agent: `claude` or `agy`
-        #[arg(long, default_value = keys::CLAUDE)]
+        #[arg(long, default_value = dwa_provider::unnamed().name())]
         agent: String,
         /// The name of the hook event, such as `UserPromptSubmit`
         event: String,

@@ -768,7 +768,7 @@ pub fn snapshot() -> Result<Snapshot> {
     if s.panes.iter().any(|p| !p.mark.is_empty()) {
         let sessions = crate::running::sessions();
         for p in s.panes.iter_mut().filter(|p| !p.mark.is_empty()) {
-            if let Some(next) = crate::running::continued(&sessions, &p.mark) {
+            if let Some(next) = dwa_provider::continued(&sessions, &p.mark) {
                 p.parked = std::mem::replace(&mut p.mark, next);
             }
         }

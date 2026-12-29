@@ -210,6 +210,7 @@ spec/dwa.medl          the words and rules of the clock, the breaks and the side
 spec/route.medl        those of how agents give work away
 spec/sync.medl         those of several machines
 spec/cli.medl          those of the program itself: setup, updates, where the state is
+crates/dwa-provider    the programs agents run in, Claude Code and agy: all that differs between them
 crates/dwa-core        the clock, breaks, agents, stats (no I/O)
 crates/dwa-route       routing, runs, the models file, what is left of each quota
 crates/dwa-sync        syncing a SQLite state through git
