@@ -15,7 +15,7 @@ mod view;
 
 use crate::mux::env_nonempty;
 use crate::place;
-use crate::sync::lock;
+use dwa_sync::lock;
 use crate::{cmd, programs, running, update, Svc};
 use anyhow::{bail, Result};
 use app::{App, Then};

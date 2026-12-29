@@ -16,6 +16,8 @@ os-notify = ["dep:notify-rust"]
 [dependencies]
 dwa-core.workspace = true
 dwa-store.workspace = true
+dwa-sync.workspace = true
+dwa-route.workspace = true
 clap.workspace = true
 anyhow.workspace = true
 directories.workspace = true

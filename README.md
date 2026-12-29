@@ -4,8 +4,9 @@ dwa shows a person who works with several agents at once where their attention g
 which agent needs them. It lives in a sidebar in tmux; you do nothing for it but look.
 
 [`model/model.medl`](model/model.medl) is all of it on one page: the words, the rules, each with a case
-that a test checks, and what you cannot see. How agents give work away is on a second one,
-[`model/route.medl`](model/route.medl).
+that a test checks, and what you cannot see. How agents give work away is on
+[`crates/dwa-route/route.medl`](crates/dwa-route/route.medl), and syncing between machines on
+[`crates/dwa-sync/sync.medl`](crates/dwa-sync/sync.medl).
 
 ## Install
 
@@ -205,11 +206,14 @@ sync repository a newer format than it holds, which your other machines could no
 ## Layout
 
 ```
-model/model.medl       the words and rules of dwa on one page
-model/route.medl       those of how agents give work away
-crates/dwa-core        the clock, breaks, agents, routing, stats (no I/O)
-crates/dwa-store       the SQLite store
-crates/dwa-cli         the `dwa` command, the hooks, the sidebar, tmux, the models file, sync, updates
+model/model.medl              the words and rules of dwa on one page
+crates/dwa-route/route.medl   those of how agents give work away
+crates/dwa-sync/sync.medl     those of syncing between machines
+crates/dwa-core               the clock, breaks, agents, stats (no I/O)
+crates/dwa-route              routing, runs, models, quotas, and guard
+crates/dwa-sync               syncing a SQLite state through git
+crates/dwa-store              the SQLite store
+crates/dwa-cli                the `dwa` command, the hooks, the sidebar, tmux, updates
 claude/                the hooks of the Claude Code plugin that `dwa setup` writes
 ```
 

@@ -1,12 +1,12 @@
 //! The rules of the page (model/model.medl) for the clock, the breaks, the day and the agents.
-//! Those for the work agents give away are in [`crate::route`]. Frontends draw; this decides.
+//! Those for the work agents give away are in `dwa_route`. Frontends draw; this decides.
 
 use crate::model::*;
-use crate::route::Process;
 use crate::store::Store;
-use crate::time::{Clock, Day, Ts};
+use crate::time::{rfc3339, Clock, Day, Ts};
 use crate::timeline::{self, parts, within};
 use crate::{Error, Result};
+use dwa_route::{Ending, Process, Routed, Router, RunView, Runner, LOST};
 use serde_json::{json, Value};
 use std::hash::{BuildHasher, Hasher};
 
@@ -55,8 +55,6 @@ pub mod keys {
 /// How often a running stretch is written as seen. Each write goes out with the next sync.
 const SEEN: i64 = 5 * 60;
 
-/// A subagent whose program has not said for this long that it ended is taken to have.
-pub(crate) const LOST: i64 = 3 * 60 * 60;
 /// Older ones that `dwa run` waits for are not looked for.
 const LONGEST: i64 = 7 * 24 * 60 * 60;
 
@@ -554,6 +552,66 @@ impl<S: Store> Service<S> {
         })
     }
 
+    pub fn runs(&self) -> Result<Vec<RunView>> {
+        Ok(self.router().runs()?)
+    }
+
+    pub fn run_of(&self, id: &str) -> Result<Run> {
+        Ok(self.router().run_of(id)?)
+    }
+
+    pub fn route(&self, answer: &str, kind: &str, agent: Option<&str>, tiers: &[Vec<Runner>; 3], left: &dyn Fn(&str) -> f64) -> Result<Routed> {
+        Ok(self.router().route(answer, kind, agent, tiers, left)?)
+    }
+
+    pub fn route_warm(&self, id: &str, kind: &str, agent: Option<&str>, left: &dyn Fn(&str) -> f64) -> Result<Option<Routed>> {
+        Ok(self.router().route_warm(id, kind, agent, left)?)
+    }
+
+    pub fn conversation(&self, id: &str) -> Result<Option<String>> {
+        Ok(self.router().conversation(id)?)
+    }
+
+    pub fn begin(&self, id: &str, by: Process) -> Result<(Run, String)> {
+        Ok(self.router().begin(id, by)?)
+    }
+
+    pub fn over(&self, start: &str, end: Ending) -> Result<()> {
+        Ok(self.router().over(start, end)?)
+    }
+
+    pub fn unrouted(&self, by: Option<&str>, program: &str, model: Option<&str>) -> Result<Run> {
+        Ok(self.router().unrouted(by, program, model)?)
+    }
+
+    pub fn subagent_started(&self, by: &str, program: &str, id: &str) -> Result<()> {
+        Ok(self.router().subagent_started(by, program, id)?)
+    }
+
+    pub fn subagent_ended(&self, id: &str, model: Option<String>, tokens: Option<i64>) -> Result<()> {
+        Ok(self.router().subagent_ended(id, model, tokens)?)
+    }
+
+    pub fn no_subagents(&self, by: &str) -> Result<()> {
+        Ok(self.router().no_subagents(by)?)
+    }
+
+    pub fn set_outcome(&self, id: &str, outcome: &str) -> Result<Run> {
+        Ok(self.router().set_outcome(id, outcome)?)
+    }
+
+    pub fn runs_json(&self) -> Result<Value> {
+        Ok(self.router().runs_json()?)
+    }
+
+    pub fn runs_summary(&self) -> Result<Vec<String>> {
+        Ok(self.router().runs_summary()?)
+    }
+
+    pub fn router(&self) -> Router<impl dwa_route::RunStore + '_, impl dwa_route::Clock + '_> {
+        Router::new(StoreRuns(&self.store), CoreClock(&*self.clock))
+    }
+
     /// Of the agents that are open on this machine.
     fn delegates(&self) -> Result<Vec<Delegate>> {
         let now = self.now();
@@ -658,5 +716,52 @@ impl<S: Store> Service<S> {
             }
             self.store.remove_program(&p.agent)
         })
+    }
+}
+
+fn route_err(e: Error) -> dwa_route::Error {
+    match e {
+        Error::Invalid(s) => dwa_route::Error::Invalid(s),
+        Error::Storage(s) => dwa_route::Error::Storage(s),
+    }
+}
+
+struct StoreRuns<'a, S>(&'a S);
+
+impl<S: Store> dwa_route::RunStore for StoreRuns<'_, S> {
+    fn begin(&self) -> dwa_route::Result<()> {
+        self.0.begin().map_err(route_err)
+    }
+    fn commit(&self) -> dwa_route::Result<()> {
+        self.0.commit().map_err(route_err)
+    }
+    fn rollback(&self) -> dwa_route::Result<()> {
+        self.0.rollback().map_err(route_err)
+    }
+    fn runs(&self) -> dwa_route::Result<Vec<Run>> {
+        self.0.runs().map_err(route_err)
+    }
+    fn put_run(&self, r: &Run) -> dwa_route::Result<()> {
+        self.0.put_run(r).map_err(route_err)
+    }
+    fn run_agents(&self) -> dwa_route::Result<Vec<RunAgent>> {
+        self.0.run_agents().map_err(route_err)
+    }
+    fn run_agents_at_work(&self, since: Ts) -> dwa_route::Result<Vec<RunAgent>> {
+        self.0.run_agents_at_work(since).map_err(route_err)
+    }
+    fn put_run_agent(&self, a: &RunAgent) -> dwa_route::Result<()> {
+        self.0.put_run_agent(a).map_err(route_err)
+    }
+}
+
+struct CoreClock<'a>(&'a dyn Clock);
+
+impl dwa_route::Clock for CoreClock<'_> {
+    fn now(&self) -> Ts {
+        self.0.now()
+    }
+    fn rfc3339(&self, ts: Ts) -> String {
+        rfc3339(self.0, ts)
     }
 }

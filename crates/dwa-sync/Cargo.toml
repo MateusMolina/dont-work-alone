@@ -1,0 +1,10 @@
+[package]
+name = "dwa-sync"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+rusqlite = { workspace = true, features = ["backup"] }

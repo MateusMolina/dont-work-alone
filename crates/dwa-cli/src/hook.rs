@@ -4,7 +4,8 @@
 //! It runs on every tool call, and the agent waits for it: it reaches no network, and a report
 //! that changes nothing only reads.
 
-use crate::guard::{self, headless, Verdict};
+use crate::guard;
+use dwa_route::guard::{headless, none_left, Verdict};
 use crate::{mux, place, programs, subagent};
 use anyhow::Result;
 use dwa_core::model::{AgentState, Program};
@@ -201,7 +202,7 @@ fn of_claude(event: &str) -> Result<Option<String>> {
     }
     let open = if opens { place::opening_of(&svc, id, text("cwd").map(str::to_string))? } else { None };
     svc.report(Report { agent: id, kind: keys::CLAUDE, state, open })?;
-    if event == "SessionEnd" || event == "Stop" && guard::none_left(&input) {
+    if event == "SessionEnd" || event == "Stop" && none_left(&input) {
         svc.no_subagents(id)?;
     }
     mux::mark_current_pane(id, state == AgentState::Closed);

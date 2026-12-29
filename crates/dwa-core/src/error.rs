@@ -16,3 +16,12 @@ impl Error {
         Error::Invalid(what.into())
     }
 }
+
+impl From<dwa_route::Error> for Error {
+    fn from(e: dwa_route::Error) -> Self {
+        match e {
+            dwa_route::Error::Invalid(s) => Error::Invalid(s),
+            dwa_route::Error::Storage(s) => Error::Storage(s),
+        }
+    }
+}

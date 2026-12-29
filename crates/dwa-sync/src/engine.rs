@@ -10,8 +10,9 @@
 //! push it, without force. A push the remote refuses because it moved means fetching and
 //! merging again; a commit that didn't get out is made again by the next sync.
 
-use super::merge::{self, Report};
-use super::{db, git::Git, lock};
+use crate::git::{self, Git};
+use crate::merge::{self, Report};
+use crate::{db, lock, seen, State};
 use anyhow::{anyhow, bail, Result};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -71,6 +72,7 @@ pub struct Syncer {
     /// Name in the repo → the live database.
     files: Vec<(&'static str, PathBuf)>,
     pub machine: String,
+    state: State,
     net: Duration,
     /// Whether it may send a newer format than the remote's.
     new_format: bool,
@@ -79,8 +81,8 @@ pub struct Syncer {
 }
 
 impl Syncer {
-    pub fn new(mirror: PathBuf, files: Vec<(&'static str, PathBuf)>, machine: String) -> Syncer {
-        Syncer { git: Git::new(&mirror), mirror, files, machine, net: NETWORK, new_format: false, hashes: RefCell::default() }
+    pub fn new(mirror: PathBuf, files: Vec<(&'static str, PathBuf)>, machine: String, state: State) -> Syncer {
+        Syncer { git: Git::new(&mirror), mirror, files, machine, state, net: NETWORK, new_format: false, hashes: RefCell::default() }
     }
 
     /// With a short network timeout, for a command that waits on it.
@@ -203,7 +205,7 @@ impl Syncer {
             return Ok(*h);
         }
         let tmp = self.blob_file(sha, &format!("dwa-blob-{sha}"))?;
-        let h = db::content_hash(&tmp);
+        let h = db::content_hash(&tmp, &self.state);
         remove_db(&tmp);
         let h = h?;
         self.hashes.borrow_mut().insert(sha.to_string(), h);
@@ -216,7 +218,7 @@ impl Syncer {
         let blobs = self.blobs(commit)?;
         let mut out = Vec::new();
         for (name, live) in &self.files {
-            let Some(h) = db::content_hash(live)? else { continue };
+            let Some(h) = db::content_hash(live, &self.state)? else { continue };
             let theirs = match blobs.get(*name) {
                 Some(sha) => self.blob_hash(sha)?,
                 None => None,
@@ -244,7 +246,7 @@ impl Syncer {
             }
             let r = self.blob_file(sha, &format!("dwa-merge-remote-{name}"))?;
             let b = ours.get(*name).map(|b| self.blob_file(b, &format!("dwa-merge-base-{name}"))).transpose()?;
-            let done = merge::merge(live, b.as_deref(), &r);
+            let done = merge::merge(live, b.as_deref(), &r, &self.state);
             remove_db(&r);
             if let Some(b) = &b {
                 remove_db(b);
@@ -270,7 +272,7 @@ impl Syncer {
         }
         self.git.run(&["clean", "-f", "-d", "-q"])?;
         for name in files {
-            db::snapshot_to_send(self.live(name), &self.mirror.join(name))?;
+            db::snapshot_to_send(self.live(name), &self.mirror.join(name), self.state.own_table)?;
         }
         self.git.run(&["add", "-A", "."])?;
         if self.git.exec(&["diff", "--cached", "--quiet"], Duration::from_secs(30))?.ok {
@@ -295,24 +297,24 @@ impl Syncer {
     fn run(&self, last: bool) -> Result<Outcome> {
         let _op = lock::exclusive(&self.op_lock())?;
         if last && self.base().is_ok_and(|b| b.is_some()) && self.local_changed().is_ok_and(|changed| !changed) {
-            super::seen::nothing_left(&self.mirror);
+            seen::nothing_left(&self.mirror);
             return Ok(Outcome::Synced { pushed: false, merged: None });
         }
-        let began = super::seen::began(&self.mirror, last);
+        let began = seen::began(&self.mirror, last);
         let done = self.exchange();
         let why = match &done {
             Ok(Outcome::Synced { .. }) => None,
-            Ok(Outcome::Offline(why)) => Some(super::in_short(why)),
+            Ok(Outcome::Offline(why)) => Some(git::in_short(why)),
             Ok(Outcome::Held { .. }) => Some("changes here are not sent".to_string()),
             Err(e) => Some(format!("{e:#}")),
         };
-        super::seen::ended(&self.mirror, began, last, why);
+        seen::ended(&self.mirror, began, last, why);
         done
     }
 
     fn exchange(&self) -> Result<Outcome> {
         for (_, live) in &self.files {
-            db::drop_others(live, &self.machine)?;
+            db::drop_others(live, self.state.own_table, &self.machine)?;
         }
         let mut merged: Option<Report> = None;
         for _ in 0..3 {
@@ -387,7 +389,7 @@ impl Syncer {
         let Some(r) = self.remote()? else { bail!("the remote has no data yet") };
         for sha in self.blobs(Some(&r))?.values() {
             let tmp = self.blob_file(sha, "dwa-restore-check")?;
-            let known = merge::known(&tmp);
+            let known = merge::known(&tmp, &self.state);
             remove_db(&tmp);
             known?;
         }
@@ -402,11 +404,11 @@ impl Syncer {
         let blobs = self.blobs(Some(&r))?;
         for (name, live) in &self.files {
             let Some(sha) = blobs.get(*name) else { continue };
-            if self.blob_hash(sha)? == db::content_hash(live)? {
+            if self.blob_hash(sha)? == db::content_hash(live, &self.state)? {
                 continue;
             }
             let tmp = self.blob_file(sha, &format!("dwa-restore-{name}"))?;
-            let done = db::restore(live, &tmp);
+            let done = db::restore(live, &tmp, self.state.own_table);
             remove_db(&tmp);
             done?;
         }
@@ -418,7 +420,7 @@ impl Syncer {
     pub fn remote_data(&self) -> Result<(bool, bool)> {
         let Some(sha) = self.blobs(self.remote()?.as_deref())?.get("dwa.db").cloned() else { return Ok((false, false)) };
         let tmp = self.blob_file(&sha, "dwa-remote-check.db")?;
-        let records = db::has_records(&tmp);
+        let records = db::has_records(&tmp, &self.state);
         remove_db(&tmp);
         Ok((true, records?))
     }
@@ -458,13 +460,39 @@ mod tests {
         pub s: Syncer,
     }
 
+    fn test_state() -> State {
+        State {
+            version: 9,
+            first: 9,
+            own_table: Some("agent"),
+            moments: &[("stretch", "seen_at")],
+            record_tables: &["stretch", "run"],
+            open: |p| {
+                if let Some(d) = p.parent().filter(|d| !d.as_os_str().is_empty()) {
+                    std::fs::create_dir_all(d)?;
+                }
+                let c = Connection::open(p)?;
+                let _: String = c.query_row("PRAGMA journal_mode = WAL", [], |r| r.get(0))?;
+                let v: i64 = c.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+                if v < 9 {
+                    c.execute_batch(
+                        "CREATE TABLE IF NOT EXISTS stretch (id TEXT PRIMARY KEY, machine TEXT NOT NULL, repository TEXT, folder TEXT, agent TEXT, started_at INTEGER NOT NULL, ended_at INTEGER, seen_at INTEGER NOT NULL);
+                         CREATE TABLE IF NOT EXISTS agent (id TEXT PRIMARY KEY, kind TEXT NOT NULL, repository TEXT, folder TEXT, branch TEXT, machine TEXT NOT NULL, state TEXT NOT NULL, since INTEGER NOT NULL, opened_at INTEGER NOT NULL);
+                         PRAGMA user_version = 9;",
+                    )?;
+                }
+                Ok(())
+            },
+        }
+    }
+
     impl Machine {
         pub fn db(&self) -> PathBuf {
             self.dir.join("dwa.db")
         }
 
         pub fn sql(&self, sql: &str) {
-            drop(dwa_store::SqliteStore::open(&self.db()).unwrap());
+            (test_state().open)(&self.db()).unwrap();
             Connection::open(self.db()).unwrap().execute_batch(sql).unwrap();
         }
 
@@ -493,7 +521,7 @@ mod tests {
         let ok = Command::new("git").args(["clone", "-q"]).arg(remote).arg(&mirror).output().unwrap().status.success();
         assert!(ok);
         let files = vec![("dwa.db", dir.join("dwa.db"))];
-        Machine { s: Syncer::new(mirror, files, name.to_string()), dir }
+        Machine { s: Syncer::new(mirror, files, name.to_string(), test_state()), dir }
     }
 
     fn pushed(o: Outcome) -> Option<Report> {
@@ -596,7 +624,7 @@ mod tests {
 
     #[test]
     fn a_sync_leaves_word_of_how_it_went() {
-        use super::super::seen::{read, Went};
+        use crate::seen::{read, Went};
         let (root, remote, a, _) = two("seen");
         let well = read(&a.s.mirror).unwrap();
         assert!(well.went == Went::Well && well.well_at > 0);
@@ -610,7 +638,7 @@ mod tests {
 
     #[test]
     fn rule_sync_the_last_one_asks_nothing_when_all_was_sent() {
-        use super::super::seen::{read, Went};
+        use crate::seen::{read, Went};
         let (root, remote, a, _) = two("nothing");
         let before = read(&a.s.mirror).unwrap();
         let gone = root.join("gone.git");

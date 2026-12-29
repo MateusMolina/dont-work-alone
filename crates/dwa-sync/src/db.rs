@@ -1,6 +1,7 @@
 //! The databases as sync sees them: a content hash that ignores the file layout, a consistent
 //! snapshot of a live (WAL, open elsewhere) database, and a restore that goes through SQLite.
 
+use crate::State;
 use anyhow::{Context, Result};
 use rusqlite::types::ValueRef;
 use rusqlite::{Connection, DatabaseName, OpenFlags};
@@ -36,24 +37,20 @@ impl Fnv {
     }
 }
 
-/// The table of what agents do: a machine keeps its own, and sync neither sends nor brings in any
-/// (::sync).
-pub const OWN: &str = "agent";
-
 /// What the database holds that sync shares (schema, rows, user_version), not how its pages are laid
 /// out: a snapshot, a restored copy and the live file hash the same when they hold the same data.
 /// None if the file doesn't exist.
-pub fn content_hash(path: &Path) -> Result<Option<u64>> {
-    hash_but(path, &[])
+pub fn content_hash(path: &Path, state: &State) -> Result<Option<u64>> {
+    hash_but(path, state.own_table, &[])
 }
 
 /// The same, for all but that the clock still runs, which changes from one moment to the next.
-pub fn hash_but_moments(path: &Path) -> Result<Option<u64>> {
-    hash_but(path, &[("stretch", "seen_at")])
+pub fn hash_but_moments(path: &Path, state: &State) -> Result<Option<u64>> {
+    hash_but(path, state.own_table, state.moments)
 }
 
 /// All but these columns: (table, column).
-fn hash_but(path: &Path, but: &[(&str, &str)]) -> Result<Option<u64>> {
+fn hash_but(path: &Path, own: Option<&str>, but: &[(&str, &str)]) -> Result<Option<u64>> {
     if !path.exists() {
         return Ok(None);
     }
@@ -72,7 +69,7 @@ fn hash_but(path: &Path, but: &[(&str, &str)]) -> Result<Option<u64>> {
             h.field(b's', kind.as_bytes());
             h.field(b'n', name.as_bytes());
             h.field(b'q', sql.as_bytes());
-            if kind == "table" && name != OWN {
+            if kind == "table" && own != Some(name.as_str()) {
                 tables.push(name);
             }
         }
@@ -110,29 +107,31 @@ fn hash_but(path: &Path, but: &[(&str, &str)]) -> Result<Option<u64>> {
     Ok(Some(h.0))
 }
 
-fn has_own(c: &Connection) -> Result<bool> {
-    Ok(c.query_row("SELECT EXISTS(SELECT 1 FROM main.sqlite_master WHERE type = 'table' AND name = ?1)", [OWN], |r| r.get(0))?)
+fn has_own(c: &Connection, own: &str) -> Result<bool> {
+    Ok(c.query_row("SELECT EXISTS(SELECT 1 FROM main.sqlite_master WHERE type = 'table' AND name = ?1)", [own], |r| r.get(0))?)
 }
 
-/// Removes the agents of other machines, which an older dwa brought in.
-pub fn drop_others(live: &Path, machine: &str) -> Result<()> {
+/// Removes the own-table rows of other machines, which an older version brought in.
+pub fn drop_others(live: &Path, own: Option<&str>, machine: &str) -> Result<()> {
+    let Some(own) = own else { return Ok(()) };
     if !live.exists() {
         return Ok(());
     }
     let c = open(live)?;
-    if has_own(&c)? && c.query_row(&format!("SELECT EXISTS(SELECT 1 FROM {OWN} WHERE machine <> ?1)"), [machine], |r| r.get(0))? {
-        c.execute(&format!("DELETE FROM {OWN} WHERE machine <> ?1"), [machine])?;
+    if has_own(&c, own)? && c.query_row(&format!("SELECT EXISTS(SELECT 1 FROM {own} WHERE machine <> ?1)"), [machine], |r| r.get(0))? {
+        c.execute(&format!("DELETE FROM {own} WHERE machine <> ?1"), [machine])?;
     }
     Ok(())
 }
 
-/// `snapshot` without the agents, for the repo.
-pub fn snapshot_to_send(live: &Path, out: &Path) -> Result<()> {
+/// `snapshot` without the own table, for the repo.
+pub fn snapshot_to_send(live: &Path, out: &Path, own: Option<&str>) -> Result<()> {
     snapshot(live, out)?;
+    let Some(own) = own else { return Ok(()) };
     let c = Connection::open(out)?;
-    if has_own(&c)? {
+    if has_own(&c, own)? {
         // The file is made anew, so that none stays in its free pages.
-        c.execute_batch(&format!("DELETE FROM {OWN}; VACUUM;"))?;
+        c.execute_batch(&format!("DELETE FROM {own}; VACUUM;"))?;
     }
     Ok(())
 }
@@ -154,34 +153,36 @@ pub fn snapshot(live: &Path, out: &Path) -> Result<()> {
 }
 
 /// Replaces the data in `live` with `from`'s, through SQLite (its -wal stays coherent), but for the
-/// agents, which stay.
+/// own table, which stays.
 /// The caller makes sure nothing else has `live` open.
-pub fn restore(live: &Path, from: &Path) -> Result<()> {
+pub fn restore(live: &Path, from: &Path, own: Option<&str>) -> Result<()> {
     let mut c = Connection::open(live).with_context(|| format!("opening {}", live.display()))?;
     c.busy_timeout(Duration::from_secs(5))?;
-    let kept = has_own(&c)?;
-    if kept {
-        c.execute_batch(&format!("CREATE TEMP TABLE kept AS SELECT * FROM main.{OWN}"))?;
+    let kept = own.map(|o| has_own(&c, o)).transpose()?.unwrap_or(false);
+    if let (Some(o), true) = (own, kept) {
+        c.execute_batch(&format!("CREATE TEMP TABLE kept AS SELECT * FROM main.{o}"))?;
     }
     c.restore(DatabaseName::Main, from, None::<fn(rusqlite::backup::Progress)>)
         .with_context(|| format!("replacing {}", live.display()))?;
-    if has_own(&c)? {
-        c.execute_batch(&format!("DELETE FROM main.{OWN}"))?;
-        if kept {
-            c.execute_batch(&format!("INSERT INTO main.{OWN} SELECT * FROM temp.kept"))?;
+    if let Some(o) = own {
+        if has_own(&c, o)? {
+            c.execute_batch(&format!("DELETE FROM main.{o}"))?;
+            if kept {
+                c.execute_batch(&format!("INSERT INTO main.{o} SELECT * FROM temp.kept"))?;
+            }
         }
     }
     let _: String = c.query_row("PRAGMA journal_mode = WAL", [], |r| r.get(0))?;
     Ok(())
 }
 
-/// Whether the database at `path` holds any record of this format that sync shares: time or a run.
-pub fn has_records(path: &Path) -> Result<bool> {
+/// Whether the database at `path` holds any record of this format that sync shares.
+pub fn has_records(path: &Path, state: &State) -> Result<bool> {
     if !path.exists() {
         return Ok(false);
     }
     let c = open(path)?;
-    for table in ["stretch", "run"] {
+    for table in state.record_tables {
         let there = |sql: &str| c.query_row(sql, [], |r| r.get::<_, bool>(0));
         if there(&format!("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '{table}')"))?
             && there(&format!("SELECT EXISTS(SELECT 1 FROM {table})"))?
@@ -205,6 +206,7 @@ mod tests {
 
     #[test]
     fn same_data_same_hash_whatever_the_layout() {
+        let state = State { version: 3, first: 3, own_table: Some("agent"), moments: &[], record_tables: &["run"], open: |_| Ok(()) };
         let d = scratch("hash");
         let live = d.join("live.db");
         let c = Connection::open(&live).unwrap();
@@ -218,19 +220,19 @@ mod tests {
         let snap = d.join("snap.db");
         snapshot(&live, &snap).unwrap();
         assert!(!d.join("snap.db-wal").exists());
-        let h = content_hash(&live).unwrap().unwrap();
-        assert_eq!(content_hash(&snap).unwrap(), Some(h));
+        let h = content_hash(&live, &state).unwrap().unwrap();
+        assert_eq!(content_hash(&snap, &state).unwrap(), Some(h));
 
         let copy = d.join("copy.db");
-        restore(&copy, &snap).unwrap();
-        assert_eq!(content_hash(&copy).unwrap(), Some(h));
+        restore(&copy, &snap, state.own_table).unwrap();
+        assert_eq!(content_hash(&copy, &state).unwrap(), Some(h));
 
         c.execute("UPDATE t SET v = 'changed' WHERE id = 1", []).unwrap();
-        assert_ne!(content_hash(&live).unwrap(), Some(h));
-        assert_eq!(content_hash(&d.join("missing.db")).unwrap(), None);
-        assert!(!has_records(&live).unwrap());
+        assert_ne!(content_hash(&live, &state).unwrap(), Some(h));
+        assert_eq!(content_hash(&d.join("missing.db"), &state).unwrap(), None);
+        assert!(!has_records(&live, &state).unwrap());
         c.execute_batch("CREATE TABLE run (id TEXT); INSERT INTO run VALUES ('a');").unwrap();
-        assert!(has_records(&live).unwrap());
+        assert!(has_records(&live, &state).unwrap());
         drop(c);
         let _ = std::fs::remove_dir_all(d);
     }

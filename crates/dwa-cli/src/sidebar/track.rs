@@ -7,7 +7,7 @@ use super::away::Watch;
 use super::tmux::{self, Client, Snapshot};
 use super::{notice, nudged, view};
 use crate::place;
-use crate::sync::lock::{self, Lock};
+use dwa_sync::lock::{self, Lock};
 use crate::sync::Live;
 use crate::{notify, paths, programs, update, Svc};
 use anyhow::Result;

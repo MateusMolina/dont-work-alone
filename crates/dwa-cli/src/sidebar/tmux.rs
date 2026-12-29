@@ -13,7 +13,7 @@ use super::layout;
 use super::view::Window;
 pub use crate::mux::Client;
 use crate::mux::{client, env_nonempty, self_command_path, tmux, CLIENTS, MARK};
-use crate::sync::lock::{self, Lock};
+use dwa_sync::lock::{self, Lock};
 use anyhow::{Context, Result};
 use dwa_core::model::Home;
 use std::collections::{BTreeMap, HashMap};
@@ -243,7 +243,7 @@ pub fn goodbye(again: Option<String>) -> Result<()> {
         // One that failed halfway is finished.
         None if off() => return quit(),
         None => {
-            let id = crate::sync::seen::millis().to_string();
+            let id = dwa_sync::seen::millis().to_string();
             tmux(&["set-option", "-s", MORE, &id])?;
             id
         }
@@ -270,7 +270,7 @@ pub fn bye_shown() -> Result<()> {
 
 /// Presses `q` once more for the person, in 5 minutes.
 pub fn bye_later() -> Result<()> {
-    let id = crate::sync::seen::millis().to_string();
+    let id = dwa_sync::seen::millis().to_string();
     tmux(&["set-option", "-s", MORE, &id])?;
     tmux(&["run-shell", "-b", "-d", "300", &command(&format!("goodbye --again {id}")).replace('#', "##")])?;
     message("5 minutes more, then dwa asks again");

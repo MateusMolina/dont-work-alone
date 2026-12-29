@@ -3,7 +3,7 @@
 
 use crate::{cmd, mux, place, programs, Svc};
 use anyhow::{bail, Context, Result};
-use dwa_core::route::{Ending, AGENT, AGY};
+use dwa_route::{Ending, AGENT, AGY};
 use serde_json::Value;
 use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
 use std::io::{Read, Write};

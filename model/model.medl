@@ -2,7 +2,7 @@
 
 dwa shows a person who works with several agents at once where their attention goes, when to rest, and which agent needs them.
 This page is all of it that they need to know: the words, the rules, and what they cannot see.
-Each rule has a case with its result, which a test checks. How agents give work to others is on a page of its own, `route.medl`.
+Each rule has a case with its result, which a test checks. How agents give work to others is on a page of its own, `route.medl`, and syncing between machines on `sync.medl`.
 
 ## Words
 ::words
@@ -127,14 +127,6 @@ Each rule has a case with its result, which a test checks. How agents give work 
     `s` shows the time in each @repository over the last seven @day[:pl], weeks or months, closed ones too, and what came of the @def::route/run[:pl] of that stretch: by kind of work, with the model the next one goes to, and by model.
     [:case] Today is Wednesday, and you worked an hour in `shop-api` at 1 in the night: the hour stands under Tuesday, and in this week.
 
-## Several machines
-::rules-machines
-
-[:rule::sync]
-    Machines that sync share the time, the @def::break[:pl], the @def::route/run[:pl] and the settings, over a private git repository, as long as tmux runs, and lose nothing that either added. An @agent stays on its machine: no other lists it. What could not be sent goes with the next start. While the screen of `q` is open none begins, for a minute at most: the one after the second `q` sends all, if anything is left. Where both changed the same thing, that of the machine that syncs last holds on both. `↕` in the @sidebar, and on the screen of `q`, is grey when the last sync went well, white while one goes on, and yellow when it failed; `?` says when, or why.
-    [:case] The laptop is offline all morning while you work an hour on it, and half an hour on the desktop: once both have synced, the day says 1h30 on both.
-    [:case] You quit with the network down: the screen says `not synced: offline`. With an expired login it says what git said. It stays until a key, while after a sync that went well it closes by itself.
-
 ## What you cannot see
 ::unseen
 
@@ -146,6 +138,6 @@ Each rule has a case with its result, which a test checks. How agents give work 
 - **Lost with `x`:** what a program does not keep when it is asked to end, such as unsaved text in an editor without a swap file, and what a shell runs in the background.
 - **Not known:** what agents on a server do that is reached over ssh.
 - **Known to git only since the last fetch:** what `↓` counts. dwa does not fetch. Changed files that are not committed are not shown.
-- **Off by a little:** a `cd`, a commit or a moved window shows after about 4 seconds; the time of another machine, after about a minute.
+- **Off by a little:** a `cd`, a commit or a moved window shows after about 4 seconds.
 - **Not tried yet:** a real sleep of the machine, shutting it down with tmux open, a real ssh, `x` on a real agy.
 - **Only on macOS:** noticing that you are away, other than by sleep.

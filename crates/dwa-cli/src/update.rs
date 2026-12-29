@@ -1,6 +1,6 @@
 //! `dwa update`: this program replaced by that of the latest release, by hand or by itself, and what follows.
 
-use crate::route::{ask, Answer};
+use dwa_route::quota::{ask, Answer};
 use crate::sidebar::{self, notice};
 use crate::{cmd, paths, setup, sync};
 use anyhow::{bail, Context, Result};
@@ -93,7 +93,7 @@ fn update() -> Result<Option<String>> {
     let program = std::fs::canonicalize(exe()?).context("finding this program")?;
     let dir = program.parent().context("finding the folder of this program")?.to_path_buf();
     let lock = dir.join(".dwa-update.lock");
-    let Some(_lock) = sync::lock::try_exclusive(&lock) else { bail!("another update runs, or {} cannot be written", dir.display()) };
+    let Some(_lock) = dwa_sync::lock::try_exclusive(&lock) else { bail!("another update runs, or {} cannot be written", dir.display()) };
     // Another dwa may have replaced it since this one started.
     let now = version_of(&program).unwrap_or_else(|| VERSION.to_string());
     let tag = gh(&["release", "view", "--repo", repository(), "--json", "tagName", "--jq", ".tagName"])?.trim().to_string();

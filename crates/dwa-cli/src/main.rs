@@ -11,7 +11,6 @@ mod programs;
 mod route;
 mod running;
 mod setup;
-mod shell;
 mod sidebar;
 mod status;
 mod subagent;

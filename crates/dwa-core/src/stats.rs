@@ -1,13 +1,13 @@
 //! The time and the runs of the last days, weeks or months.
 
 use crate::model::Home;
-use crate::route::{self, RunView, KINDS, TIERS};
 use crate::service::Service;
 use crate::store::Store;
 use crate::time::{Day, Ts};
 use crate::timeline::{parts, within};
 use crate::Result;
 use chrono::{Datelike, Days, Months, NaiveDate};
+use dwa_route::{self as route, RunView, KINDS, TIERS};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

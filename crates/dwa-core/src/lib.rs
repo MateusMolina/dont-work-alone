@@ -7,7 +7,6 @@
 pub mod error;
 pub mod model;
 pub mod project;
-pub mod route;
 pub mod service;
 pub mod stats;
 pub mod store;
