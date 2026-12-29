@@ -377,11 +377,11 @@ fn rule_route_an_answer_has_a_model() {
     m.route(&["meaning", "--kind", "write"]).has(&["yourself", "left: claude"]).lacks(&["run "]);
     m.route(&["small", "--kind", "fix"]).has(&["yourself"]);
     assert_eq!(m.json(&["runs", "--json"]), json!([]));
-    let judged = m.route(&["judgment", "--kind", "build"]).has(&["on opus", "dwa run ", "brief.md", "brief:", "200 words", "a git worktree of its own", "ok|fixed|redone"]).run();
+    let judged = m.route(&["judgment", "--kind", "build"]).has(&["opus tier", "dwa run ", "brief.md", "brief:", "200 words", "a git worktree of its own", "ok|fixed|redone"]).run();
     m.now = "2026-12-03T09:02:00Z".into();
-    m.route(&["settled", "--kind", "build", "--reading", "151"]).has(&["on sonnet", "haiku subagent return the excerpts"]);
+    m.route(&["settled", "--kind", "build", "--reading", "151"]).has(&["sonnet tier", "haiku subagent return the excerpts"]);
     m.route(&["settled", "--kind", "build", "--reading", "150"]).lacks(&["excerpts that matter"]);
-    m.route(&["mechanical", "--kind", "research", "--reading", "900"]).has(&["on haiku"]).lacks(&["excerpts that matter", "dwa outcome"]);
+    m.route(&["mechanical", "--kind", "research", "--reading", "900"]).has(&["haiku tier: haiku on claude"]).lacks(&["excerpts that matter", "dwa outcome"]);
     assert_eq!(
         m.json(&["runs", "--json"])[0],
         json!({"id": judged, "at": "2026-12-03T09:00:00+00:00", "by": "a", "kind": "build", "answer": "judgment", "tier": "opus", "model": "opus",
@@ -401,13 +401,13 @@ fn rule_route_an_answer_has_a_model() {
 fn rule_route_ten_good_results_in_a_row_go_a_model_down() {
     let m = Machine::new("tiers");
     for _ in 0..10 {
-        let run = m.route(&["judgment", "--kind", "fix"]).has(&["on opus"]).run();
+        let run = m.route(&["judgment", "--kind", "fix"]).has(&["opus tier"]).run();
         m.dwa(&["outcome", &run, "ok"]).has(&[&run]);
     }
-    let run = m.route(&["judgment", "--kind", "fix"]).has(&["on sonnet, not opus"]).run();
-    m.route(&["judgment", "--kind", "review"]).has(&["on opus"]);
+    let run = m.route(&["judgment", "--kind", "fix"]).has(&["sonnet tier, not opus"]).run();
+    m.route(&["judgment", "--kind", "review"]).has(&["opus tier"]);
     m.dwa(&["outcome", &run, "redone"]);
-    m.route(&["judgment", "--kind", "fix"]).has(&["on opus"]);
+    m.route(&["judgment", "--kind", "fix"]).has(&["opus tier"]);
 }
 
 /// What claude and agy say at their end.
@@ -766,12 +766,12 @@ fn rule_runs_an_outcome_is_asked_for_once_and_nothing_is_lost() {
 #[test]
 fn rule_route_by_what_is_left_and_what_agy_offers() {
     let m = Machine::new("quota");
-    m.route(&["settled", "--kind", "fix"]).has(&["left: claude not known", "agy-claude not known", "on sonnet"]).lacks(&["out of date"]);
+    m.route(&["settled", "--kind", "fix"]).has(&["left: claude not known", "agy-claude not known", "sonnet tier: "]).lacks(&["out of date"]);
     m.left(9.6);
     m.agy(0.9, "gemini-5-xenon-high gemini-5-xenon-low gemini-helium-low");
     let run = m
         .route(&["settled", "--kind", "fix"])
-        .has(&["claude 10%", "agy-claude 90%", "dwa run "])
+        .has(&["claude 10%", "agy-claude 90%", "dwa run ", ": fix, sonnet tier: claude-sonnet-5-5-medium on agy\n"])
         .has(&["tell the person", "agy offers gemini-5-xenon,", "agy no longer offers gemini-4-neon"])
         .lacks(&["offers gemini-helium"])
         .run();

@@ -73,7 +73,8 @@ fn show(svc: &Svc, r: &Routed, reading: Option<u64>, continues: Option<String>) 
     let run = &r.run;
     let usual = route::TIERS[r.usual];
     let moved = if run.answer != "warm" && usual != run.tier { format!(", not {usual}, by what came of earlier runs") } else { String::new() };
-    println!("run {}: {} on {}{moved}", run.id, run.kind, run.tier);
+    let model = run.model.as_deref().unwrap_or(&run.tier);
+    println!("run {}: {}, {} tier{moved}: {model} on {}", run.id, run.kind, run.tier, run.runner);
     println!("start: write what it has to do in a file, and run this in the folder it works in, in the background:\n       dwa run {} brief.md", run.id);
     println!("       if it changes files, in a git worktree of its own: the person goes on in theirs");
     if let Some(old) = continues {
