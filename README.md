@@ -121,6 +121,7 @@ An agent that gives a task to another asks dwa who does it:
 ```sh
 dwa route settled --kind fix       # who does it, on which model, how to start it, what to tell it
 dwa run k3f9x2ab brief.md          # starts it, waits, and gives back its answer
+dwa tell k3f9x2ab "check foo.rs"   # sends it a message while it works, without stopping it
 dwa route warm --kind fix --run k3f9x2ab   # the subagent that knows the material goes on
 dwa outcome k3f9x2ab ok            # what came of it: ok, fixed or redone
 dwa runs                           # per kind of task and tier: runs, agents, tokens, outcomes; --json

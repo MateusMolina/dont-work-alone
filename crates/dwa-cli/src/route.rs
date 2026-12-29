@@ -79,6 +79,7 @@ fn show(svc: &Svc, r: &Routed, reading: Option<u64>, continues: Option<String>) 
     let model = run.model.as_deref().unwrap_or(&run.tier);
     println!("run {}: {}, {} tier{moved}: {model} on {}", run.id, run.kind, run.tier, run.runner);
     println!("start: write what it has to do in a file, and run this in the folder it works in, in the background:\n       dwa run {} brief.md", run.id);
+    println!("       while it works: dwa tell {} \"<message>\" sends it a message without stopping it", run.id);
     println!("       if it changes files, in a git worktree of its own: the person goes on in theirs");
     if let Some(old) = continues {
         println!("       the subagent of run {old} goes on: it has read the material");

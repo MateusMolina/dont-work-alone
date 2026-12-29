@@ -377,7 +377,7 @@ fn rule_route_an_answer_has_a_model() {
     m.route(&["meaning", "--kind", "write"]).has(&["yourself", "left: claude"]).lacks(&["run "]);
     m.route(&["small", "--kind", "fix"]).has(&["yourself"]);
     assert_eq!(m.json(&["runs", "--json"]), json!([]));
-    let judged = m.route(&["judgment", "--kind", "build"]).has(&["opus tier", "dwa run ", "brief.md", "brief:", "200 words", "a git worktree of its own", "ok|fixed|redone"]).run();
+    let judged = m.route(&["judgment", "--kind", "build"]).has(&["opus tier", "dwa run ", "dwa tell ", "brief.md", "brief:", "200 words", "a git worktree of its own", "ok|fixed|redone"]).run();
     m.now = "2026-12-03T09:02:00Z".into();
     m.route(&["settled", "--kind", "build", "--reading", "151"]).has(&["sonnet tier", "haiku subagent return the excerpts"]);
     m.route(&["settled", "--kind", "build", "--reading", "150"]).lacks(&["excerpts that matter"]);
@@ -412,13 +412,16 @@ fn rule_route_ten_good_results_in_a_row_go_a_model_down() {
 
 /// What claude and agy say at their end.
 const ENDS: [(&str, &str); 2] = [
-    ("claude", r#"{"result": "done", "session_id": "c1", "usage": {"input_tokens": 1000, "output_tokens": 40000, "cache_read_input_tokens": 900000}}"#),
-    ("agy", r#"{"response": "done", "conversation_id": "c1", "usage": {"total_tokens": 41000}}"#),
+    ("claude", r#"{"type": "result", "result": "done", "session_id": "c1", "usage": {"input_tokens": 1000, "output_tokens": 40000, "cache_read_input_tokens": 900000}}"#),
+    ("agy", r#"{"event": "result", "result": {"response": "done", "conversation_id": "c1", "status": "SUCCESS", "usage": {"total_tokens": 41000}}}"#),
 ];
 
-/// A program that keeps what it was started with, and says `says`.
+/// A program that keeps what it was started with and its first stdin line, and says `says`.
 fn speaks(m: &Machine, program: &str, says: &str) {
-    m.script(program, &format!("case \"$1\" in\nusage|models) exit 1 ;;\nesac\necho \"$DWA_RUN $@\" > \"$(dirname \"$0\")/args\"\necho '{says}'"));
+    m.script(
+        program,
+        &format!("case \"$1\" in\nusage|models) exit 1 ;;\nesac\necho \"$DWA_RUN $@\" > \"$(dirname \"$0\")/args\"\nIFS= read -r first; printf '%s' \"$first\" > \"$(dirname \"$0\")/stdin\"\necho '{says}'"),
+    );
 }
 
 /// Its models file gives everything to this program.
@@ -436,7 +439,14 @@ fn rule_run_claude_and_agy_alike_are_recorded_and_can_go_on() {
         let args = || m.text("bin/args").unwrap();
         let first = m.route(&["settled", "--kind", "build"]).run();
         assert_eq!(m.gives(&[&first]).out, "done\n");
-        assert!(args().starts_with(&format!("{first} -p [run {first}] - write the tests --model m ")) && args().contains(" auto --output-format json --add-dir "), "{}", args());
+        let start = if program == "claude" {
+            format!("{first} -p --input-format stream-json --output-format stream-json --verbose --model m ")
+        } else {
+            format!("{first} --print= --input-format stream-json --output-format stream-json --model m ")
+        };
+        assert!(args().starts_with(&start) && args().contains(" auto --add-dir "), "{}", args());
+        let first_in: Value = serde_json::from_str(&m.text("bin/stdin").unwrap()).unwrap();
+        assert!(first_in["message"]["content"].as_str().unwrap().contains(&format!("[run {first}] - write the tests")), "{first_in}");
         let next = m.route(&["warm", "--kind", "fix", "--run", &first]).has(&["dwa run ", &format!("of run {first} goes on")]).run();
         // agy says what the whole conversation used, claude what is new.
         let so_far = |n: i64| if program == "agy" { says.replace("41000", &(41000 * n).to_string()) } else { says.to_string() };
@@ -533,11 +543,192 @@ fn rule_run_a_long_brief_is_read_by_the_subagent() {
     let m = Machine::new("long");
     // First, for it asks claude what is left.
     let run = m.route(&["mechanical", "--kind", "run"]).run();
-    m.script("claude", "printf '%s' \"$2\" > \"$DWA_HOME/prompt\"; echo '{\"result\": \"done\"}'");
+    m.script("claude", "IFS= read -r line; printf '%s' \"$line\" > \"$DWA_HOME/prompt\"; echo '{\"type\": \"result\", \"result\": \"done\"}'");
     let brief = m.file("long.md", &"long ".repeat(50_000));
     m.exec(Path::new(DWA), &["run", &run, brief.to_str().unwrap()], "", &[("CLAUDE_CODE_SESSION_ID", "a")]).has(&["done"]);
     let prompt = std::fs::read_to_string(m.root.join("home/prompt")).unwrap();
     assert!(prompt.contains("Read the file /") && prompt.contains("long.md"), "{prompt:.200}");
+}
+
+#[test]
+fn rule_tell_claude_takes_messages_during_the_work() {
+    use std::os::unix::fs::PermissionsExt;
+    let m = Machine::new("tell-claude");
+    only(&m, "claude");
+    let run = m.route(&["settled", "--kind", "fix"]).run();
+    // Stays open until stdin closes, takes initial + 2 tells, emits one result over all of it.
+    m.script(
+        "claude",
+        r#"case "$1" in usage|models) exit 1 ;; esac
+IFS= read -r m0
+echo "$m0" > "$DWA_HOME/m0"
+touch ../ready
+IFS= read -r m1
+IFS= read -r m2
+echo "$m1" > "$DWA_HOME/m1"
+echo "$m2" > "$DWA_HOME/m2"
+echo '{"type":"result","result":"used first then second","session_id":"c1","usage":{"input_tokens":10,"output_tokens":20}}'
+while IFS= read -r _; do :; done"#,
+    );
+    let brief = m.file("brief.md", "do it").to_str().unwrap().to_string();
+    let child = m.command(Path::new(DWA), &["run", &run, &brief], &[]).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    m.until("claude ready", || m.text("ready").is_some());
+
+    // Socket dir and socket are readable by the user alone.
+    let tell_dir = m.root.join("home/tell");
+    assert_eq!(std::fs::metadata(&tell_dir).unwrap().permissions().mode() & 0o777, 0o700);
+    let socks: Vec<_> = std::fs::read_dir(&tell_dir).unwrap().map(|e| e.unwrap().path()).collect();
+    assert_eq!(socks.len(), 1);
+    assert_eq!(std::fs::metadata(&socks[0]).unwrap().permissions().mode() & 0o777, 0o600);
+
+    m.dwa(&["tell", &run, "first secret-msg"]).has(&[&format!("told run {run}"), "seen during the work"]);
+    m.dwa(&["tell", &run, "second secret-msg"]).has(&[&format!("told run {run}"), "seen during the work"]);
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(String::from_utf8(out.stdout).unwrap(), "used first then second\n");
+
+    let m1: Value = serde_json::from_str(&std::fs::read_to_string(m.root.join("home/m1")).unwrap()).unwrap();
+    let m2: Value = serde_json::from_str(&std::fs::read_to_string(m.root.join("home/m2")).unwrap()).unwrap();
+    assert_eq!(m1, json!({"type": "user", "message": {"role": "user", "content": "first secret-msg"}}));
+    assert_eq!(m2, json!({"type": "user", "message": {"role": "user", "content": "second secret-msg"}}));
+    assert_eq!(m.json(&["runs", "--json"])[0]["tokens"], 30);
+
+    // Carrier is gone and nothing of the message is stored in dwa's state.
+    assert_eq!(std::fs::read_dir(&tell_dir).unwrap().count(), 0);
+    let db = std::fs::read(m.root.join("home/dwa.db")).unwrap();
+    assert!(!db.windows(10).any(|w| w == b"secret-msg"), "message stored in db");
+}
+
+#[test]
+fn rule_tell_agy_answers_in_a_turn_of_its_own() {
+    let m = Machine::new("tell-agy");
+    only(&m, "agy");
+    let run = m.route(&["settled", "--kind", "fix"]).run();
+    // Turn 1 emits result #1 while message #2 is queued; then turn 2 emits user_input + result #2.
+    m.script(
+        "agy",
+        r#"case "$1" in usage|models) exit 1 ;; esac
+IFS= read -r m0
+touch ../ready
+IFS= read -r m1
+echo "$m1" > "$DWA_HOME/m1"
+echo '{"event":"result","result":{"conversation_id":"c1","status":"SUCCESS","response":"part one","num_turns":1,"usage":{"total_tokens":41000},"denied_actions":["a"]}}'
+echo '{"event":"step_update","step_type":"user_input"}'
+echo '{"event":"result","result":{"conversation_id":"c1","status":"SUCCESS","response":"part two","num_turns":2,"usage":{"total_tokens":60000},"denied_actions":["b"]}}'
+while IFS= read -r _; do :; done"#,
+    );
+    let brief = m.file("brief.md", "do it").to_str().unwrap().to_string();
+    let child = m.command(Path::new(DWA), &["run", &run, &brief], &[]).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    m.until("agy ready", || m.text("ready").is_some());
+
+    m.dwa(&["tell", &run, "also check y"]).has(&[&format!("told run {run}"), "seen after the present turn"]);
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let said = String::from_utf8(out.stdout).unwrap();
+    assert!(said.starts_with("part one\n\npart two\n"), "{said}");
+    assert!(said.contains("a; b"), "{said}");
+
+    let m1: Value = serde_json::from_str(&std::fs::read_to_string(m.root.join("home/m1")).unwrap()).unwrap();
+    assert_eq!(m1, json!({"event": "user", "message": {"content": "also check y"}}));
+    assert_eq!(m.json(&["runs", "--json"])[0]["tokens"], 60000, "tokens counted once across turns");
+
+    // Going on warm after a multi-turn agy run subtracts all earlier tokens.
+    let next = m.route(&["warm", "--kind", "fix", "--run", &run]).run();
+    speaks(&m, "agy", r#"{"event":"result","result":{"conversation_id":"c1","status":"SUCCESS","response":"part three","num_turns":3,"usage":{"total_tokens":75000}}}"#);
+    assert_eq!(m.gives(&[&next]).out, "part three\n");
+    assert_eq!(m.json(&["runs", "--json"])[1]["tokens"], 15000);
+}
+
+#[test]
+fn rule_tell_a_swarm_all_get_it() {
+    let m = Machine::new("tell-swarm");
+    only(&m, "claude");
+    let run = m.route(&["settled", "--kind", "build"]).run();
+    m.script(
+        "claude",
+        r#"case "$1" in usage|models) exit 1 ;; esac
+IFS= read -r _
+touch "../ready-$$"
+IFS= read -r msg
+echo "$msg" > "../got-$$"
+echo '{"type":"result","result":"ok","session_id":"c","usage":{"output_tokens":1}}'
+while IFS= read -r _; do :; done"#,
+    );
+    let brief = m.file("brief.md", "work").to_str().unwrap().to_string();
+    let children: Vec<_> = (0..3)
+        .map(|_| m.command(Path::new(DWA), &["run", &run, &brief], &[]).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap())
+        .collect();
+    m.until("all three ready", || {
+        std::fs::read_dir(&m.root).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with("ready-")).count() == 3
+    });
+
+    m.dwa(&["tell", &run, "all hear this"]).has(&[&format!("told 3 subagents of run {run}"), "seen during the work"]);
+    for c in children {
+        let out = c.wait_with_output().unwrap();
+        assert!(out.status.success());
+    }
+    let got: Vec<String> = std::fs::read_dir(&m.root)
+        .unwrap()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with("got-"))
+        .map(|e| std::fs::read_to_string(e.path()).unwrap())
+        .collect();
+    assert_eq!(got.len(), 3);
+    assert!(got.iter().all(|g| g.contains("all hear this")), "{got:?}");
+}
+
+#[test]
+fn rule_tell_ended_unknown_crashed_and_race_at_last_result() {
+    let m = Machine::new("tell-edge");
+    only(&m, "claude");
+    m.dwa(&["tell", "nosuch", "hi"]).fails().has(&["dwa route warm --kind <kind> --run <id>"]);
+
+    let run = m.route(&["settled", "--kind", "fix"]).run();
+    m.dwa(&["tell", &run, "   "]).fails().has(&["empty"]);
+    speaks(&m, "claude", ENDS[0].1);
+    assert!(m.gives(&[&run]).ok);
+    m.dwa(&["tell", &run, "late"]).fails().has(&[&format!("dwa route warm --kind fix --run {run}")]);
+
+    // After a crash (SIGKILL), tell fails and removes the stale socket.
+    let crashed = m.route(&["settled", "--kind", "fix"]).run();
+    m.script("claude", "IFS= read -r _; touch ../up; exec sleep 30");
+    let brief = m.file("brief.md", "x").to_str().unwrap().to_string();
+    let mut child = m.command(Path::new(DWA), &["run", &crashed, &brief], &[]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+    m.until("crashed run up", || m.text("up").is_some());
+    child.kill().unwrap();
+    child.wait().unwrap();
+    m.dwa(&["tell", &crashed, "after crash"]).fails().has(&[&format!("dwa route warm --kind fix --run {crashed}")]);
+    assert_eq!(std::fs::read_dir(m.root.join("home/tell")).unwrap().count(), 0, "stale socket removed");
+
+    // Race as the last result arrives: either answered or refused, never lost in silence.
+    m.script(
+        "claude",
+        r#"case "$1" in usage|models) exit 1 ;; esac
+IFS= read -r _
+sleep 0.05
+echo '{"type":"result","result":"first","session_id":"c1","usage":{"output_tokens":1}}'
+while IFS= read -r extra; do
+  echo '{"type":"result","result":"answered-race","session_id":"c1","usage":{"output_tokens":1}}'
+done"#,
+    );
+    let mut answered = 0;
+    let mut refused = 0;
+    for i in 0..8 {
+        let r = m.route(&["mechanical", "--kind", "run"]).run();
+        let c = m.command(Path::new(DWA), &["run", &r, &brief], &[]).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(35 + (i % 4) * 15));
+        let told = m.dwa(&["tell", &r, "race-msg"]);
+        let out = c.wait_with_output().unwrap();
+        let text = String::from_utf8(out.stdout).unwrap();
+        if told.ok {
+            assert!(text.contains("answered-race"), "tell succeeded but message was lost in silence: {text}");
+            answered += 1;
+        } else {
+            assert!(told.err.contains(&format!("dwa route warm --kind run --run {r}")), "{}", told.err);
+            refused += 1;
+        }
+    }
+    assert!(answered + refused == 8);
 }
 
 #[test]

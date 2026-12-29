@@ -42,8 +42,18 @@ pub trait Provider: Sync {
         headless(args)
     }
 
-    /// The arguments with which it answers one prompt and ends.
+    /// The arguments with which it runs as a subagent, taking messages on standard input and
+    /// printing JSON lines.
     fn arguments<'a>(&self, task: &Task<'a>) -> Vec<&'a str>;
+
+    /// Formats a message for the subagent's standard input (one JSON line, without newline).
+    fn message(&self, text: &str) -> String;
+
+    /// When a running subagent sees a message sent to it with `dwa tell`.
+    fn tells(&self) -> Tells;
+
+    /// What one line of the subagent's standard output says.
+    fn stream(&self, line: &str) -> Vec<Stream>;
 
     /// The id of a conversation that is about to begin, for a program that lets its caller choose it:
     /// a subagent that is stopped before it says its own can then go on. None for one that does not.
@@ -58,7 +68,18 @@ pub trait Provider: Sync {
     }
 
     /// What it printed until its end says.
-    fn told(&self, said: &[u8]) -> Told;
+    fn told(&self, said: &[u8]) -> Told {
+        let text = String::from_utf8_lossy(said);
+        let results: Vec<Told> = text
+            .lines()
+            .flat_map(|l| self.stream(l))
+            .filter_map(|s| match s {
+                Stream::Result(t) => Some(t),
+                _ => None,
+            })
+            .collect();
+        Told::combine(results, said)
+    }
 
     // -------------------------------------------------------------- its models and pools
 
@@ -150,7 +171,6 @@ pub trait Provider: Sync {
 
 /// What a subagent is started on.
 pub struct Task<'a> {
-    pub prompt: &'a str,
     pub model: &'a str,
     /// A folder it may write to beside its own.
     pub also: &'a str,
@@ -158,6 +178,24 @@ pub struct Task<'a> {
     pub conversation: Option<&'a str>,
     /// Without such a one: the id that the new one gets, from `new_conversation`.
     pub new: Option<&'a str>,
+}
+
+/// When a subagent sees a message sent to it while it works (`dwa tell`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tells {
+    /// Taken in during the present turn; one result covers all of it.
+    During,
+    /// Waits until the present turn ends, and starts a turn of its own.
+    AfterTurn,
+}
+
+/// One line of what a subagent prints while it works.
+#[derive(Debug, PartialEq)]
+pub enum Stream {
+    /// Its conversation id, before its result arrives.
+    Conversation(String),
+    /// A turn ended.
+    Result(Told),
 }
 
 /// How a subagent of `dwa run` ended, as its program says.
@@ -183,6 +221,25 @@ pub struct Told {
 }
 
 impl Told {
+    /// Combines the results of one or more turns of a run, in order.
+    pub fn combine(results: Vec<Told>, fallback: &[u8]) -> Told {
+        if results.is_empty() {
+            return Told::unread(fallback);
+        }
+        let whole = results.iter().any(|r| r.end.whole);
+        let tokens = if whole {
+            results.iter().rev().find_map(|r| r.end.tokens)
+        } else {
+            let parts: Vec<i64> = results.iter().filter_map(|r| r.end.tokens).collect();
+            (!parts.is_empty()).then(|| parts.iter().sum())
+        };
+        let conversation = results.iter().rev().find_map(|r| r.end.conversation.clone());
+        let failed = results.iter().any(|r| r.end.failed);
+        let answer = results.iter().map(|r| r.answer.as_str()).filter(|a| !a.is_empty()).collect::<Vec<_>>().join("\n\n");
+        let denied = results.into_iter().flat_map(|r| r.denied).collect();
+        Told { answer, denied, end: Ending { conversation, tokens, whole, failed } }
+    }
+
     /// Of a program that did not print what it should.
     fn unread(said: &[u8]) -> Told {
         let end = Ending { failed: true, ..Ending::default() };
@@ -379,10 +436,17 @@ mod tests {
             "permission_denials": [{"tool_name": "Bash", "tool_use_id": "t", "tool_input": {"command": "git push\n origin x"}}]}));
         let end = |c: &str, tokens: i64, whole: bool| Ending { conversation: Some(c.into()), tokens: Some(tokens), whole, failed: false };
         assert_eq!(claude, Told { answer: "done".into(), denied: vec!["Bash: git push origin x".into()], end: end("c1", 132, false) });
-        let agy = of("agy", json!({"response": "done\n", "conversation_id": "c2", "usage": {"total_tokens": 41200}, "denied_actions": ["command(git push)"]}));
+        let agy = of("agy", json!({"event": "result", "result": {"response": "done\n", "conversation_id": "c2", "status": "SUCCESS", "usage": {"total_tokens": 41200}, "denied_actions": ["command(git push)"]}}));
         assert_eq!(agy, Told { answer: "done".into(), denied: vec!["command(git push)".into()], end: end("c2", 41200, true) });
+        let two_turns = format!(
+            "{}\n{}\n",
+            json!({"event": "result", "result": {"response": "first", "conversation_id": "c2", "status": "SUCCESS", "usage": {"total_tokens": 41000}}}),
+            json!({"event": "result", "result": {"response": "second", "conversation_id": "c2", "status": "SUCCESS", "usage": {"total_tokens": 60000}}}),
+        );
+        let combined = named("agy").unwrap().told(two_turns.as_bytes());
+        assert_eq!(combined, Told { answer: "first\n\nsecond".into(), denied: Vec::new(), end: end("c2", 60000, true) });
         assert!(of("agy", json!({"response": "", "status": "SUCCESS"})).end.failed, "agy says so also when it did nothing");
-        let limit = of("claude", json!({"result": "Usage limit reached", "is_error": true}));
+        let limit = of("claude", json!({"type": "result", "result": "Usage limit reached", "is_error": true}));
         assert!(limit.end.failed && limit.answer == "Usage limit reached");
         assert_eq!(of("claude", json!([{"type": "system"}, {"type": "result", "result": "done"}])).answer, "done");
         for p in ALL {
@@ -393,10 +457,13 @@ mod tests {
 
     #[test]
     fn both_are_asked_alike() {
-        let of = |name: &str, conversation: Option<&str>, new: Option<&str>| named(name).unwrap().arguments(&Task { prompt: "P", model: "m", also: "/x", conversation, new }).join(" ");
-        assert_eq!(of("claude", Some("c1"), None), "-p P --model m --permission-mode auto --output-format json --add-dir /x --resume c1");
-        assert_eq!(of("claude", None, Some("u1")), "-p P --model m --permission-mode auto --output-format json --add-dir /x --session-id u1");
-        assert_eq!(of("agy", None, None), "-p P --model m --mode auto --output-format json --add-dir /x");
+        let of = |name: &str, conversation: Option<&str>, new: Option<&str>| named(name).unwrap().arguments(&Task { model: "m", also: "/x", conversation, new }).join(" ");
+        assert_eq!(of("claude", Some("c1"), None), "-p --input-format stream-json --output-format stream-json --verbose --model m --permission-mode auto --add-dir /x --resume c1");
+        assert_eq!(of("claude", None, Some("u1")), "-p --input-format stream-json --output-format stream-json --verbose --model m --permission-mode auto --add-dir /x --session-id u1");
+        assert_eq!(of("agy", None, None), "--print= --input-format stream-json --output-format stream-json --model m --mode auto --add-dir /x");
+        assert_eq!(named("claude").unwrap().message("hi"), r#"{"message":{"content":"hi","role":"user"},"type":"user"}"#);
+        assert_eq!(named("agy").unwrap().message("hi"), r#"{"event":"user","message":{"content":"hi"}}"#);
+        assert_eq!((named("claude").unwrap().tells(), named("agy").unwrap().tells()), (Tells::During, Tells::AfterTurn));
     }
 
     #[test]

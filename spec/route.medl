@@ -32,6 +32,13 @@ Claude and agy are treated alike: each rule holds for both.
     [:case] A route says agy. The subagent works 12 minutes and uses 41,000 tokens: dwa records both, and the agent only gives the outcome.
     [:case] An agent got a route at 10:00, reads for 20 minutes, and starts the subagent at 10:20: it is refused as too old, and the agent asks for a new route.
 
+[:rule::tell]
+    While a @def::run works, `dwa tell` sends its @subagent[:pl] a message without stopping them. It returns at once and says whether the message is seen during the work or after the present turn; all subagents of a swarm get it, and it says how many. If the run has ended or is not known, `dwa tell` fails and names `dwa route warm --kind <kind> --run <id>`. A message handed over just as the last result comes is either passed on and answered or refused, never lost in silence; nothing of what is written is kept.
+    [:case] A claude subagent is in the middle of a task when you send it two corrections with `dwa tell`: each returns at once saying it will be seen during the work, and `dwa run` returns one answer that took both into account in order.
+    [:case] An agy subagent is in the middle of a task when you send it a message with `dwa tell`: it returns at once saying it will be seen after the present turn, agy answers in a turn of its own, and `dwa run` returns the answers of all turns in order with the tokens counted once.
+    [:case] Three subagents work on one run: `dwa tell` reaches all three and says how many got it.
+    [:case] You run `dwa tell` on a run that has ended, crashed, or is not known, or as the last result closes it: it fails and names `dwa route warm --kind <kind> --run <id>`.
+
 [:rule::ask]
     A @subagent started in any other way is refused, and its @dwa/agent is told to ask for a @def::route. If it says why none fits, its program asks the person, who sees the reason. A yes holds for that one start, also when the person chose not to be asked again. Where nobody can answer, it stays refused.
     [:case] A claude starts a subagent with its own tool, and gives no reason: it is refused and told to ask for a route. You are not asked.

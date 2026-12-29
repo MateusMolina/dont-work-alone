@@ -103,6 +103,13 @@ pub enum Cmd {
         #[arg(long, value_name = "WHY")]
         no_route: Option<String>,
     },
+    /// Send a message to a running subagent without stopping it
+    Tell {
+        /// The run id
+        run: String,
+        /// What to tell it
+        message: String,
+    },
     /// Record what came of a run: `ok` (taken as it was), `fixed` (after small fixes) or `redone`
     Outcome {
         /// The run id
@@ -166,7 +173,7 @@ pub enum Cmd {
 
 /// Commands that only read: nothing to send after them.
 fn writes(cmd: &Cmd) -> bool {
-    !matches!(cmd, Cmd::Status { .. } | Cmd::Where | Cmd::Go { .. } | Cmd::Runs { .. } | Cmd::Config(cmd::ConfigCmd::Get { .. }))
+    !matches!(cmd, Cmd::Status { .. } | Cmd::Where | Cmd::Go { .. } | Cmd::Runs { .. } | Cmd::Tell { .. } | Cmd::Config(cmd::ConfigCmd::Get { .. }))
 }
 
 /// The clock: `DWA_NOW` when set (and valid), the machine's otherwise.
