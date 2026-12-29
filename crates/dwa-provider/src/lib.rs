@@ -479,9 +479,11 @@ mod tests {
         assert_eq!(claude.stream(&line), vec![Stream::Tool("Read: src/main.rs".into()), Stream::Tool("Bash: cargo test\n--locked".into())]);
 
         let agy = named("agy").unwrap();
-        assert_eq!(agy.stream(&json!({"event": "step_update", "step_type": "user_input"}).to_string()), Vec::new());
-        assert_eq!(agy.stream(&json!({"event": "step_update", "tool_name": "read_file", "args": {"Path": "README.md"}}).to_string()), vec![Stream::Tool("read_file: README.md".into())]);
-        assert_eq!(agy.stream(&json!({"event": "step_update", "step": {"tool_name": "run_command", "command": "ls"}}).to_string()), vec![Stream::Tool("run_command: ls".into())]);
+        // As a real one says it.
+        let step = |state: &str| json!({"event": "step_update", "step_update": {"conversation_id": "c", "step_index": 2, "state": state, "step_type": "tool", "tool_name": "run_command",
+            "tool_info": {"name": "run_command", "parameters": {"CommandLine": "sleep 8"}}}}).to_string();
+        assert_eq!(agy.stream(&step("ACTIVE")), vec![Stream::Conversation("c".into()), Stream::Tool("run_command: sleep 8".into())]);
+        assert_eq!(agy.stream(&step("DONE")), vec![Stream::Conversation("c".into())], "once for each");
     }
 
     #[test]

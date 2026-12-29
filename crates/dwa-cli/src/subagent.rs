@@ -160,8 +160,10 @@ fn bind_tell(run_id: &str) -> Result<(UnixListener, SocketGuard)> {
     Ok((listener, SocketGuard { path }))
 }
 
-fn close_socket(listener: &mut Option<UnixListener>, path: &Path) {
-    let _ = std::fs::remove_file(path);
+fn close_socket(listener: &mut Option<UnixListener>, socket: &Option<SocketGuard>) {
+    if let Some(s) = socket {
+        let _ = std::fs::remove_file(&s.path);
+    }
     listener.take();
 }
 
@@ -233,7 +235,7 @@ pub fn tell(svc: &Svc, id: &str, message: &str) -> Result<()> {
     }
 
     if sent == 0 {
-        bail!("run {} is not working any more: to go on with it, run `dwa route warm --kind {} --run {}`", run.id, run.kind, run.id);
+        bail!("run {} does not work any more, or cannot be told anything: to go on with it once it has ended, run `dwa route warm --kind {} --run {}`", run.id, run.kind, run.id);
     }
     let by = dwa_provider::named(&run.runner).unwrap_or_else(dwa_provider::unnamed);
     let when = match by.tells() {
@@ -308,14 +310,14 @@ pub fn run(svc: &Svc, what: &str, brief: &Path, no_route: Option<&str>) -> Resul
         signal_hook::flag::register(signal, asked.clone())?;
     }
     let mut signals = signal_hook::iterator::Signals::new([SIGHUP, SIGINT, SIGTERM])?;
-    let (listener, sock_guard) = bind_tell(&run.id)?;
-    let mut listener = Some(listener);
+    // Not every folder can hold a socket: then it works all the same, and `dwa tell` does not reach it.
+    let (mut listener, socket) = bind_tell(&run.id).map_or((None, None), |(l, s)| (Some(l), Some(s)));
 
     let child = Command::new(program).args(&args).env(RUN, &run.id).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn();
     let mut child = match child {
         Ok(c) => c,
         Err(e) => {
-            close_socket(&mut listener, &sock_guard.path);
+            close_socket(&mut listener, &socket);
             svc.over(&start, Ending { failed: true, ..Ending::default() })?;
             return Err(e).with_context(|| format!("starting {program}"));
         }
@@ -411,14 +413,14 @@ pub fn run(svc: &Svc, what: &str, brief: &Path, no_route: Option<&str>) -> Resul
             }
 
             if eof {
-                close_socket(&mut listener, &sock_guard.path);
+                close_socket(&mut listener, &socket);
                 child_stdin.take();
                 break;
             }
 
             if let Ok(Some(s)) = child.try_wait() {
                 status = Some(s);
-                close_socket(&mut listener, &sock_guard.path);
+                close_socket(&mut listener, &socket);
                 child_stdin.take();
                 break;
             }
@@ -428,13 +430,13 @@ pub fn run(svc: &Svc, what: &str, brief: &Path, no_route: Option<&str>) -> Resul
             }
 
             if pending == 0 {
-                close_socket(&mut listener, &sock_guard.path);
+                close_socket(&mut listener, &socket);
                 child_stdin.take();
                 break;
             }
         }
     } else {
-        close_socket(&mut listener, &sock_guard.path);
+        close_socket(&mut listener, &socket);
         child_stdin.take();
     }
 

@@ -613,7 +613,7 @@ touch ../ready
 IFS= read -r m1
 echo "$m1" > "$DWA_HOME/m1"
 echo '{"event":"result","result":{"conversation_id":"c1","status":"SUCCESS","response":"part one","num_turns":1,"usage":{"total_tokens":41000},"denied_actions":["a"]}}'
-echo '{"event":"step_update","step_type":"user_input"}'
+echo '{"event":"step_update","step_update":{"state":"DONE","step_type":"user_input"}}'
 echo '{"event":"result","result":{"conversation_id":"c1","status":"SUCCESS","response":"part two","num_turns":2,"usage":{"total_tokens":60000},"denied_actions":["b"]}}'
 while IFS= read -r _; do :; done"#,
     );
@@ -637,6 +637,17 @@ while IFS= read -r _; do :; done"#,
     speaks(&m, "agy", r#"{"event":"result","result":{"conversation_id":"c1","status":"SUCCESS","response":"part three","num_turns":3,"usage":{"total_tokens":75000}}}"#);
     assert_eq!(m.gives(&[&next]).out, "part three\n");
     assert_eq!(m.json(&["runs", "--json"])[1]["tokens"], 15000);
+}
+
+#[test]
+fn rule_run_works_where_nothing_can_be_told() {
+    let m = Machine::new("no-socket");
+    speaks(&m, "claude", ENDS[0].1);
+    let run = m.route(&["settled", "--kind", "fix"]).run();
+    let db = m.dwa(&["where"]).out.lines().next().unwrap().trim_start_matches("state").trim().split(" (").next().unwrap().to_string();
+    // In the place of the folder of its sockets.
+    std::fs::write(Path::new(&db).with_file_name("tell"), "").unwrap();
+    assert!(m.gives(&[&run]).ok);
 }
 
 #[test]
@@ -754,11 +765,11 @@ printf '%s\n' '{{"type":"result","result":"done","session_id":"c1","usage":{{"ou
             format!(
                 r#"case "$1" in usage|models) exit 1 ;; esac
 IFS= read -r _
-printf '%s\n' '{{"event":"step_update","step_type":"user_input"}}'
-printf '%s\n' '{{"event":"step_update","tool_name":"run_command","args":{{"CommandLine":"echo {long}\nline2"}}}}'
-printf '%s\n' '{{"event":"step_update","tool_name":"read_file","args":{{"Path":"skipped.rs"}}}}'
+printf '%s\n' '{{"event":"step_update","step_update":{{"state":"DONE","step_type":"user_input"}}}}'
+printf '%s\n' '{{"event":"step_update","step_update":{{"state":"ACTIVE","step_type":"tool","tool_name":"run_command","tool_info":{{"parameters":{{"CommandLine":"echo {long}\nline2"}}}}}}}}'
+printf '%s\n' '{{"event":"step_update","step_update":{{"state":"ACTIVE","step_type":"tool","tool_name":"read_file","tool_info":{{"parameters":{{"Path":"skipped.rs"}}}}}}}}'
 sleep 1.1
-printf '%s\n' '{{"event":"step_update","tool_name":"edit_file","args":{{"Path":"kept.rs"}}}}'
+printf '%s\n' '{{"event":"step_update","step_update":{{"state":"ACTIVE","step_type":"tool","tool_name":"edit_file","tool_info":{{"parameters":{{"Path":"kept.rs"}}}}}}}}'
 printf '%s\n' '{{"event":"result","result":{{"conversation_id":"c1","status":"SUCCESS","response":"done","usage":{{"total_tokens":5}}}}}}'"#
             ),
             "run_command: echo",

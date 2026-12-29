@@ -67,14 +67,9 @@ impl Provider for Agy {
         match v["event"].as_str() {
             Some("result") if v["result"].is_object() => vec![result(&v["result"])],
             Some("step_update") => {
-                let mut out = Vec::new();
-                if let Some(c) = text(&v, "conversation_id") {
-                    out.push(Stream::Conversation(c.into()));
-                }
-                if let Some(tool) = step_tool(&v) {
-                    out.push(Stream::Tool(tool));
-                }
-                out
+                let step = &v["step_update"];
+                let conversation = text(step, "conversation_id").map(|c| Stream::Conversation(c.into()));
+                conversation.into_iter().chain(step_tool(step).map(Stream::Tool)).collect()
             }
             Some(_) => text(&v, "conversation_id").map(|c| Stream::Conversation(c.into())).into_iter().collect(),
             None if v["response"].is_string() || v["status"].is_string() => vec![result(&v)],
@@ -212,17 +207,12 @@ impl Provider for Agy {
     }
 }
 
-/// What tool a `step_update` event names, and what it is for if given.
-fn step_tool(v: &Value) -> Option<String> {
-    let step = ["step_update", "step", "data"].iter().map(|k| &v[*k]).find(|o| o.is_object()).unwrap_or(v);
-    let name = text(step, "tool_name")?;
-    let detail = ["description", "summary", "command", "CommandLine", "file_path", "Path", "AbsolutePath", "Query", "pattern"]
-        .iter()
-        .find_map(|k| text(step, k).or_else(|| text(&step["args"], k)).or_else(|| text(&step["tool_args"], k)).or_else(|| text(&step["input"], k)));
-    Some(match detail {
-        Some(what) => format!("{name}: {what}"),
-        None => name.to_string(),
-    })
+/// The tool that a `step_update` says is begun, and what it is for. It says so again at its end.
+fn step_tool(step: &Value) -> Option<String> {
+    let name = text(step, "tool_name").filter(|_| step["state"] == "ACTIVE")?;
+    let given = &step["tool_info"]["parameters"];
+    let what = ["CommandLine", "AbsolutePath", "TargetFile", "Path", "Query", "Url"].iter().find_map(|k| text(given, k));
+    Some(what.map_or_else(|| name.to_string(), |w| format!("{name}: {w}")))
 }
 
 /// From `agy usage --json`.
