@@ -24,7 +24,9 @@ pub mod keys {
     pub const TARGET: &str = "target";
     /// Whether the sidebar shows what git says of each window: `on` or `off`.
     pub const GIT: &str = "show-git";
-    pub const USER: &[&str] = &[CIRCLE, BREAK, AWAY, DAY_START, GIT];
+    /// Whether a subagent needs a route: `on` or `off`.
+    pub const ROUTE: &str = "route";
+    pub const USER: &[&str] = &[CIRCLE, BREAK, AWAY, DAY_START, GIT, ROUTE];
 
     pub fn default_of(key: &str) -> Option<&'static str> {
         match key {
@@ -34,6 +36,7 @@ pub mod keys {
             DAY_START => Some("4"),
             TARGET => Some("8"),
             GIT => Some("on"),
+            ROUTE => Some("off"),
             _ => Some(dwa_provider::named(resume_kind(key)?)?.resume()),
         }
     }
@@ -273,7 +276,7 @@ impl<S: Store> Service<S> {
                 value.map(str::to_string)
             }
             _ if !keys::USER.contains(&key) => return Err(Self::unknown(key)),
-            Some(v) if key == keys::GIT => match v.trim() {
+            Some(v) if [keys::GIT, keys::ROUTE].contains(&key) => match v.trim() {
                 v @ ("on" | "off") => Some(v.to_string()),
                 _ => return Err(Error::invalid(format!("{key} is on or off, not '{v}'"))),
             },
@@ -299,6 +302,16 @@ impl<S: Store> Service<S> {
 
     pub fn shows_git(&self) -> Result<bool> {
         Ok(self.store.setting(keys::GIT)?.as_deref() != Some("off"))
+    }
+
+    /// Whether a subagent that `dwa run` does not start is refused.
+    pub fn routes(&self) -> Result<bool> {
+        Ok(self.routing_chosen()? == Some(true))
+    }
+
+    /// The same as the person chose it, if they did.
+    pub fn routing_chosen(&self) -> Result<Option<bool>> {
+        Ok(self.store.setting(keys::ROUTE)?.map(|v| v == "on"))
     }
 
     /// The seconds without input after which the person is away.

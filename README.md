@@ -116,7 +116,10 @@ dwa status --json      # clock, break, day and agents, for status lines and scri
 
 ## Giving work away
 
-An agent that gives a task to another asks dwa who does it:
+This part is off until you turn it on: `dwa setup` asks, and `dwa config set route on` or `off` changes it at any
+time, for all machines that sync. While it is off no subagent is refused, and the sidebar still counts them.
+
+With it on, an agent that gives a task to another asks dwa who does it:
 
 ```sh
 dwa route settled --kind fix       # who does it, on which model, how to start it, what to tell it

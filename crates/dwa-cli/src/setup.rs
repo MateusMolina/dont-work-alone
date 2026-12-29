@@ -1,6 +1,7 @@
 //! `dwa setup`: what makes the agents of this machine run `dwa hook`, and tmux start dwa. What it writes comes out of this program, so the two agree.
 
-use crate::{mux, paths, sync, update};
+use crate::{mux, paths, programs, sync, update};
+use dwa_core::service::keys;
 use anyhow::{anyhow, bail, Result};
 use dwa_provider::connect::{home, read, write, Connection, Now};
 use dwa_provider::ALL;
@@ -106,6 +107,33 @@ pub fn refresh() -> Result<()> {
     Ok(())
 }
 
+/// What the person answers to `question`: none without a line to read, and no unless they say yes.
+fn ask(question: &str) -> Result<Option<bool>> {
+    print!("{question} [y/N] ");
+    std::io::stdout().flush()?;
+    let mut answer = String::new();
+    let read = std::io::stdin().read_line(&mut answer)?;
+    Ok((read > 0).then(|| matches!(answer.trim().to_lowercase().as_str(), "y" | "yes")))
+}
+
+/// Asks once whether dwa routes subagents (::switch); it is off until the person says yes.
+fn routing(silent: bool) -> Result<()> {
+    let svc = programs::open()?;
+    if svc.routing_chosen()?.is_none() && !silent {
+        println!("dwa can also choose the program and the model of each subagent, by what is left of your quotas. Agents are then to start them by `dwa run`, and any other way is refused.");
+        if let Some(yes) = ask("Turn routing on?")? {
+            svc.set_setting(keys::ROUTE, Some(if yes { "on" } else { "off" }))?;
+        }
+    }
+    println!("{}", said_of_routing(&svc)?);
+    Ok(())
+}
+
+fn said_of_routing(svc: &crate::Svc) -> Result<String> {
+    let (now, other) = if svc.routes()? { ("on", "off") } else { ("off", "on") };
+    Ok(format!("routing: {now} (`dwa config set {} {other}`)", keys::ROUTE))
+}
+
 pub fn command(s: Setup) -> Result<()> {
     if s.check {
         return check();
@@ -115,6 +143,7 @@ pub fn command(s: Setup) -> Result<()> {
     }
     let mut failed = 0;
     let mut todo = Vec::new();
+    let mut agents = false;
     for (kind, c) in connections()? {
         match c {
             Err(e) => {
@@ -122,6 +151,7 @@ pub fn command(s: Setup) -> Result<()> {
                 eprintln!("{kind}: {e:#}");
             }
             Ok(c) => {
+                agents |= kind != TMUX && c.now != Now::Absent;
                 if let Some(note) = c.note {
                     println!("{kind}: {note}");
                 }
@@ -138,11 +168,7 @@ pub fn command(s: Setup) -> Result<()> {
         if !s.yes {
             println!("dwa will write, so that agents report to it and tmux starts it:");
             todo.iter().flat_map(|(_, c)| &c.files).for_each(|(f, _)| println!("  {}", f.display()));
-            print!("Go on? [y/N] ");
-            std::io::stdout().flush()?;
-            let mut answer = String::new();
-            std::io::stdin().read_line(&mut answer)?;
-            if !matches!(answer.trim().to_lowercase().as_str(), "y" | "yes") {
+            if ask("Go on?")? != Some(true) {
                 bail!("nothing was written (`dwa setup --yes` does not ask)");
             }
         }
@@ -156,6 +182,9 @@ pub fn command(s: Setup) -> Result<()> {
             }
         }
         println!("agents and tmux servers that you start from now on have dwa; in a tmux that runs, `dwa` brings it");
+    }
+    if agents {
+        routing(s.yes)?;
     }
     if !sync::enabled(&paths::location()?) {
         println!("to share all of it between machines: `dwa sync init <url>`, with a private git repository");
@@ -194,6 +223,9 @@ fn check() -> Result<()> {
         if let Some(note) = note {
             println!("{kind}: {note}");
         }
+    }
+    if let Ok(said) = programs::open().and_then(|svc| said_of_routing(&svc)) {
+        println!("{said}");
     }
     if wrong {
         bail!("a connection is not the one this dwa writes");

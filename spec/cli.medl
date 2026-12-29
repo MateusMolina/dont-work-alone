@@ -19,7 +19,7 @@ What its commands are about is on the other pages: the clock and the sidebar on 
 ::rules
 
 [:rule::setup]
-    `dwa setup` connects the programs of @dwa/agent[:pl] that are on the machine, and tmux, to dwa. It names the files first and writes nothing until the person agrees; `--yes` does not ask. What is not dwa's in those files stays as it is, and a file that it cannot read is left alone. `--check` says what is connected, and `--remove` takes away what it wrote; the @def::state stays.
+    `dwa setup` connects the programs of @dwa/agent[:pl] that are on the machine, and tmux, to dwa. It names the files first and writes nothing until the person agrees; `--yes` does not ask. Then it asks whether to turn on routing (@route/switch), which `--yes` leaves as it is. What is not dwa's in those files stays as it is, and a file that it cannot read is left alone. `--check` says what is connected, and `--remove` takes away what it wrote; the @def::state stays.
     [:case] `hooks.json` of agy has a hook of your own. You run `dwa setup` and answer `n`: nothing was written. You run it again and answer `y`, and later `dwa setup --remove`: your hook is there as before, and nothing of dwa.
     [:case] The configuration of tmux already starts dwa with a line of your own: `dwa setup` adds none, and `--remove` leaves yours.
 

@@ -79,7 +79,7 @@ answers() { git -C "$DWA_HOME/.sync" config remote.origin.uploadpack "$1"; }
 fresh() {
   mkdir -p "$DWA_HOME" "$root/work" "$CLAUDE_CONFIG_DIR"; build; conf
   project shop-api fix-login; project shop-web main; project notes main
-  "$DWA" config set machine mock >/dev/null; "$DWA" config set auto-update off >/dev/null; data; synced
+  "$DWA" config set machine mock >/dev/null; "$DWA" config set auto-update off >/dev/null; "$DWA" config set route on >/dev/null; data; synced
 }
 size() { echo "-x $(tput cols 2>/dev/null || echo 160) -y $(tput lines 2>/dev/null || echo 45)"; }
 full() {

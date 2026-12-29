@@ -271,7 +271,7 @@ pub fn run(svc: &Svc, what: &str, brief: &Path, no_route: Option<&str>) -> Resul
     }
     let id = match no_route.map(str::trim) {
         None => svc.run_of(what)?.id,
-        Some(_) if inside() => bail!("without a route only the person lets a subagent start, and nobody can ask them here: run `dwa route`"),
+        Some(_) if inside() && svc.routes()? => bail!("without a route only the person lets a subagent start, and nobody can ask them here: run `dwa route`"),
         Some("") => bail!("--no-route says why no route fits"),
         Some(_) => {
             let known = what.split_once(':').filter(|(p, m)| dwa_provider::named(p).is_some() && !m.is_empty());

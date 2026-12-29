@@ -149,6 +149,11 @@ impl Machine {
     }
 
     /// `dwa route`, as the agent `a` runs it.
+    /// Turns routing on.
+    fn routes(&self) {
+        self.dwa(&["config", "set", "route", "on"]).has(&["route = on"]);
+    }
+
     fn route(&self, args: &[&str]) -> Said {
         self.exec(Path::new(DWA), &[&["route"], args].concat(), "", &[("CLAUDE_CODE_SESSION_ID", "a")])
     }
@@ -814,6 +819,7 @@ fn rule_denied_the_agent_hears_what_its_subagent_was_not_allowed() {
 #[test]
 fn rule_ask_without_a_route_only_the_person_lets_a_subagent_start() {
     let m = Machine::new("ask");
+    m.routes();
     let what = |agy: bool, tool: &str, text: &str| m.asks(agy, tool, text, &[], "default");
     for (agy, ask) in [(false, "ask"), (true, "force_ask")] {
         let (said, why) = what(agy, "Agent", "Do it").unwrap();
@@ -853,8 +859,43 @@ fn rule_ask_without_a_route_only_the_person_lets_a_subagent_start() {
 }
 
 #[test]
+fn rule_switch_routing_is_off_until_the_person_turns_it_on() {
+    let m = Machine::new("switch");
+    m.hook("SessionStart", json!({"session_id": "a", "source": "startup"})).silent();
+    m.hook("UserPromptSubmit", json!({"session_id": "a"})).silent();
+    let starts = [("Agent", "Do it"), ("Agent", "no route: x"), ("Bash", "claude -p hi"), ("Bash", "dwa run claude:opus b.md --no-route x")];
+    let refused = |env: &[(&str, &str)]| [false, true].iter().map(|agy| starts.iter().filter(|(tool, text)| m.asks(*agy, tool, text, env, "default").is_some()).count()).sum::<usize>();
+    assert_eq!((refused(&[]), refused(&[("DWA_RUN", "r")])), (0, 0));
+    m.hook("SubagentStart", json!({"session_id": "a", "agent_id": "s1", "agent_type": "general-purpose"})).silent();
+    assert_eq!(m.json(&["runs", "--json"]).as_array().unwrap().len(), 1);
+    m.route(&["settled", "--kind", "fix"]).has(&["dwa run "]);
+    m.dwa(&["config", "set", "route", "maybe"]).fails();
+    m.routes();
+    assert_eq!(refused(&[]), 8);
+    m.dwa(&["config", "set", "route", "off"]).has(&["route = off"]);
+    assert_eq!(refused(&[]), 0);
+}
+
+#[test]
+fn rule_switch_setup_asks_once() {
+    for (answer, now) in [("y\n", "routing: on"), ("\n", "routing: off")] {
+        let m = Machine::new(&format!("asks-{}", answer.trim()));
+        m.dwa(&["setup", "--yes"]).lacks(&["routing"]);
+        m.file("person/.claude/settings.json", "{}");
+        // Not answered, by `--yes` or by an end of the input, is not chosen.
+        m.dwa(&["setup", "--yes"]).has(&["claude: wrote", "routing: off"]).lacks(&["Turn routing on?"]);
+        m.dwa(&["setup"]).has(&["Turn routing on? [y/N]", "routing: off"]);
+        m.exec(Path::new(DWA), &["setup"], answer, &[]).has(&["Turn routing on? [y/N]", now]);
+        m.dwa(&["setup"]).has(&[now]).lacks(&["[y/N]"]);
+        m.dwa(&["setup", "--check"]).has(&[now]);
+        assert_eq!(m.asks(false, "Agent", "Do it", &[], "default").is_some(), now.ends_with("on"));
+    }
+}
+
+#[test]
 fn rule_ask_one_that_stands_in_for_a_tool_needs_none() {
     let m = Machine::new("free");
+    m.routes();
     let input = |kind: &str| json!({"session_id": "a", "tool_name": "Agent", "tool_input": {"description": "x", "subagent_type": kind}});
     m.hook("PreToolUse", input("web-fetch")).silent();
     m.hook("PreToolUse", input("Explore")).has(&["deny"]);
@@ -863,6 +904,7 @@ fn rule_ask_one_that_stands_in_for_a_tool_needs_none() {
 #[test]
 fn rule_person_an_agent_to_talk_to_needs_no_route() {
     let m = Machine::new("person");
+    m.routes();
     for agy in [false, true] {
         for c in ["tmux new-window 'claude \"plan the checkout with me\"'", "agy -i 'plan it with me'", "claude"] {
             assert_eq!(m.asks(agy, "Bash", c, &[], "default"), None, "{c}");
@@ -1070,7 +1112,7 @@ fn rule_setup_connects_the_agents_that_are_there_and_leaves_the_rest() {
     // It writes nothing until the person agrees.
     m.exec(Path::new(DWA), &["setup"], "n\n", &[]).fails().has(&["skills/dwa/hooks/hooks.json", "[y/N]"]);
     assert_eq!(m.text(claude), None);
-    m.exec(Path::new(DWA), &["setup"], "y\n", &[]).has(&["claude: wrote", "agy: wrote"]);
+    m.exec(Path::new(DWA), &["setup"], "y\nn\n", &[]).has(&["claude: wrote", "agy: wrote"]);
     m.dwa(&["setup", "--check"]).has(&["claude: connected\n", "agy: connected"]);
     let hooks: Value = serde_json::from_str(&m.text(claude).unwrap()).unwrap();
     let end = &hooks["hooks"]["SessionEnd"][0]["hooks"][0];
