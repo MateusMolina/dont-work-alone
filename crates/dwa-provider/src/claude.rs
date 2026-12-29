@@ -236,9 +236,27 @@ fn stream_value(v: &Value) -> Vec<Stream> {
     match v["type"].as_str() {
         Some("result") => vec![Stream::Result(Told::of(v, RESULT, denied))],
         Some("system") => text(v, "session_id").map(|id| Stream::Conversation(id.into())).into_iter().collect(),
+        Some("assistant") => v["message"]["content"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|b| b["type"] == "tool_use")
+            .filter_map(tool_use)
+            .map(Stream::Tool)
+            .collect(),
         None if v["result"].is_string() || v["is_error"].is_boolean() => vec![Stream::Result(Told::of(v, RESULT, denied))],
         _ => Vec::new(),
     }
+}
+
+fn tool_use(block: &Value) -> Option<String> {
+    let name = text(block, "name")?;
+    let input = &block["input"];
+    let what = ["command", "file_path", "path", "pattern", "query", "url", "description"].iter().find_map(|k| text(input, k));
+    Some(match what {
+        Some(what) => format!("{name}: {what}"),
+        None => name.to_string(),
+    })
 }
 
 /// What was denied: the tool, and what it was for.

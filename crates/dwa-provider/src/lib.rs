@@ -194,6 +194,8 @@ pub enum Tells {
 pub enum Stream {
     /// Its conversation id, before its result arrives.
     Conversation(String),
+    /// A tool it is using, as a short description.
+    Tool(String),
     /// A turn ended.
     Result(Told),
 }
@@ -464,6 +466,22 @@ mod tests {
         assert_eq!(named("claude").unwrap().message("hi"), r#"{"message":{"content":"hi","role":"user"},"type":"user"}"#);
         assert_eq!(named("agy").unwrap().message("hi"), r#"{"event":"user","message":{"content":"hi"}}"#);
         assert_eq!((named("claude").unwrap().tells(), named("agy").unwrap().tells()), (Tells::During, Tells::AfterTurn));
+    }
+
+    #[test]
+    fn stream_reports_tool_use_for_claude_and_agy() {
+        let claude = named("claude").unwrap();
+        let line = json!({"type": "assistant", "message": {"content": [
+            {"type": "text", "text": "thinking"},
+            {"type": "tool_use", "name": "Read", "input": {"file_path": "src/main.rs"}},
+            {"type": "tool_use", "name": "Bash", "input": {"command": "cargo test\n--locked"}}
+        ]}}).to_string();
+        assert_eq!(claude.stream(&line), vec![Stream::Tool("Read: src/main.rs".into()), Stream::Tool("Bash: cargo test\n--locked".into())]);
+
+        let agy = named("agy").unwrap();
+        assert_eq!(agy.stream(&json!({"event": "step_update", "step_type": "user_input"}).to_string()), Vec::new());
+        assert_eq!(agy.stream(&json!({"event": "step_update", "tool_name": "read_file", "args": {"Path": "README.md"}}).to_string()), vec![Stream::Tool("read_file: README.md".into())]);
+        assert_eq!(agy.stream(&json!({"event": "step_update", "step": {"tool_name": "run_command", "command": "ls"}}).to_string()), vec![Stream::Tool("run_command: ls".into())]);
     }
 
     #[test]

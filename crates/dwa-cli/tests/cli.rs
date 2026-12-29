@@ -732,6 +732,59 @@ done"#,
 }
 
 #[test]
+fn run_shows_tool_use_on_stderr_rate_limited_and_bounded() {
+    let long = "x".repeat(180);
+    let cases = [
+        (
+            "claude",
+            format!(
+                r#"case "$1" in usage|models) exit 1 ;; esac
+IFS= read -r _
+printf '%s\n' '{{"type":"assistant","message":{{"content":[{{"type":"tool_use","name":"Bash","input":{{"command":"echo {long}\nline2"}}}}]}}}}'
+printf '%s\n' '{{"type":"assistant","message":{{"content":[{{"type":"tool_use","name":"Read","input":{{"file_path":"skipped.rs"}}}}]}}}}'
+sleep 1.1
+printf '%s\n' '{{"type":"assistant","message":{{"content":[{{"type":"tool_use","name":"Edit","input":{{"file_path":"kept.rs"}}}}]}}}}'
+printf '%s\n' '{{"type":"result","result":"done","session_id":"c1","usage":{{"output_tokens":5}}}}'"#
+            ),
+            "Bash: echo",
+            "Edit: kept.rs",
+        ),
+        (
+            "agy",
+            format!(
+                r#"case "$1" in usage|models) exit 1 ;; esac
+IFS= read -r _
+printf '%s\n' '{{"event":"step_update","step_type":"user_input"}}'
+printf '%s\n' '{{"event":"step_update","tool_name":"run_command","args":{{"CommandLine":"echo {long}\nline2"}}}}'
+printf '%s\n' '{{"event":"step_update","tool_name":"read_file","args":{{"Path":"skipped.rs"}}}}'
+sleep 1.1
+printf '%s\n' '{{"event":"step_update","tool_name":"edit_file","args":{{"Path":"kept.rs"}}}}'
+printf '%s\n' '{{"event":"result","result":{{"conversation_id":"c1","status":"SUCCESS","response":"done","usage":{{"total_tokens":5}}}}}}'"#
+            ),
+            "run_command: echo",
+            "edit_file: kept.rs",
+        ),
+    ];
+    for (program, body, first, second) in cases {
+        let m = Machine::new(&format!("progress-{program}"));
+        only(&m, program);
+        let run = m.route(&["mechanical", "--kind", "run"]).run();
+        m.script(program, &body);
+        let said = m.gives(&[&run]);
+        assert!(said.ok, "{}", said.err);
+        assert_eq!(said.out, "done\n", "stdout stays the answer alone");
+        let lines: Vec<&str> = said.err.lines().collect();
+        assert_eq!(lines.len(), 2, "at most one line a second: {:?}", lines);
+        assert!(lines.iter().all(|l| l.chars().count() <= 120), "{:?}", lines);
+        assert!(lines[0].contains(first) && lines[0].ends_with('…'), "{}", lines[0]);
+        assert!(lines[1].contains(second), "{}", lines[1]);
+        assert!(!said.err.contains("skipped.rs"), "rate limit dropped rapid second tool: {}", said.err);
+        let db = std::fs::read(m.root.join("home/dwa.db")).unwrap();
+        assert!(!db.windows(7).any(|w| w == b"kept.rs"), "nothing stored in db");
+    }
+}
+
+#[test]
 fn rule_denied_the_agent_hears_what_its_subagent_was_not_allowed() {
     let m = Machine::new("denied");
     speaks(&m, "claude", r#"{"result": "done", "session_id": "c", "permission_denials": [{"tool_name": "Bash", "tool_input": {"command": "git push -u origin fix"}}]}"#);

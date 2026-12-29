@@ -30,6 +30,19 @@ const LONG: usize = 100_000;
 const ENDS: Duration = Duration::from_secs(5);
 const ACK: u8 = b'k';
 const MAX_TELL: u64 = 1_000_000;
+const PROGRESS_MAX: usize = 120;
+const PROGRESS_EVERY: Duration = Duration::from_secs(1);
+
+/// Formats one tool-progress line for standard error: one line, at most 120 characters.
+fn progress_line(what: &str) -> String {
+    let flat = what.split_whitespace().collect::<Vec<_>>().join(" ");
+    let line = format!("dwa: {flat}");
+    if line.chars().count() > PROGRESS_MAX {
+        line.chars().take(PROGRESS_MAX - 1).chain(['…']).collect()
+    } else {
+        line
+    }
+}
 
 /// Whether this process is part of a run: nobody is there to ask.
 pub fn inside() -> bool {
@@ -339,10 +352,11 @@ pub fn run(svc: &Svc, what: &str, brief: &Path, no_route: Option<&str>) -> Resul
     let mut pending: usize = 1;
     let mut results: Vec<Told> = Vec::new();
     let mut raw: Vec<u8> = Vec::new();
+    let mut last_step: Option<Instant> = None;
     let mut status = None;
     let mut eof = lines.is_none();
 
-    let handle_line = |bytes: Vec<u8>, results: &mut Vec<Told>, raw: &mut Vec<u8>, conversation: &mut Option<String>, pending: &mut usize| {
+    let mut handle_line = |bytes: Vec<u8>, results: &mut Vec<Told>, raw: &mut Vec<u8>, conversation: &mut Option<String>, pending: &mut usize| {
         if results.is_empty() && raw.len() < 65536 {
             raw.extend_from_slice(&bytes);
         }
@@ -353,6 +367,14 @@ pub fn run(svc: &Svc, what: &str, brief: &Path, no_route: Option<&str>) -> Resul
                     if conversation.is_none() {
                         *conversation = Some(c.clone());
                         let _ = svc.talks(&start, &c);
+                    }
+                }
+                Stream::Tool(what) => {
+                    if !what.trim().is_empty() && last_step.is_none_or(|t| t.elapsed() >= PROGRESS_EVERY) {
+                        let mut err = std::io::stderr().lock();
+                        let _ = writeln!(err, "{}", progress_line(&what));
+                        let _ = err.flush();
+                        last_step = Some(Instant::now());
                     }
                 }
                 Stream::Result(told) => {
@@ -483,4 +505,17 @@ pub fn run(svc: &Svc, what: &str, brief: &Path, no_route: Option<&str>) -> Resul
         Some(0) => i32::from(failed),
         code => code.unwrap_or(1),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn progress_line_is_one_line_and_at_most_120_chars() {
+        assert_eq!(progress_line("Bash: echo hi\n  there"), "dwa: Bash: echo hi there");
+        let long = progress_line(&format!("Bash: {}", "x".repeat(200)));
+        assert_eq!(long.chars().count(), 120);
+        assert!(long.ends_with('…'));
+    }
 }
