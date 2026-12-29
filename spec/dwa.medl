@@ -1,8 +1,8 @@
 # dwa on one page
 
 dwa shows a person who works with several agents at once where their attention goes, when to rest, and which agent needs them.
-This page is all of it that they need to know: the words, the rules, and what they cannot see.
-Each rule has a case with its result, which a test checks. How agents give work to others is on a page of its own, `route.medl`, and syncing between machines on `sync.medl`.
+This page is what they need to know of that: the words, the rules, and what they cannot see. Each rule has a case with its result, which a test checks.
+How agents give work to others is on `route.medl`, several machines on `sync.medl`, and the program itself on `cli.medl`.
 
 ## Words
 ::words

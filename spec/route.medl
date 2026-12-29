@@ -1,28 +1,28 @@
 # How agents give work away
 
-An @model/agent that gives work to another asks dwa who does it. This page has the words and the rules of that, and what you cannot see.
+An @dwa/agent that gives work to another asks dwa who does it. This page has the words and the rules of that, and what you cannot see.
 Claude and agy are treated alike: each rule holds for both.
 
 ## Words
 ::words
 
 [:def::subagent] Subagent
-    What works for an @model/agent and hands its result back to it. It has no terminal, so it cannot ask the person anything.
+    What works for an @dwa/agent and hands its result back to it. It has no terminal, so it cannot ask the person anything.
 
 [:def::run] Run
-    One piece of work that an @model/agent gives to @subagent[:pl].
+    One piece of work that an @dwa/agent gives to @subagent[:pl].
 
 [:def::route] Route
     What dwa answers for a @run: whether to give it away, and to which program and model. It holds for 15 minutes after the latest start.
 
 [:def::outcome] Outcome
-    What the @model/agent says of the result of a @run: `ok`, taken as it was; `fixed`, after small fixes; `redone`, done again.
+    What the @dwa/agent says of the result of a @run: `ok`, taken as it was; `fixed`, after small fixes; `redone`, done again.
 
 ## Rules
 ::rules
 
 [:rule::route]
-    An @model/agent that wants to give work away asks for a @def::route with `dwa route`. What is small, or carries what the person means, dwa tells it to do itself. For the rest the kind of the work, what similar @def::run[:pl] came to, and what is left of each quota give the model. After ten in a row that were `ok` the next is a model cheaper, after a bad one it goes back.
+    An @dwa/agent that wants to give work away asks for a @def::route with `dwa route`. What is small, or carries what the person means, dwa tells it to do itself. For the rest the kind of the work, what similar @def::run[:pl] came to, and what is left of each quota give the model. For work that changes files it says to give the @subagent a git worktree of its own, so that the person can go on in theirs. After ten in a row that were `ok` the next is a model cheaper, after a bad one it goes back.
     [:case] An agent wants a typo fixed in a file that it has open: dwa tells it to do that itself.
     [:case] Ten tasks of one kind that Opus did were all `ok`: the next goes to Sonnet.
 
@@ -32,17 +32,17 @@ Claude and agy are treated alike: each rule holds for both.
     [:case] An agent got a route at 10:00, reads for 20 minutes, and starts the subagent at 10:20: it is refused as too old, and the agent asks for a new route.
 
 [:rule::ask]
-    A @subagent started in any other way is refused, and its @model/agent is told to ask for a @def::route. If it says why none fits, its program asks the person, who sees the reason. A yes holds for that one start, also when the person chose not to be asked again. Where nobody can answer, it stays refused.
+    A @subagent started in any other way is refused, and its @dwa/agent is told to ask for a @def::route. If it says why none fits, its program asks the person, who sees the reason. A yes holds for that one start, also when the person chose not to be asked again. Where nobody can answer, it stays refused.
     [:case] A claude starts a subagent with its own tool, and gives no reason: it is refused and told to ask for a route. You are not asked.
     [:case] It tries again with the reason "it needs a browser". You say yes, and it starts a second one in the same way: you are asked again.
     [:case] A subagent, itself without a terminal, wants to start another without a route, and gives a reason: it is refused, for nobody can answer there.
 
 [:rule::denied]
-    A @subagent that needs a permission does not get it. What was denied is told to the @model/agent that gave the work, with the result.
+    A @subagent that needs a permission does not get it. What was denied is told to the @dwa/agent that gave the work, with the result.
     [:case] A subagent wants to push a branch, which needs your permission: it does not push. The agent that gave the work hears so, and can ask you.
 
 [:rule::person]
-    An @model/agent for the person to talk to needs no @route: it is opened in a @model/window, and nothing is recorded of it here.
+    An @dwa/agent for the person to talk to needs no @route: it is opened in a @dwa/window, and nothing is recorded of it here.
     [:case] An agent opens a claude in a new window to plan the checkout with you: it opens at once, without a route, and nothing is recorded.
 
 [:rule::runs]

@@ -1,4 +1,4 @@
-//! Routing (crates/dwa-route/route.medl): who does a task that an agent, its orchestrator, gives away, and
+//! Routing (spec/route.medl): who does a task that an agent, its orchestrator, gives away, and
 //! the runs that record it. Which models make a tier, and what is left of each pool, come from
 //! the frontend.
 //!

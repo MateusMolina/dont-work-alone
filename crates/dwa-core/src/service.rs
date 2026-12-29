@@ -1,4 +1,4 @@
-//! The rules of the page (model/model.medl) for the clock, the breaks, the day and the agents.
+//! The rules of the page (spec/dwa.medl) for the clock, the breaks, the day and the agents.
 //! Those for the work agents give away are in `dwa_route`. Frontends draw; this decides.
 
 use crate::model::*;

@@ -1,4 +1,4 @@
-//! `dwa`: the command line of Don't Work Alone (model/model.medl).
+//! `dwa`: the command line of Don't Work Alone (spec/cli.medl).
 
 mod cmd;
 mod guard;
