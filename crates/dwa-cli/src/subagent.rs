@@ -4,11 +4,15 @@
 use crate::{cmd, mux, place, programs, Svc};
 use anyhow::{bail, Context, Result};
 use dwa_provider::{Ending, Task};
+use dwa_route::Process;
 use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
+use std::collections::HashSet;
 use std::io::{Read, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// In all that `dwa run` starts: the run it is part of.
@@ -42,6 +46,18 @@ fn read(mut out: impl Read + Send + 'static) -> Receiver<Vec<u8>> {
     said
 }
 
+/// Fails while a `dwa run` still works in `conversation`: two at once would write to it.
+pub fn free(svc: &Svc, conversation: &str) -> Result<()> {
+    let mut sys = sysinfo::System::new();
+    for v in svc.runs()? {
+        let at_work = v.agents.iter().filter(|a| a.ended_at.is_none() && !a.continued && a.agent.as_deref() == Some(conversation));
+        if at_work.filter_map(|a| Process::of(&a.start)).any(|p| programs::runs(&mut sys, p.pid, p.started)) {
+            bail!("the subagent of run {} still works: wait until it ends, or end its `dwa run` first", v.run.id);
+        }
+    }
+    Ok(())
+}
+
 /// Has the program of the run do what the file `brief` says, and gives the status to end with.
 /// `what` is the id of a run, or with `no_route`, why there is none, `<program>:<model>`.
 pub fn run(svc: &Svc, what: &str, brief: &Path, no_route: Option<&str>) -> Result<i32> {
@@ -59,6 +75,9 @@ pub fn run(svc: &Svc, what: &str, brief: &Path, no_route: Option<&str>) -> Resul
             svc.unrouted(cmd::own_agent(svc)?.as_deref(), program, Some(model))?.id
         }
     };
+    if let Some(c) = svc.conversation(&id)? {
+        free(svc, &c)?;
+    }
     let (run, start) = svc.begin(&id, programs::this())?;
     let by = dwa_provider::named(&run.runner).unwrap_or_else(dwa_provider::unnamed);
     let program = by.name();
@@ -72,9 +91,20 @@ pub fn run(svc: &Svc, what: &str, brief: &Path, no_route: Option<&str>) -> Resul
         _ => format!("[run {}] Read the file {} and do what it says.", run.id, std::path::absolute(brief)?.display()),
     };
     let goes_on = svc.conversation(&run.id)?;
-    let args = by.arguments(&Task { prompt: &prompt, model: run.model.as_deref().unwrap_or(&run.tier), also: &also, conversation: goes_on.as_deref() });
+    let new = goes_on.is_none().then(|| by.new_conversation()).flatten();
+    let args = by.arguments(&Task { prompt: &prompt, model: run.model.as_deref().unwrap_or(&run.tier), also: &also, conversation: goes_on.as_deref(), new: new.as_deref() });
+    let conversation = goes_on.clone().or_else(|| new.clone());
+    // What it had used before, so that no token counts twice; None where that cannot be told.
+    let before = match &goes_on {
+        Some(c) => by.spent(c, &HashSet::new()).map(|(_, messages)| messages),
+        None => Some(HashSet::new()),
+    };
 
     // Asked to end, it asks the subagent, and says how that ended.
+    let asked = Arc::new(AtomicBool::new(false));
+    for signal in [SIGHUP, SIGINT, SIGTERM] {
+        signal_hook::flag::register(signal, asked.clone())?;
+    }
     let mut signals = signal_hook::iterator::Signals::new([SIGHUP, SIGINT, SIGTERM])?;
     let child = Command::new(program).args(&args).env(RUN, &run.id).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn();
     let mut child = match child {
@@ -92,6 +122,11 @@ pub fn run(svc: &Svc, what: &str, brief: &Path, no_route: Option<&str>) -> Resul
             programs::end_all(pid, true);
         }
     });
+    // Once it started: it may be killed, and `dwa run` with it.
+    if let Some(c) = &conversation {
+        // It works by now: what cannot be recorded does not stop it.
+        let _ = svc.talks(&start, c);
+    }
     let parts = child.stdout.take().map(read);
     // Passed on, not inherited: else what it leaves running would hold that of `dwa run` open.
     let errors = child.stderr.take().map(read);
@@ -107,7 +142,13 @@ pub fn run(svc: &Svc, what: &str, brief: &Path, no_route: Option<&str>) -> Resul
     while !passes.is_finished() && since.elapsed() < Duration::from_millis(500) {
         std::thread::sleep(Duration::from_millis(10));
     }
-    let told = by.told(&said);
+    let mut told = by.told(&said);
+    // One that was stopped says neither.
+    let conversation = told.end.conversation.take().or(conversation);
+    if let (None, Some(c), Some(before)) = (told.end.tokens, &conversation, &before) {
+        told.end.tokens = by.spent(c, before).map(|(used, _)| used.tokens);
+    }
+    told.end.conversation = conversation;
     let failed = told.end.failed || !status.success();
 
     // The answer first: whatever becomes of the record, the work is not lost.
@@ -117,6 +158,9 @@ pub fn run(svc: &Svc, what: &str, brief: &Path, no_route: Option<&str>) -> Resul
     }
     if failed {
         text += &format!("\ndwa: it failed ({}).", if status.success() { "it gave no answer".into() } else { status.to_string() });
+    }
+    if asked.load(Ordering::Relaxed) && told.end.conversation.is_some() {
+        text += &format!("\ndwa: asked to end. To go on with a correction: dwa route warm --kind {} --run {}", run.kind, run.id);
     }
     let shown = writeln!(std::io::stdout(), "{text}");
     svc.over(&start, Ending { failed, ..told.end }).context("the answer is above, but it could not be recorded")?;

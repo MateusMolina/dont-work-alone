@@ -329,6 +329,15 @@ impl<S: RunStore, C: Clock> Router<S, C> {
         })
     }
 
+    /// The subagent of the start `start` has the conversation `conversation`: said as it starts, so
+    /// that it can go on also when nothing says how it ended.
+    pub fn talks(&self, start: &str, conversation: &str) -> Result<()> {
+        self.store.atomically(|| {
+            let Some(a) = self.store.run_agents()?.into_iter().find(|a| a.id == start) else { return Ok(()) };
+            self.store.put_run_agent(&RunAgent { agent: Some(conversation.into()), ..a })
+        })
+    }
+
     /// The subagent of the start `start` ended.
     pub fn over(&self, start: &str, end: Ending) -> Result<()> {
         self.store.atomically(|| {

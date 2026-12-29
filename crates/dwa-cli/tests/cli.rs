@@ -377,11 +377,11 @@ fn rule_route_an_answer_has_a_model() {
     m.route(&["meaning", "--kind", "write"]).has(&["yourself", "left: claude"]).lacks(&["run "]);
     m.route(&["small", "--kind", "fix"]).has(&["yourself"]);
     assert_eq!(m.json(&["runs", "--json"]), json!([]));
-    let judged = m.route(&["judgment", "--kind", "build"]).has(&["on opus", "dwa run ", "brief.md", "brief:", "200 words", "a git worktree of its own", "ok|fixed|redone"]).run();
+    let judged = m.route(&["judgment", "--kind", "build"]).has(&["opus tier", "dwa run ", "brief.md", "brief:", "200 words", "a git worktree of its own", "ok|fixed|redone"]).run();
     m.now = "2026-12-03T09:02:00Z".into();
-    m.route(&["settled", "--kind", "build", "--reading", "151"]).has(&["on sonnet", "haiku subagent return the excerpts"]);
+    m.route(&["settled", "--kind", "build", "--reading", "151"]).has(&["sonnet tier", "haiku subagent return the excerpts"]);
     m.route(&["settled", "--kind", "build", "--reading", "150"]).lacks(&["excerpts that matter"]);
-    m.route(&["mechanical", "--kind", "research", "--reading", "900"]).has(&["on haiku"]).lacks(&["excerpts that matter", "dwa outcome"]);
+    m.route(&["mechanical", "--kind", "research", "--reading", "900"]).has(&["haiku tier: haiku on claude"]).lacks(&["excerpts that matter", "dwa outcome"]);
     assert_eq!(
         m.json(&["runs", "--json"])[0],
         json!({"id": judged, "at": "2026-12-03T09:00:00+00:00", "by": "a", "kind": "build", "answer": "judgment", "tier": "opus", "model": "opus",
@@ -401,13 +401,13 @@ fn rule_route_an_answer_has_a_model() {
 fn rule_route_ten_good_results_in_a_row_go_a_model_down() {
     let m = Machine::new("tiers");
     for _ in 0..10 {
-        let run = m.route(&["judgment", "--kind", "fix"]).has(&["on opus"]).run();
+        let run = m.route(&["judgment", "--kind", "fix"]).has(&["opus tier"]).run();
         m.dwa(&["outcome", &run, "ok"]).has(&[&run]);
     }
-    let run = m.route(&["judgment", "--kind", "fix"]).has(&["on sonnet, not opus"]).run();
-    m.route(&["judgment", "--kind", "review"]).has(&["on opus"]);
+    let run = m.route(&["judgment", "--kind", "fix"]).has(&["sonnet tier, not opus"]).run();
+    m.route(&["judgment", "--kind", "review"]).has(&["opus tier"]);
     m.dwa(&["outcome", &run, "redone"]);
-    m.route(&["judgment", "--kind", "fix"]).has(&["on opus"]);
+    m.route(&["judgment", "--kind", "fix"]).has(&["opus tier"]);
 }
 
 /// What claude and agy say at their end.
@@ -675,6 +675,54 @@ fn rule_run_asked_to_end_it_ends_its_subagent() {
 }
 
 #[test]
+fn rule_run_one_that_was_stopped_goes_on_with_a_correction() {
+    let m = Machine::new("goes-on");
+    let run = m.route(&["settled", "--kind", "fix"]).run();
+    // As claude does, it writes its transcript under the id it was given.
+    let line = |id: &str, out: i64| json!({"type": "assistant", "message": {"id": id, "usage": {"input_tokens": 1, "output_tokens": out, "cache_read_input_tokens": 9000}}}).to_string();
+    let takes = "while [ $# -gt 0 ]; do case \"$1\" in --session-id|--resume) flag=$1; id=$2 ;; esac; shift; done\n[ -n \"$id\" ] || exit 1\necho \"$flag $id\" >> ../args\nmkdir -p \"$HOME/.claude/projects/x\"\nto=\"$HOME/.claude/projects/x/$id.jsonl\"";
+    let writes = |all: &[String]| all.iter().map(|l| format!("echo '{l}' >> \"$to\"")).collect::<Vec<_>>().join("\n");
+    m.script("claude", &format!("{takes}\n{}\ntrap 'exit 143' TERM\ntouch ../started\nwhile :; do sleep .05; done", writes(&[line("a", 10)])));
+    let brief = m.file("brief.md", "x").to_str().unwrap().to_string();
+    let child = m.command(Path::new(DWA), &["run", &run, &brief], &[]).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
+    m.until("it works", || m.text("started").is_some());
+    // While it does, nobody else goes on with its conversation.
+    let db = m.dwa(&["where"]).out.lines().next().unwrap().trim_start_matches("state").trim().split(" (").next().unwrap().to_string();
+    let known = || rusqlite::Connection::open(&db).unwrap().query_row("SELECT count(agent) FROM run_agent", [], |r| r.get::<_, i64>(0)).unwrap();
+    m.until("its conversation is known", || known() == 1);
+    m.route(&["warm", "--kind", "fix", "--run", &run]).fails().has(&[&format!("run {run} still works")]);
+    Command::new("kill").arg(child.id().to_string()).status().unwrap();
+    let said = String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap();
+    assert!(said.contains(&format!("dwa route warm --kind fix --run {run}\n")), "{said}");
+    assert_eq!(m.json(&["runs", "--json"])[0]["tokens"], 11);
+
+    // Stopped once more, by another way than being asked: it says nothing of how to go on.
+    let next = m.route(&["warm", "--kind", "fix", "--run", &run]).run();
+    m.script("claude", &format!("{takes}\n{}\nkill -9 $$", writes(&[line("b", 20)])));
+    m.gives(&[&next]).fails().lacks(&["dwa route warm"]);
+    assert_eq!(m.json(&["runs", "--json"])[1]["tokens"], 21);
+
+    let last = m.route(&["warm", "--kind", "fix", "--run", &next]).run();
+    m.script("claude", &format!("{takes}\necho '{{\"result\": \"done\", \"session_id\": \"'$id'\", \"usage\": {{\"output_tokens\": 5}}}}'"));
+    m.gives(&[&last]).has(&["done"]);
+    assert_eq!(m.json(&["runs", "--json"])[2]["tokens"], 5);
+    let args = m.text("args").unwrap();
+    let id = args.lines().next().unwrap().strip_prefix("--session-id ").unwrap_or_else(|| panic!("{args}"));
+    assert_eq!(args, format!("--session-id {id}\n--resume {id}\n--resume {id}\n"));
+
+    // `dwa run` itself killed: nothing says how it ended, and the conversation is known from its start.
+    let cold = m.route(&["settled", "--kind", "fix"]).run();
+    std::fs::remove_file(m.root.join("started")).unwrap();
+    m.script("claude", &format!("{takes}\ntouch ../started\nexec sleep 5"));
+    let mut child = m.command(Path::new(DWA), &["run", &cold, &brief], &[]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+    m.until("it is recorded", || m.text("started").is_some() && m.text("args").is_some_and(|a| a.lines().count() == 4));
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    child.kill().unwrap();
+    child.wait().unwrap();
+    m.route(&["warm", "--kind", "fix", "--run", &cold]).has(&["dwa run ", &format!("of run {cold} goes on")]);
+}
+
+#[test]
 fn rule_subagents_one_that_the_person_let_through_counts_and_is_recorded() {
     let m = Machine::new("through");
     m.subagent("SubagentStart", "early", "Explore", 0);
@@ -723,12 +771,12 @@ fn rule_runs_an_outcome_is_asked_for_once_and_nothing_is_lost() {
 #[test]
 fn rule_route_by_what_is_left_and_what_agy_offers() {
     let m = Machine::new("quota");
-    m.route(&["settled", "--kind", "fix"]).has(&["left: claude not known", "agy-claude not known", "on sonnet"]).lacks(&["out of date"]);
+    m.route(&["settled", "--kind", "fix"]).has(&["left: claude not known", "agy-claude not known", "sonnet tier: "]).lacks(&["out of date"]);
     m.left(9.6);
     m.agy(0.9, "gemini-5-xenon-high gemini-5-xenon-low gemini-helium-low");
     let run = m
         .route(&["settled", "--kind", "fix"])
-        .has(&["claude 10%", "agy-claude 90%", "dwa run "])
+        .has(&["claude 10%", "agy-claude 90%", "dwa run ", ": fix, sonnet tier: claude-sonnet-5-5-medium on agy\n"])
         .has(&["tell the person", "agy offers gemini-5-xenon,", "agy no longer offers gemini-4-neon"])
         .lacks(&["offers gemini-helium"])
         .run();
