@@ -82,11 +82,14 @@ agent. The names of the windows in tmux say the same with `⠹`, `?` and `✓`.
 - The git line is all grey on the main branch, in the main folder and even with the remote, and has violet
   symbols otherwise: `⌥` the branch, `↑` commits not pushed, `↓` commits of the remote that are not here, as of the last
   `git fetch` (dwa does not fetch), `□` the folder of a worktree, or of a repository open in several. Commits only: not changed files.
+- With `f` it floats over the panes, which then have the whole window, and is as tall as what it shows. Move it
+  and make it wider as any floating pane of tmux, with the mouse for example: it is there in all windows, and still
+  after a restart. That is kept on each machine, from the nearest corner. It needs a tmux with floating panes, such as 3.8.
 - Thin, it counts on. When no terminal shows tmux, detached, closed or ended, nothing counts.
 - In a tmux reached over ssh it does not start: dwa runs on the machine you sit at.
 
-The prefix key of tmux and `a` go to it from any pane, unless you use that key for something else.
-There:
+The prefix key of tmux and `a` go to it from any pane, unless you use that key for something else,
+and from there back. There:
 
 | Key | |
 | --- | --- |
@@ -98,6 +101,7 @@ There:
 | `t` | today's target |
 | `Esc` | back to the pane you came from |
 | `a` | make it thin, or wide again |
+| `f` | make it float over the panes, or put it beside them again |
 | `?` | the keys, and when it last synced, or why not |
 | `q` | the day on one screen; `q` again quits |
 
@@ -191,7 +195,7 @@ Each machine works on its own copy. While a tmux with dwa in it runs, it syncs e
 soon after a change, and a last time when you detach, quit or end tmux; a command that changes something first brings in the repo's changes, then sends its
 own in the background. It carries your time, the breaks,
 the runs and the settings; the agents stay on their machine, and no other lists them. `↕` at the foot of the sidebar is grey when the
-last sync went well, white while one goes on and yellow when it failed: `?` says why. What either machine added is kept. When the same value changed on both, the
+last sync went well, white while one goes on and yellow when it failed: `?` says why. Floating, it shows only when one failed. What either machine added is kept. When the same value changed on both, the
 machine that syncs last keeps its own, and the other is in the repo's history. Of two machines, the one you
 used last has the clock, so no minute counts twice. `dwa config set machine <name>` names this machine
 (default: its host name).

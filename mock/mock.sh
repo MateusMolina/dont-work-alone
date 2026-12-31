@@ -14,6 +14,8 @@
 #   mock other     an agent opens another for you, in shop-web;   mock same    in a worktree of shop-api
 #   mock bypass    what claude and agy are told when an agent starts another without a route
 #   mock states    add windows, so that each colour of the strip is there: working, waiting, done, none
+#   mock float     the sidebar is a floating pane;   mock beside    one beside the others
+#   mock text      a window full of text, to see what the float covers
 #   mock reset     start over;   mock stop    close it
 # In the mock the command is `mock`; from outside, the path of this file. Its data is in `.mock/`, which git ignores.
 # DWA_MOCK=<name> makes a second copy beside it.
@@ -48,6 +50,7 @@ conf() {
   cat > "$root/tmux.conf" <<C
 set -g default-terminal "tmux-256color"
 set -s focus-events on
+set -g mouse on
 # Not a login shell, which would set PATH anew.
 set -g default-command "$SHELL"
 set -g status-right "MOCK"
@@ -114,7 +117,7 @@ case ${1:-open} in
   open) [ -d "$DWA_HOME" ] || fresh; up || full; [ -n "${NO_ATTACH:-}" ] || exec tmux -L "$name" attach ;;
   new) [ -d "$DWA_HOME" ] || fresh; down
        cd "$root/work/notes"; [ -n "${NO_ATTACH:-}" ] && exec tmux -L "$name" -f "$root/tmux.conf" new-session -d -s work; exec tmux -L "$name" -f "$root/tmux.conf" new-session -s work ;;
-  reload) build; conf; synced; date > "$DWA_HOME/.sidebar/renewed"; echo reloaded ;;
+  reload) build; conf; synced; date > "$DWA_HOME/.sidebar/renewed"; ! up || t run-shell -b "$DWA sidebar auto"; echo reloaded ;;
   names) up || { echo 'open it first'; exit 1; }
          for r in shop:alice web:alice bob/shop-web:bob none/shop-web:; do
            d="$root/work/${r%%:*}"; who=${r#*:}
@@ -140,6 +143,9 @@ case ${1:-open} in
           t new-window -d -n import -c "$root/work/shop-web" "'$here/claude' m7 done 'Import the old orders'; exec $SHELL"
           t new-window -d -n search -c "$root/work/shop-web" "'$here/claude' m8 working 'Search as you type'; exec $SHELL"
           t new-window -d -n style -c "$root/work/shop-web" "'$here/claude' m9 done 'Colours of the buttons'; exec $SHELL" ;;
+  float) mkdir -p "$DWA_HOME/.sidebar"; touch "$DWA_HOME/.sidebar/float"; ! up || t run-shell -b "$DWA sidebar place" ;;
+  beside) rm -f "$DWA_HOME/.sidebar/float"; ! up || t run-shell -b "$DWA sidebar place" ;;
+  text) t new-window -n text -c "$root/work/notes" "less '$repo/README.md'; exec $SHELL" ;;
   offline) answers "echo 'ssh: Could not resolve hostname example.com' >&2; false" ;;
   refused) answers "echo 'git@example.com: Permission denied (publickey).' >&2; false" ;;
   online) answers 'sleep 1; git-upload-pack' ;;
@@ -153,5 +159,5 @@ case ${1:-open} in
   away) "$DWA" config set away-after 1 ;;
   reset) down; rm -rf "$root"; exec "$0" open ;;
   stop) down ;;
-  *) sed -n '2,19p' "$0"; exit 1 ;;
+  *) sed -n '2,21p' "$0"; exit 1 ;;
 esac

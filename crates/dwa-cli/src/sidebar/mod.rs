@@ -4,6 +4,7 @@
 mod app;
 mod away;
 mod bye;
+mod float;
 mod git;
 mod layout;
 pub mod notice;
@@ -44,6 +45,8 @@ pub enum SidebarCmd {
     /// Put it where it is missing, and take it away where it must not be
     Place,
     Quit,
+    /// Make it a floating pane, or one beside the others again
+    Float,
     /// Open the screen of `q`
     Goodbye {
         #[arg(long)]
@@ -86,6 +89,7 @@ pub fn command(what: SidebarCmd) -> Result<()> {
         SidebarCmd::Run => run(),
         SidebarCmd::Place => drop(tmux::place()),
         SidebarCmd::Quit => drop(tmux::quit()),
+        SidebarCmd::Float => drop(tmux::float()),
         SidebarCmd::Goodbye { again } => drop(tmux::goodbye(again)),
         SidebarCmd::Bye { again } => return bye::run(again),
         SidebarCmd::Auto => drop(tmux::show(true)),
@@ -214,6 +218,8 @@ struct Pane {
     asked: Option<Instant>,
     nudge: Option<SystemTime>,
     renewed: String,
+    /// The last choice to float, or not, that this pane had `place` see to.
+    seen_to: Option<bool>,
     /// Where the folders of the windows belong, as git told.
     places: HashMap<String, Home>,
     placed: Instant,
@@ -221,8 +227,9 @@ struct Pane {
 
 impl Pane {
     fn open() -> Result<Pane> {
-        let app = App::new(crate::sync::machine());
-        Ok(Pane { svc: programs::open()?, app, snapshot: Snapshot::default(), asked: None, nudge: None, renewed: tmux::renewed(), places: HashMap::new(), placed: Instant::now() })
+        let mut app = App::new(crate::sync::machine());
+        app.floats = env_nonempty(tmux::FLOATS_ENV).is_some();
+        Ok(Pane { svc: programs::open()?, app, snapshot: Snapshot::default(), asked: None, nudge: None, seen_to: None, renewed: tmux::renewed(), places: HashMap::new(), placed: Instant::now() })
     }
 
     fn seen(&self) -> bool {
@@ -231,8 +238,11 @@ impl Pane {
 
     fn run(&mut self, terminal: &mut DefaultTerminal) -> Result<End> {
         let mut read: Option<Instant> = None;
+        // The size of a floating pane, and the lines it asked for with it.
+        let mut asked = None;
         loop {
             if self.ask_tmux() {
+                asked = None;
                 if over(&self.snapshot) {
                     return Ok(End::Over);
                 }
@@ -256,7 +266,17 @@ impl Pane {
                 if turns {
                     self.app.turn = self.app.turn.wrapping_add(1);
                 }
-                terminal.draw(|f| view::draw(f, &self.app.view(&self.snapshot)))?;
+                let shown = self.app.view(&self.snapshot);
+                if shown.floats {
+                    let size = terminal.size()?;
+                    let ask = Some((size, view::height(&shown, size.width)));
+                    // Now and then without need, to see whether the person moved it.
+                    if asked != ask {
+                        let _ = tmux::fit(&me(), view::height(&shown, size.width));
+                        asked = ask;
+                    }
+                }
+                terminal.draw(|f| view::draw(f, &shown))?;
             }
             if self.wait(if turns { TURN } else { TICK })? {
                 // Every key that waits is taken before the next drawing.
@@ -295,6 +315,12 @@ impl Pane {
             return false;
         }
         (self.nudge, self.asked) = (nudge, Some(Instant::now()));
+        // Chosen in another tmux server of this machine. Once: this one may not be able to.
+        let floats = tmux::floats();
+        if floats != self.app.floats && self.seen_to != Some(floats) {
+            let _ = tmux::have_run("place");
+        }
+        self.seen_to = Some(floats);
         match tmux::snapshot() {
             Ok(s) => {
                 let me = me();
@@ -416,6 +442,11 @@ impl Pane {
                 }
             }
             // Not by this process, which ends with its pane.
+            Then::Float => {
+                if let Err(e) = tmux::have_run("float") {
+                    self.app.say(format!("{e:#}"), true);
+                }
+            }
             Then::Quit => {
                 if let Err(e) = tmux::have_run("goodbye") {
                     self.app.say(format!("{e:#}"), true);

@@ -9,6 +9,7 @@
 //! src/command/sidebar/tmux/{hooks,panes}.rs: Copyright (c) 2025 workmux contributors, MIT
 //! licence; see THIRD_PARTY_LICENSES.
 
+use super::float::{self, Rect, Spot};
 use super::layout;
 use super::view::Window;
 pub use crate::mux::Client;
@@ -34,6 +35,19 @@ const BEFORE: &str = "@dwa-sidebar-before";
 const AFTER: &str = "@dwa-sidebar-after";
 const TRIED: &str = "@dwa-sidebar-tried";
 const OTHERS: &str = "@dwa-sidebar-others";
+/// On its pane while it floats: the size of its window, where tmux put it, and where dwa asked for.
+/// Anywhere else in a window of that size, the person moved it.
+const PUT: &str = "@dwa-sidebar-put";
+/// On a window whose size changed since: then tmux may have moved the pane, and not the person.
+const RESIZED: &str = "@dwa-sidebar-resized";
+/// What tmux says of where a pane is, for `PUT`.
+const GOT: &str = "#{window_width}x#{window_height} #{pane_left} #{pane_top} #{pane_width} #{pane_height}";
+/// Beside the state of this machine: a file that is there while the sidebar floats, and one that
+/// says where.
+const FLOATS: &str = "float";
+const SPOT: &str = "spot";
+/// In the environment of a floating pane.
+pub const FLOATS_ENV: &str = "DWA_SIDEBAR_FLOATS";
 const OFF: &str = "off";
 /// On a session, `1` when the sidebar is hidden there; none otherwise.
 const HIDDEN: &str = "@dwa-sidebar-hidden";
@@ -47,6 +61,9 @@ const KEY: &str = "a";
 const MORE: &str = "@dwa-sidebar-more";
 /// The pane of the sidebar in the current window, or nothing.
 const HERE: &str = "#{P:#{?#{@dwa-sidebar-pane},#{pane_id},}}";
+
+/// Whether another pane of the window was active before.
+const LAST: &str = "#{P:#{?pane_last,1,}}";
 
 /// What is put before the name of a window: the icons of its panes.
 const TOKEN: &str = "#{P:#{@dwa-sidebar-icon}}";
@@ -358,12 +375,46 @@ pub fn show(auto: bool) -> Result<()> {
 pub fn toggle() -> Result<bool> {
     let _lock = locked()?;
     let thin = state()? != "thin";
+    if floats() {
+        // Where the person just moved it, as it is now.
+        place_all(!thin)?;
+    }
     tmux(&["set-option", "-s", STATE, if thin { "thin" } else { "shown" }])?;
     let kept = dir()?.join("thin");
     let _ = if thin { std::fs::write(kept, "") } else { std::fs::remove_file(kept) };
     place_all(thin)?;
     nudge();
     Ok(thin)
+}
+
+/// Makes the sidebar of a window its active pane.
+fn go_to(window: &str) -> Result<()> {
+    let bar = tmux(&["display-message", "-p", "-t", window, HERE])?;
+    tmux(&["select-pane", "-t", &bar]).map(|_| ())
+}
+
+/// Whether the person wants it to float, on this machine.
+pub fn floats() -> bool {
+    dir().is_ok_and(|d| d.join(FLOATS).exists())
+}
+
+/// Makes it a floating pane, or one beside the others again (::float).
+pub fn float() -> Result<()> {
+    let _lock = locked()?;
+    // tmux knows no such thing before it has floating panes.
+    if tmux(&["display-message", "-p", "#{pane_floating_flag}"])?.is_empty() {
+        message("this tmux has no floating panes");
+        return Ok(());
+    }
+    let kept = dir()?.join(FLOATS);
+    if kept.exists() {
+        std::fs::remove_file(kept)?;
+    } else {
+        std::fs::write(kept, "")?;
+    }
+    place_all(state()? == "thin")?;
+    nudge();
+    Ok(())
 }
 
 /// Makes it wide, if the person made it thin; whether it is wide now.
@@ -415,7 +466,11 @@ pub fn quit() -> Result<()> {
 }
 
 fn remove_all() -> Result<()> {
-    for w in windows()?.iter().filter(|w| !w.zoomed) {
+    let windows = windows()?;
+    for w in windows.iter().filter(|w| w.resized) {
+        let _ = tmux(&["set-option", "-wu", "-t", &w.id, RESIZED]);
+    }
+    for w in windows.iter().filter(|w| !w.zoomed) {
         for b in w.panes.iter().filter(|p| p.sidebar) {
             let _ = remove(w, b);
         }
@@ -501,8 +556,10 @@ fn bind() -> Result<()> {
         tmux(&["set-option", "-su", BOUND])?;
         return Ok(());
     }
-    let go = format!("select-pane -t \"{HERE}\"");
-    tmux(&["bind-key", "-T", "prefix", KEY, "if-shell", "-F", HERE, &format!("run-shell -C '{go}'")])?;
+    let go = format!("if-shell -F \"{HERE}\" {{ run-shell -C 'select-pane -t \"{HERE}\"' }}");
+    // From it, back to where the person was.
+    let back = format!("if-shell -F \"{LAST}\" {{ last-pane }} {{ select-pane -t :.+ }}");
+    tmux(&["bind-key", "-T", "prefix", KEY, "if-shell", "-F", &format!("#{{{PANE}}}"), &back, &go])?;
     tmux(&["set-option", "-s", BOUND, "1"])?;
     Ok(())
 }
@@ -833,36 +890,55 @@ struct Placed {
     after: String,
     tried: String,
     others: String,
+    /// Whether it floats; none in a tmux without floating panes.
+    floating: Option<bool>,
+    /// Of a floating pane.
+    at: Rect,
+    put: String,
+}
+
+impl Placed {
+    fn floats(&self) -> bool {
+        self.sidebar && self.floating == Some(true)
+    }
 }
 
 struct Win {
     id: String,
     width: u16,
+    height: u16,
     zoomed: bool,
     layout: String,
     hidden: bool,
+    /// Whether a terminal shows it.
+    seen: bool,
+    resized: bool,
     panes: Vec<Placed>,
 }
 
 fn windows() -> Result<Vec<Win>> {
     let format = format!(
-        "#{{window_id}}\t#{{window_width}}\t#{{window_zoomed_flag}}\t#{{window_layout}}\t#{{{HIDDEN}}}\t#{{pane_id}}\t#{{{PANE}}}\t#{{pane_active}}\t#{{pane_last}}\t#{{{BEFORE}}}\t#{{{AFTER}}}\t#{{{TRIED}}}\t#{{{OTHERS}}}"
+        "#{{window_id}}\t#{{window_width}}\t#{{window_zoomed_flag}}\t#{{window_layout}}\t#{{{HIDDEN}}}\t#{{pane_id}}\t#{{{PANE}}}\t#{{pane_active}}\t#{{pane_last}}\t#{{{BEFORE}}}\t#{{{AFTER}}}\t#{{{TRIED}}}\t#{{{OTHERS}}}\t#{{pane_floating_flag}}\t#{{pane_left}} #{{pane_top}} #{{pane_width}} #{{pane_height}}\t#{{{PUT}}}\t#{{window_height}}\t#{{&&:#{{window_active}},#{{session_attached}}}}\t#{{{RESIZED}}}"
     );
     let out = tmux(&["list-panes", "-a", "-F", &format])?;
     let mut by: BTreeMap<String, Win> = BTreeMap::new();
     for line in out.lines() {
         let f: Vec<&str> = line.split('\t').collect();
-        let [window, width, zoomed, layout, hidden, id, sidebar, active, last, before, after, tried, others] = f[..] else { continue };
+        let [window, width, zoomed, layout, hidden, id, sidebar, active, last, before, after, tried, others, floating, at, put, height, seen, resized] = f[..] else { continue };
         let w = by.entry(window.to_string()).or_insert_with(|| Win {
             id: window.to_string(),
             width: width.parse().unwrap_or(0),
+            height: height.parse().unwrap_or(0),
             zoomed: zoomed == "1",
             layout: layout::old(layout),
             hidden: hidden == "1",
+            seen: false,
+            resized: resized == "1",
             panes: Vec::new(),
         });
         // A window shared by grouped sessions keeps the sidebar while one unmarked session shows it.
         w.hidden &= hidden == "1";
+        w.seen |= seen == "1";
         if w.panes.iter().any(|p| p.id == id) {
             continue; // of a window in several sessions
         }
@@ -875,6 +951,12 @@ fn windows() -> Result<Vec<Win>> {
             after: after.to_string(),
             tried: tried.to_string(),
             others: others.to_string(),
+            floating: (!floating.is_empty()).then_some(floating == "1"),
+            at: match at.split(' ').map(str::parse).collect::<Result<Vec<i32>, _>>().as_deref() {
+                Ok(&[x, y, w, h]) => Rect::around(x, y, w, h),
+                _ => Rect::default(),
+            },
+            put: put.to_string(),
         });
     }
     Ok(by.into_values().collect())
@@ -883,8 +965,163 @@ fn windows() -> Result<Vec<Win>> {
 /// Brings every window to what it must be; one that fails, such as one with no room for a
 /// split, does not keep the others from it.
 fn place_all(thin: bool) -> Result<()> {
-    for w in windows()? {
+    let windows = at_rest()?;
+    if windows.iter().flat_map(|w| &w.panes).any(|p| p.floating.is_some()) && floats() {
+        return float_all(&windows, thin);
+    }
+    for w in windows {
         let _ = place_in(&w, if thin || w.width < NARROWEST { THIN } else { WIDTH });
+    }
+    Ok(())
+}
+
+/// What `PUT` says: the size of the window, and the pane as tmux gave it and as dwa asked for it, which
+/// are not always the same.
+struct Put<'a> {
+    size: &'a str,
+    got: Rect,
+    asked: Rect,
+}
+
+impl Placed {
+    fn put(&self) -> Option<Put<'_>> {
+        let (size, rest) = self.put.split_once(' ')?;
+        let n = rest.split(' ').map(str::parse).collect::<Result<Vec<i32>, _>>().ok()?;
+        let [x, y, w, h, ax, ay, aw, ah] = n[..] else { return None };
+        Some(Put { size, got: Rect::around(x, y, w, h), asked: Rect { x: ax, y: ay, w: aw, h: ah } })
+    }
+}
+
+/// Has tmux note where the pane `id` is, asked to be at `at`.
+fn note(id: &str, at: Rect) -> String {
+    format!("set-option -p -F -t {id} {PUT} '{GOT} {} {} {} {}' ; set-option -wu -t {id} {RESIZED}", at.x, at.y, at.w, at.h)
+}
+
+impl Win {
+    fn size(&self) -> (i32, i32) {
+        (self.width.into(), self.height.into())
+    }
+
+    /// Its floating sidebar, when the person moved it or gave it another width. Not its height, which
+    /// goes with what it shows.
+    fn moved(&self) -> Option<&Placed> {
+        let place = |r: Rect| (r.x, r.y, r.w);
+        let by_person = |p: &&Placed| p.put().is_some_and(|put| put.size == format!("{}x{}", self.width, self.height) && place(put.got) != place(p.at));
+        self.panes.iter().filter(|p| p.floats() && !self.zoomed && !self.resized).find(by_person)
+    }
+}
+
+/// How long a floating pane stays where it is before it counts as put there, and how long that is
+/// waited for.
+const RESTS: std::time::Duration = std::time::Duration::from_millis(300);
+const DRAGS: u32 = 100;
+
+/// The windows, once the person has let go of a floating sidebar that is seen: tmux ends a drag when
+/// the pane is given another place or size.
+fn at_rest() -> Result<Vec<Win>> {
+    let drags = |windows: &[Win]| windows.iter().filter(|w| w.seen).find_map(|w| w.moved()).map(|b| (b.id.clone(), b.at));
+    let mut now = windows()?;
+    for _ in 0..DRAGS {
+        let Some(before) = drags(&now) else { break };
+        std::thread::sleep(RESTS);
+        now = windows()?;
+        if drags(&now).as_ref() == Some(&before) {
+            break;
+        }
+    }
+    Ok(now)
+}
+
+fn spot() -> Spot {
+    let kept = dir().ok().and_then(|d| std::fs::read_to_string(d.join(SPOT)).ok());
+    kept.map(|s| Spot::read(&s)).unwrap_or_default()
+}
+
+/// Puts the floating pane `b` at `at`, when dwa did not do so already, and unless the person moved it
+/// in the meantime: the next look at it notices that.
+fn put_at(w: &Win, b: &Placed, at: Rect) -> Result<()> {
+    let size = format!("{}x{}", w.width, w.height);
+    if !w.resized && b.put().is_some_and(|put| put.size == size && put.asked == at && put.got == b.at) {
+        return Ok(());
+    }
+    let (id, [x, y, wide, _]) = (&b.id, b.at.inside());
+    let there = format!("#{{==:#{{pane_left}} #{{pane_top}} #{{pane_width}},{x} {y} {wide}}}");
+    let go = format!("resize-pane -t {id} -x {} -y {} ; move-pane -t {id} -X {} -Y {} ; {}", at.w, at.h, at.x, at.y, note(id, at));
+    tmux(&["if-shell", "-F", "-t", id, &there, &go]).map(|_| ())
+}
+
+/// Gives the floating pane `me` room for `lines` lines. Takes note of where the person moved it, too.
+pub fn fit(me: &str, lines: u16) -> Result<()> {
+    let _lock = locked()?;
+    let thin = state()? == "thin";
+    let mut windows = at_rest()?;
+    if windows.iter().any(|w| w.moved().is_some()) {
+        float_all(&windows, thin)?;
+        nudge();
+        windows = self::windows()?;
+    }
+    let Some((w, b)) = windows.iter().find_map(|w| Some((w, w.panes.iter().find(|p| p.id == me && p.floats())?))) else { return Ok(()) };
+    if w.zoomed || w.moved().is_some() {
+        return Ok(());
+    }
+    put_at(w, b, spot().at(w.size(), thin, i32::from(lines) + float::BORDER))
+}
+
+fn float_all(windows: &[Win], thin: bool) -> Result<()> {
+    let mut spot = spot();
+    // Moved in one window, it is there in all.
+    if let Some((w, b)) = windows.iter().find_map(|w| Some((w, w.moved()?))) {
+        spot = spot.moved(b.at, w.size(), thin);
+        std::fs::write(dir()?.join(SPOT), spot.write())?;
+    }
+    for w in windows {
+        let _ = float_in(w, thin, spot);
+    }
+    Ok(())
+}
+
+fn float_in(w: &Win, thin: bool, spot: Spot) -> Result<()> {
+    let (bars, others): (Vec<&Placed>, Vec<&Placed>) = w.panes.iter().partition(|p| p.sidebar);
+    if w.zoomed && !others.is_empty() {
+        return Ok(());
+    }
+    let keep = bars.iter().find(|b| b.floats() && !w.hidden && !others.is_empty());
+    for b in bars.iter().filter(|b| keep.is_none_or(|k| k.id != b.id)) {
+        remove(w, b)?;
+    }
+    if w.hidden || others.is_empty() {
+        return Ok(());
+    }
+    let count = others.len().to_string();
+    let at = spot.at(w.size(), thin, keep.and_then(|b| b.put()).map_or(float::TALL, |put| put.asked.h));
+    let Some(b) = keep else {
+        let [x, y, wide, high] = [at.x, at.y, at.w, at.h].map(|n| n.to_string());
+        let env = format!("{FLOATS_ENV}=1");
+        let id = tmux(&["new-pane", "-d", "-P", "-F", "#{pane_id}", "-T", "dwa", "-B", "single", "-e", &env, "-X", &x, "-Y", &y, "-x", &wide, "-y", &high, "-t", &others[0].id, &command("run")])?;
+        for (option, value) in [(PANE, "1"), ("remain-on-exit", "off"), (OTHERS, &count)] {
+            tmux(&["set-option", "-p", "-t", &id, option, value])?;
+        }
+        tmux(&["if-shell", "-F", "1", &note(&id, at)])?;
+        let mark = format!("run-shell -C 'set-option -w -t #{{hook_window}} {RESIZED} 1' ; {}", run_shell(&command("place")));
+        tmux(&["set-hook", "-g", &format!("window-resized{INDEX}"), &mark])?;
+        // The person was in the one beside the panes.
+        if bars.iter().any(|b| b.active) {
+            tmux(&["select-pane", "-t", &id])?;
+        }
+        return Ok(());
+    };
+    back_from(b, &others)?;
+    if b.others != count {
+        tmux(&["set-option", "-p", "-t", &b.id, OTHERS, &count])?;
+    }
+    put_at(w, b, at)
+}
+
+/// A pane closed, and tmux made the sidebar `b` the active one: another takes its place.
+fn back_from(b: &Placed, others: &[&Placed]) -> Result<()> {
+    if b.active && b.others.parse().is_ok_and(|before: usize| others.len() < before) {
+        let to = others.iter().find(|p| p.last).unwrap_or(&others[0]);
+        tmux(&["select-pane", "-t", &to.id])?;
     }
     Ok(())
 }
@@ -898,12 +1135,8 @@ fn place_in(w: &Win, wide: u16) -> Result<()> {
         return Ok(());
     }
     let count = others.len().to_string();
-    // A pane closed, and tmux made the sidebar the active one.
     if let Some(b) = bars.iter().find(|b| b.active) {
-        if b.others.parse().is_ok_and(|before: usize| others.len() < before) {
-            let to = others.iter().find(|p| p.last).unwrap_or(&others[0]);
-            tmux(&["select-pane", "-t", &to.id])?;
-        }
+        back_from(b, &others)?;
     }
     if w.zoomed {
         return Ok(());
@@ -911,6 +1144,17 @@ fn place_in(w: &Win, wide: u16) -> Result<()> {
     if w.hidden {
         for b in bars {
             remove(w, b)?;
+        }
+        return Ok(());
+    }
+    // One that floated, until now.
+    if let Some(b) = bars.iter().find(|b| b.floats()) {
+        remove(w, b)?;
+        if bars.len() == 1 {
+            add(w, &others, &count, wide)?;
+            if b.active {
+                go_to(&w.id)?;
+            }
         }
         return Ok(());
     }
@@ -952,6 +1196,9 @@ fn add(w: &Win, others: &[&Placed], count: &str, wide: u16) -> Result<()> {
 /// The others get back what they had when nothing has changed since, and otherwise share the
 /// room in their proportions.
 fn remove(w: &Win, b: &Placed) -> Result<()> {
+    if b.floats() {
+        return tmux(&["kill-pane", "-t", &b.id]).map(|_| ());
+    }
     let to = if !b.before.is_empty() && b.after == w.layout { Some(b.before.clone()) } else { layout::without_sidebar(&w.layout, number(&b.id)) };
     match to {
         Some(to) => tmux(&["kill-pane", "-t", &b.id, ";", "select-layout", "-t", &w.id, &to])?,
