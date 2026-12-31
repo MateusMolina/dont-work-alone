@@ -1,5 +1,5 @@
 //! What dwa does to a real tmux: each test has a server of its own, and a second one whose window
-//! is the terminal that shows it. Where there is no tmux they say so and pass.
+//! is the terminal that shows it. Where there is no tmux they say so and pass, but in CI they fail.
 
 use serde_json::Value;
 use std::path::PathBuf;
@@ -27,6 +27,7 @@ impl Server {
 
     fn new(name: &str) -> Option<Server> {
         if !Command::new("tmux").arg("-V").output().is_ok_and(|o| o.status.success()) {
+            assert!(std::env::var_os("CI").is_none(), "no tmux in CI: nothing would be tried");
             eprintln!("no tmux here: not tried");
             return None;
         }
@@ -143,8 +144,10 @@ impl Server {
         self.run(&self.outer(), &["send-keys", "q"]);
     }
 
-    /// A key typed at the sidebar.
+    /// A key typed at the sidebar, not in the instant in which its pane gets another size: that one
+    /// can be lost, or come with the next.
     fn key(&self, key: &str) {
+        std::thread::sleep(Duration::from_millis(300));
         let all = self.tmux(&["list-panes", "-a", "-F", "#{@dwa-sidebar-pane} #{pane_id}"]);
         let id = all.lines().find_map(|l| l.strip_prefix("1 ")).expect("a sidebar").to_string();
         self.tmux(&["send-keys", "-t", &id, key]);
@@ -427,7 +430,7 @@ fn rule_close_x_wraps_up_all_that_runs_in_the_window() {
     let second = s.tmux(&["split-window", "-d", "-P", "-F", "#{pane_id}", "-t", &first]);
     s.tmux(&["send-keys", "-t", &first, &one, "Enter"]);
     s.tmux(&["send-keys", "-t", &second, &two, "Enter"]);
-    let runs = |pane: &str| s.tmux(&["display-message", "-p", "-t", pane, "#{pane_current_command}"]).contains("python");
+    let runs = |pane: &str| s.tmux(&["display-message", "-p", "-t", pane, "#{pane_current_command}"]).to_lowercase().contains("python");
     s.until("both run", || runs(&first) && runs(&second));
     std::thread::sleep(Duration::from_millis(500));
     // Suspended, it still ends.
@@ -463,7 +466,7 @@ fn rule_close_what_is_suspended_beside_a_done_agent_asks_first() {
     let (file, ended) = (s.root.join("notes.py"), s.root.join("notes.ended"));
     std::fs::write(&file, format!("import signal, sys, time\ndef end(*_):\n    open({ended:?}, 'w').close(); sys.exit()\nsignal.signal(signal.SIGTERM, end)\nwhile True: time.sleep(.1)\n")).unwrap();
     s.tmux(&["send-keys", "-t", &main, &format!("python3 {}", file.display()), "Enter"]);
-    let runs = |what: &str| s.tmux(&["display-message", "-p", "-t", &main, "#{pane_current_command}"]).contains(what);
+    let runs = |what: &str| s.tmux(&["display-message", "-p", "-t", &main, "#{pane_current_command}"]).to_lowercase().contains(what);
     s.until("it runs", || runs("python"));
     std::thread::sleep(Duration::from_millis(500));
     s.tmux(&["send-keys", "-t", &main, "C-z"]);
@@ -758,4 +761,214 @@ fn floating_pane_stays_when_the_sidebar_comes_goes_and_gets_thin() {
     s.inside(&[]);
     s.until("the sidebar comes", || s.sidebar() == ["30"]);
     assert_eq!(pos(), initial);
+}
+
+/// The sidebar floats in a window 160 columns wide, with a terminal that shows it; none where tmux
+/// has no floating panes.
+fn floating(name: &str) -> Option<Server> {
+    let s = Server::new(name)?;
+    s.start();
+    s.until("the sidebar", || s.sidebar() == ["30"]);
+    s.attach();
+    s.until("it draws", || s.runs());
+    let floats = !s.tmux(&["display-message", "-p", "-t", "work", "#{pane_floating_flag}"]).is_empty();
+    s.key("f");
+    if floats {
+        s.until("it floats", || s.float().is_some());
+        return Some(s);
+    }
+    // ::float, without floating panes.
+    s.until("it says why", || s.run(&s.outer(), &["capture-pane", "-p"]).contains("no floating panes"));
+    assert_eq!(s.sidebar(), ["30"]);
+    None
+}
+
+impl Server {
+    /// Left, top, right, bottom of the floating sidebar in the window looked at: the columns and lines
+    /// outside its border.
+    fn float(&self) -> Option<[i32; 4]> {
+        let all = self.tmux(&["list-panes", "-t", "work", "-F", "#{@dwa-sidebar-pane}#{pane_floating_flag} #{pane_left} #{pane_top} #{pane_width} #{pane_height} #{window_width} #{window_height}"]);
+        let n: Vec<i32> = all.lines().find_map(|l| l.strip_prefix("11 "))?.split(' ').map(|n| n.parse().unwrap()).collect();
+        Some([n[0] - 1, n[1] - 1, n[4] - n[0] - n[2] - 1, n[5] - n[1] - n[3] - 1])
+    }
+
+    /// The widths of the panes that are not the sidebar, and which is active; of the window looked at.
+    fn others(&self) -> Vec<String> {
+        let all = self.tmux(&["list-panes", "-t", "work", "-F", "#{@dwa-sidebar-pane} #{pane_width}#{?pane_active,*,}"]);
+        all.lines().filter_map(|l| l.strip_prefix(' ')).map(str::to_string).collect()
+    }
+
+    fn move_float(&self, x: &str, y: &str) {
+        let id = self.tmux(&["display-message", "-p", "-t", "work", "#{P:#{?#{@dwa-sidebar-pane},#{pane_id},}}"]);
+        self.tmux(&["move-pane", "-t", &id, "-X", x, "-Y", y]);
+    }
+
+    fn type_keys(&self, keys: &[&str]) {
+        self.run(&self.outer(), &[&["send-keys"], keys].concat());
+    }
+}
+
+#[test]
+fn rule_float_over_the_panes_which_have_all_the_room() {
+    let Some(s) = floating("float") else { return };
+    s.until("the shell has it all", || s.others() == ["160*"] && s.sidebar() == ["30"]);
+    let [_, top, right, bottom] = s.float().unwrap();
+    assert_eq!((top, right), (0, 0));
+    assert!(bottom > 10, "as tall as what it shows: {bottom}");
+    s.key("a");
+    s.until("thin at the right edge", || s.sidebar() == ["3"] && s.float().is_some_and(|f| f[2] == 0));
+    assert_eq!(s.others(), ["160*"]);
+    s.key("a");
+    s.until("wide", || s.sidebar() == ["30"]);
+    std::thread::sleep(Duration::from_secs(1));
+    let before = s.float().unwrap()[3];
+    s.key("t");
+    s.until("taller while it asks", || s.float().unwrap()[3] == before - 3);
+    s.key("Escape");
+    s.until("and not after", || s.float().unwrap()[3] == before);
+    s.tmux(&["resize-window", "-t", "work", "-x", "80"]);
+    s.until("a narrow window", || s.others()[0].starts_with("80"));
+    assert_eq!(s.sidebar(), ["30"]);
+    s.tmux(&["resize-window", "-t", "work", "-x", "160"]);
+    s.key("f");
+    s.until("beside", || s.float().is_none() && s.sidebar() == ["30"] && s.others()[0].starts_with("129"));
+    s.key("f");
+    s.until("floating", || s.float().is_some());
+    s.quit();
+    s.until("nothing", || s.sidebar().is_empty() && s.others() == ["160*"]);
+}
+
+#[test]
+fn rule_float_where_the_person_put_it_in_every_window_and_after_a_restart() {
+    let Some(s) = floating("spot") else { return };
+    s.tmux(&["new-window", "-d", "-t", "work"]);
+    s.until("in both", || s.sidebar().len() == 2);
+    s.until("as tall as what it shows", || s.float().is_some_and(|f| f[3] > 25));
+    std::thread::sleep(Duration::from_secs(1));
+    let [left, top, _, bottom] = s.float().unwrap();
+    s.move_float(&(left - 1).to_string(), &(top + bottom).to_string());
+    s.until("moved", || s.float().is_some_and(|f| f[2..] == [1, 0]));
+    // Nothing else happens in tmux: it notices by itself.
+    let kept = s.root.join("home/.sidebar/spot");
+    s.until("noticed", || std::fs::read_to_string(&kept).is_ok_and(|k| k.starts_with("right bottom 1 0 ")));
+    s.tmux(&["select-window", "-t", "work:1"]);
+    s.until("there in the other window", || s.float().is_some_and(|f| f[2..] == [1, 0]));
+    s.tmux(&["resize-window", "-t", "work:1", "-x", "320", "-y", "80"]);
+    s.until("in a larger one", || s.float().is_some_and(|f| f[0] > 200 && f[2..] == [1, 0]));
+    s.tmux(&["resize-window", "-t", "work:1", "-x", "20", "-y", "8"]);
+    s.until("with no room for it", || s.float().is_some_and(|f| f == [0; 4]));
+    s.tmux(&["kill-server"]);
+    s.until("it stands still", || !s.runs());
+    std::thread::sleep(Duration::from_secs(4));
+    s.start();
+    s.until("there again", || s.float().is_some_and(|f| f[2..] == [1, 0]));
+}
+
+#[test]
+fn rule_float_goes_with_the_last_pane_of_its_window() {
+    let Some(s) = floating("last") else { return };
+    s.tmux(&["new-window", "-t", "work"]);
+    s.until("in both", || s.sidebar().len() == 2);
+    s.type_keys(&["exit", "Enter"]);
+    s.until("the window is gone", || s.tmux(&["list-windows", "-t", "work"]).lines().count() == 1);
+    assert_eq!(s.others(), ["160*"]);
+}
+
+fn there_and_back(s: &Server) {
+    s.tmux(&["split-window", "-h", "-t", "work"]);
+    let right = s.tmux(&["display-message", "-p", "-t", "work", "#{pane_id}"]);
+    let active = |what: &str| s.tmux(&["display-message", "-p", "-t", "work", what]);
+    let there = || active("#{@dwa-sidebar-pane}") == "1";
+    s.until("the sidebar knows of it", || s.tmux(&["list-panes", "-t", "work", "-F", "#{@dwa-sidebar-others}"]).contains('2'));
+    s.type_keys(&["C-b", "a"]);
+    s.until("at the sidebar", there);
+    s.type_keys(&["C-b", "a"]);
+    s.until("back", || active("#{pane_id}") == right);
+    for back in [&["Escape"][..], &["C-b", "a"]] {
+        s.tmux(&["split-window", "-t", &right]);
+        let gone = active("#{pane_id}");
+        s.type_keys(&["C-b", "a"]);
+        s.until("at the sidebar", there);
+        s.tmux(&["kill-pane", "-t", &gone]);
+        std::thread::sleep(Duration::from_secs(1));
+        if !there() {
+            s.type_keys(&["C-b", "a"]);
+            s.until("at the sidebar again", there);
+        }
+        s.type_keys(back);
+        s.until("at another pane, when that one is gone", || !there());
+    }
+}
+
+#[test]
+fn rule_go_there_and_back() {
+    let Some(s) = Server::new("go") else { return };
+    s.start();
+    s.until("the sidebar", || s.sidebar() == ["30"]);
+    s.attach();
+    s.until("it draws", || s.runs());
+    there_and_back(&s);
+}
+
+#[test]
+fn rule_go_there_and_back_while_it_floats() {
+    let Some(s) = floating("gofloat") else { return };
+    there_and_back(&s);
+}
+
+#[test]
+fn rule_float_settles_whatever_the_borders_are_and_a_resize_is_no_move() {
+    let Some(s) = floating("settles") else { return };
+    std::thread::sleep(Duration::from_secs(2));
+    let kept = s.root.join("home/.sidebar/spot");
+    s.tmux(&["set-hook", "-g", "window-layout-changed[1]", "set-option -ga @test-laid-out x"]);
+    s.tmux(&["resize-window", "-t", "work", "-x", "100", ";", "resize-window", "-t", "work", "-x", "160"]);
+    s.until("back at the edge", || s.float().is_some_and(|f| f[2] == 0));
+    for (option, value) in [("pane-border-lines", "none"), ("pane-border-status", "top")] {
+        s.tmux(&["set-option", "-g", option, value]);
+        s.key("a");
+        s.until("thin", || s.sidebar() == ["3"]);
+        s.key("a");
+        s.until("wide", || s.sidebar() == ["30"]);
+        std::thread::sleep(Duration::from_secs(1));
+        s.tmux(&["set-option", "-g", "@test-laid-out", ""]);
+        std::thread::sleep(Duration::from_secs(5));
+        let times = s.tmux(&["show-option", "-gqv", "@test-laid-out"]).len();
+        assert!(times <= 1, "{option}: laid out {times} times");
+        assert_eq!(s.float().map(|f| f[2]), Some(0));
+    }
+    assert!(!kept.exists(), "nobody moved it");
+}
+
+#[test]
+fn rule_float_moved_thin_it_has_its_width_when_wide() {
+    let Some(s) = floating("moved-thin") else { return };
+    s.key("a");
+    s.until("thin", || s.sidebar() == ["3"]);
+    std::thread::sleep(Duration::from_secs(1));
+    s.move_float("20", "3");
+    s.key("a");
+    s.until("wide, where it was put", || s.sidebar() == ["30"] && s.float().is_some_and(|f| f[..2] == [20, 3]));
+}
+
+#[test]
+fn rule_float_is_dragged_to_where_the_person_lets_go() {
+    let Some(s) = floating("drag") else { return };
+    s.tmux(&["set-option", "-g", "mouse", "on"]);
+    std::thread::sleep(Duration::from_secs(1));
+    let mouse = |what: &str, x: i32, y: i32, end: &str| s.run(&s.outer(), &["send-keys", "-l", &format!("\u{1b}[<{what};{x};{y}{end}")]);
+    mouse("0", 140, 1, "M");
+    for step in 1..=30 {
+        mouse("32", 140 - 2 * step, 1 + step / 6, "M");
+        // It gets another height meanwhile.
+        if step == 10 {
+            s.tmux(&["split-window", "-d", "-t", "work"]);
+            s.tmux(&["new-window", "-d", "-t", "work"]);
+        }
+        std::thread::sleep(Duration::from_millis(60));
+    }
+    mouse("0", 80, 6, "m");
+    s.until("where it was let go", || s.float().is_some_and(|f| f[..2] == [68, 5]));
+    std::thread::sleep(Duration::from_secs(2));
+    assert_eq!(s.float().map(|f| [f[0], f[1]]), Some([68, 5]));
 }

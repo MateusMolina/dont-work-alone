@@ -86,8 +86,18 @@ How agents give work to others is on `route.medl`, several machines on `sync.med
 ::rules-sidebar
 
 [:rule::thin]
-    `a` in the @sidebar makes it thin, and wide again; it stays so when tmux starts anew. In a @window of less than 100 columns it is always thin. Thin, it takes the same keys, and nothing changes for the @clock.
+    `a` in the @sidebar makes it thin, and wide again; it stays so when tmux starts anew. In a @window of less than 100 columns it is always thin, unless it floats. Thin, it takes the same keys, and nothing changes for the @clock.
     [:case] You make it thin at minute 10, restart the machine, and open tmux: it is thin, and shows 10.
+
+[:rule::float]
+    `f` in the @sidebar makes it a floating pane, over the others, which get all the room of the @window; `f` again puts it beside them. It is as tall as what it shows, has no line at the bottom but while the last sync failed, and says for as long as it matters what a key did or asks. It starts at the top right, and the person moves it, and makes it wider, as any floating pane of tmux: it is then there in every @window. Floating and its place stay when tmux starts anew, on that machine only. The place counts from the nearest corner, and where there is no room it is as near as it can be. `a` makes it thin towards its side, and wide again, in a @window of any width. In a tmux without floating panes it stays beside the others.
+    [:case] You drag it to the bottom right in window 0, a column from the edge, and go to window 1: it is there too. You restart the machine and open tmux in a terminal twice as large: it is at the bottom right, a column from the edge.
+    [:case] It floats at the right edge of a window of 160 columns with one shell: the shell has all 160. You press `a`: it has 3 columns, at the right edge, and the shell still 160.
+    [:case] You make it float on the desktop, and the laptop syncs with it: there it stays beside the panes.
+
+[:rule::go]
+    The prefix key of tmux and `a` go to the @sidebar, and from there back to the pane used before, as Esc does. A key that the person bound to something else stays theirs.
+    [:case] You type in the right one of two panes, press the prefix key and `a`, look, and press them again: you type in the right one.
 
 [:rule::session]
     `dwa sidebar session` hides the @sidebar in that tmux session, and brings it back; `on` and `off` set it either way. Other sessions keep theirs, and a @window shared by several sessions keeps it while one shows it. Only the panes go: the @clock counts on, and `q` takes the mark away too.
@@ -138,6 +148,6 @@ How agents give work to others is on `route.medl`, several machines on `sync.med
 - **Lost with `x`:** what a program does not keep when it is asked to end, such as unsaved text in an editor without a swap file, and what a shell runs in the background.
 - **Not known:** what agents on a server do that is reached over ssh.
 - **Known to git only since the last fetch:** what `↓` counts. dwa does not fetch. Changed files that are not committed are not shown.
-- **Off by a little:** a `cd`, a commit or a moved window shows after about 4 seconds.
-- **Not tried yet:** in WSL a screen that is really locked, and WSL 1; a real sleep of the machine, shutting it down with tmux open, a real ssh, `x` on a real agy.
+- **Off by a little:** a `cd`, a commit, a moved window or a moved floating sidebar shows after about 4 seconds.
+- **Not tried yet:** a floating sidebar in two terminals of different size on one tmux; in WSL a screen that is really locked, and WSL 1; a real sleep of the machine, shutting it down with tmux open, a real ssh, `x` on a real agy.
 - **Only on macOS and in WSL:** noticing that you are away, other than by sleep. In WSL the PowerShell of Windows is asked, which runs along while a terminal shows tmux. Where it is missing or a policy restricts it, only sleep is noticed; `dwa setup --check` says so.

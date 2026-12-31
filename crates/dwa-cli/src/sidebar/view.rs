@@ -33,7 +33,7 @@ const WARN: Style = Style::new().fg(Color::Black).bg(YELLOW).add_modifier(Modifi
 /// How many turns the light takes to come down the strip of one that works: about 3 seconds.
 const WAVE: usize = 32;
 
-const KEYS: [(&str, &str); 11] = [
+const KEYS: [(&str, &str); 12] = [
     ("↑ ↓", "choose a window"),
     ("Enter", "go to that window"),
     ("x", "close it"),
@@ -43,6 +43,7 @@ const KEYS: [(&str, &str); 11] = [
     ("t", "today's target"),
     ("Esc", "back to your pane"),
     ("a", "thin, or wide"),
+    ("f", "floating, or beside"),
     ("q", "the day, and quit"),
     ("?", "these keys"),
 ];
@@ -80,6 +81,23 @@ pub struct View<'a> {
     pub help: bool,
     /// The prefix key of tmux, when it and `a` lead here.
     pub prefix: &'a str,
+    /// Whether the last sync that ended failed.
+    pub unsynced: bool,
+    /// Whether it is in a floating pane, which is as tall as what it shows (::float).
+    pub floats: bool,
+}
+
+/// The lines of a list, and where those of what has the bar end: they are always in view.
+struct List {
+    lines: Vec<Line<'static>>,
+    reach: usize,
+}
+
+impl List {
+    fn draw(self, f: &mut Frame, area: Rect) {
+        let skip = self.reach.saturating_sub(area.height as usize) as u16;
+        f.render_widget(Paragraph::new(self.lines).scroll((skip, 0)), area);
+    }
 }
 
 /// What stands for a state before the name of a window of tmux.
@@ -231,9 +249,7 @@ pub fn sync_line(s: &Seen) -> Line<'static> {
 
 /// The thin sidebar: the minutes in the circle or the break, the full circles, and the windows by
 /// number with what their agents do.
-fn draw_thin(f: &mut Frame, v: &View, st: &Status) {
-    let area = f.area();
-    let width = area.width as usize;
+fn thin(v: &View, st: &Status, width: usize) -> List {
     let (text, style) = match &st.rest {
         Some(r) if r.overdue() => (format!("+{}", ((r.length - r.meant) / 60).min(99)), WARN),
         Some(r) => (format!("{}", r.length / 60), Style::new().fg(GREEN).add_modifier(Modifier::BOLD)),
@@ -259,20 +275,65 @@ fn draw_thin(f: &mut Frame, v: &View, st: &Status) {
             reach = lines.len();
         }
     }
-    let [area, foot] = Layout::vertical([Constraint::Fill(1), Constraint::Length(u16::from(v.sync.is_some()))]).areas(area);
-    if let Some(s) = v.sync {
-        f.render_widget(Paragraph::new(sync_mark(s)), foot);
-    }
-    let skip = reach.saturating_sub(area.height as usize) as u16;
-    f.render_widget(Paragraph::new(lines).scroll((skip, 0)), area);
+    List { lines, reach }
+}
+
+/// Whether there is something to say of the sync at the bottom: floating, only that it failed.
+fn tells_sync<'a>(v: &View<'a>) -> Option<&'a Seen> {
+    v.sync.filter(|_| !v.floats || v.unsynced)
+}
+
+fn is_thin(width: u16) -> bool {
+    width <= super::tmux::THIN
+}
+
+/// The lines it takes to show all of it.
+pub fn height(v: &View, width: u16) -> u16 {
+    let columns = width as usize;
+    let lines = match v.status {
+        Some(st) if is_thin(width) => thin(v, st, columns).lines.len() + usize::from(tells_sync(v).is_some()),
+        st => st.map_or(0, |st| head(st, columns).len()) + body(v, columns).lines.len() + foot(v, columns).len(),
+    };
+    lines.clamp(1, u16::MAX as usize) as u16
 }
 
 pub fn draw(f: &mut Frame, v: &View) {
     let area = f.area();
-    if let Some(st) = v.status.filter(|_| area.width <= super::tmux::THIN) {
-        return draw_thin(f, v, st);
-    }
     let width = area.width as usize;
+    if let Some(st) = v.status.filter(|_| is_thin(area.width)) {
+        let sync = tells_sync(v);
+        let [area, foot] = Layout::vertical([Constraint::Fill(1), Constraint::Length(u16::from(sync.is_some()))]).areas(area);
+        if let Some(s) = sync {
+            f.render_widget(Paragraph::new(sync_mark(s)), foot);
+        }
+        return thin(v, st, width).draw(f, area);
+    }
+    let foot = foot(v, width);
+    let head = v.status.map(|st| head(st, width)).unwrap_or_default();
+    let heights = [Constraint::Length(head.len() as u16), Constraint::Fill(1), Constraint::Length(foot.len() as u16)];
+    let [top, middle, bottom] = Layout::vertical(heights).areas(area);
+    f.render_widget(Paragraph::new(head), top);
+    f.render_widget(Paragraph::new(foot), bottom);
+    body(v, width).draw(f, middle);
+}
+
+/// The keys, or the windows.
+fn body(v: &View, width: usize) -> List {
+    if !v.help {
+        return v.status.map_or(List { lines: Vec::new(), reach: 0 }, |st| tiles(v, st, width));
+    }
+    let mut lines: Vec<Line> = KEYS.iter().map(|(k, what)| Line::from(vec![Span::raw(format!(" {k:<6}")), Span::styled(*what, DIM)])).collect();
+    if let Some(s) = v.sync {
+        let line = sync_line(s);
+        let style = line.spans[1].style;
+        lines.push(Line::raw(""));
+        lines.extend(words(&line.to_string(), width.saturating_sub(2)).into_iter().map(|l| Line::styled(format!(" {l}"), style)));
+    }
+    List { lines, reach: 0 }
+}
+
+/// What it asks, or says, and the last line.
+fn foot(v: &View, width: usize) -> Vec<Line<'static>> {
     let mut foot = Vec::new();
     if let Some(q) = v.asks {
         foot.extend(cells(q.prompt, width.saturating_sub(2)).into_iter().map(|l| Line::styled(format!(" {l}"), Style::new().fg(FOCUS))));
@@ -281,37 +342,28 @@ pub fn draw(f: &mut Frame, v: &View) {
         let skip = answer.len().saturating_sub(6);
         foot.extend(answer.into_iter().skip(skip).map(|l| Line::raw(format!(" {l}"))));
         foot.push(Line::styled(" Enter gives · Esc drops", DIM));
-    } else {
-        if let Some((said, failed)) = v.said {
-            let style = if failed { Style::new().fg(RED) } else { DIM };
-            foot.extend(words(said, width.saturating_sub(2)).into_iter().take(8).map(|l| Line::styled(format!(" {l}"), style)));
-        }
-        let reach = if v.prefix.is_empty() { String::new() } else { format!(" · {} a comes here", v.prefix) };
-        // The mark of the sync at the right end.
-        let room = if v.sync.is_some() { width.saturating_sub(2) } else { width };
-        let keys = cut(&format!(" ? keys{reach}"), room);
-        let gap = " ".repeat(room.saturating_sub(columns(&keys)));
-        let mut line = vec![Span::styled(format!("{keys}{gap}"), DIM)];
-        line.extend(v.sync.map(sync_mark));
-        foot.push(Line::from(line));
+        return foot;
     }
-    let head = v.status.map(|st| head(st, width)).unwrap_or_default();
-    let heights = [Constraint::Length(head.len() as u16), Constraint::Fill(1), Constraint::Length(foot.len() as u16)];
-    let [top, middle, bottom] = Layout::vertical(heights).areas(area);
-    f.render_widget(Paragraph::new(head), top);
-    f.render_widget(Paragraph::new(foot), bottom);
-    if v.help {
-        let mut lines: Vec<Line> = KEYS.iter().map(|(k, what)| Line::from(vec![Span::raw(format!(" {k:<6}")), Span::styled(*what, DIM)])).collect();
-        if let Some(s) = v.sync {
-            let line = sync_line(s);
-            let style = line.spans[1].style;
-            lines.push(Line::raw(""));
-            lines.extend(words(&line.to_string(), width.saturating_sub(2)).into_iter().map(|l| Line::styled(format!(" {l}"), style)));
-        }
-        f.render_widget(Paragraph::new(lines), middle);
-    } else if let Some(st) = v.status {
-        draw_tiles(f, middle, v, st);
+    if let Some((said, failed)) = v.said {
+        let style = if failed { Style::new().fg(RED) } else { DIM };
+        foot.extend(words(said, width.saturating_sub(2)).into_iter().take(8).map(|l| Line::styled(format!(" {l}"), style)));
     }
+    if v.floats {
+        // With the keys stands why.
+        if let Some(s) = tells_sync(v).filter(|_| !v.help) {
+            foot.push(Line::from(vec![Span::raw(" "), sync_mark(s), Span::styled(" not synced · ? says why", DIM)]));
+        }
+        return foot;
+    }
+    let reach = if v.prefix.is_empty() { String::new() } else { format!(" · {} a comes here", v.prefix) };
+    // The mark of the sync at the right end.
+    let room = if v.sync.is_some() { width.saturating_sub(2) } else { width };
+    let keys = cut(&format!(" ? keys{reach}"), room);
+    let gap = " ".repeat(room.saturating_sub(columns(&keys)));
+    let mut line = vec![Span::styled(format!("{keys}{gap}"), DIM)];
+    line.extend(v.sync.map(sync_mark));
+    foot.push(Line::from(line));
+    foot
 }
 
 fn head(st: &Status, width: usize) -> Vec<Line<'static>> {
@@ -414,9 +466,8 @@ fn fold(spans: Vec<Span<'static>>, width: usize) -> Vec<Vec<Span<'static>>> {
     lines
 }
 
-fn draw_tiles(f: &mut Frame, area: Rect, v: &View, st: &Status) {
+fn tiles(v: &View, st: &Status, width: usize) -> List {
     let tiles = rows(st, v.windows, v.elsewhere);
-    let width = area.width as usize;
     // As wide as the widest number, and nothing without any.
     let wide = tiles.iter().filter_map(Row::number).map(|n| n.to_string().len() + 1).max().unwrap_or(0);
     let focused = st.running.as_ref().and_then(|s| s.agent.as_deref());
@@ -447,11 +498,11 @@ fn draw_tiles(f: &mut Frame, area: Rect, v: &View, st: &Status) {
             reach = lines.len();
         }
     }
-    if !tiles.is_empty() {
+    // Its border closes a floating pane.
+    if !tiles.is_empty() && !v.floats {
         lines.push(Line::styled(format!("  {}", "─".repeat(width.saturating_sub(4))), DIM));
     }
-    let skip = reach.saturating_sub(area.height as usize) as u16;
-    f.render_widget(Paragraph::new(lines).scroll((skip, 0)), area);
+    List { lines, reach }
 }
 
 /// The name of the repository or folder of a tile, and the circles of all time there today, that
@@ -932,6 +983,25 @@ mod tests {
         let l = lines(&v, 20);
         assert_eq!(l[5], " Space break, and go on");
         assert_eq!(l[17..], [" something that failed, with", " more words than fit", " ? keys · C-b a comes here"]);
+    }
+
+    #[test]
+    fn rule_float_as_tall_as_what_it_shows_and_no_line_at_the_bottom() {
+        let st = one();
+        let windows = [window(0, OWN, &["a"])];
+        let v = || View { floats: true, prefix: "C-b", windows: &windows, ..view(&st) };
+        let all = |v: &View| lines(v, height(v, 30));
+        assert_eq!(all(&v()).last().unwrap(), "▀▀▘18m today", "the last window");
+        let asks = View { asks: Some(Question { prompt: "target for today", answer: "" }), ..v() };
+        assert_eq!(height(&asks, 30), height(&v(), 30) + 3, "it grows while it asks");
+        let help = View { help: true, ..v() };
+        assert!(all(&help).last().unwrap().contains("these keys"));
+        let seen = |went| Seen { went, began: 0, well_at: 0, last: false };
+        let (well, badly) = (seen(Went::Well), seen(Went::Badly("no network".into())));
+        assert_eq!(height(&View { sync: Some(&well), ..v() }, 30), height(&v(), 30));
+        assert_eq!(all(&View { sync: Some(&badly), unsynced: true, ..v() }).last().unwrap(), " ↕ not synced · ? says why");
+        let thin = |v: &View| height(v, 3);
+        assert_eq!((thin(&v()), thin(&View { sync: Some(&badly), unsynced: true, ..v() })), (4, 5));
     }
 
     #[test]

@@ -9,6 +9,7 @@ use anyhow::Result;
 use dwa_core::model::AgentState;
 use dwa_core::service::{keys, Status};
 use dwa_core::time::Ts;
+use dwa_sync::seen::Went;
 use ratatui::crossterm::event::{KeyCode, KeyModifiers};
 use std::collections::HashMap;
 
@@ -30,6 +31,8 @@ pub enum Then {
     Quit,
     /// Make the sidebar thin, or wide again
     Thin,
+    /// Make it a floating pane, or one beside the others again
+    Float,
     Stats,
 }
 
@@ -39,6 +42,8 @@ pub struct App {
     now: Ts,
     /// Whether the person is in this pane, and the agent of its window.
     pub active: bool,
+    /// Whether this pane floats.
+    pub floats: bool,
     beside: Option<String>,
     /// The windows of this tmux session, and the one this pane is in.
     pub windows: Vec<Window>,
@@ -65,13 +70,15 @@ pub struct App {
     pub turn: usize,
     /// How the last sync went.
     sync: Option<dwa_sync::seen::Seen>,
+    /// Whether the last one that ended failed: while the next goes on, too.
+    unsynced: bool,
     /// What did not come of a key here, until the next one.
     pub notice: Option<String>,
 }
 
 impl App {
     pub fn new(machine: String) -> App {
-        App { machine, status: None, now: 0, active: false, beside: None, windows: Vec::new(), window: None, elsewhere: HashMap::new(), shows_git: false, git: Git::default(), moved: None, sure: None, closed: false, loses: HashMap::new(), ask: None, said: None, help: false, turn: 0, sync: None, notice: None }
+        App { machine, status: None, now: 0, active: false, floats: false, beside: None, windows: Vec::new(), window: None, elsewhere: HashMap::new(), shows_git: false, git: Git::default(), moved: None, sure: None, closed: false, loses: HashMap::new(), ask: None, said: None, help: false, turn: 0, sync: None, unsynced: false, notice: None }
     }
 
     /// The kind of the agent `id`.
@@ -84,6 +91,11 @@ impl App {
         self.now = svc.now();
         self.status = Some(crate::running::status(svc)?);
         self.sync = crate::sync::seen();
+        self.unsynced = match self.sync.as_ref().map(|s| &s.went) {
+            Some(Went::Badly(_)) => true,
+            Some(Went::GoesOn) => self.unsynced,
+            _ => false,
+        };
         self.shows_git = svc.shows_git()?;
         Ok(())
     }
@@ -159,6 +171,8 @@ impl App {
             said: self.notice.as_deref().map(|s| (s, false)).or(self.said.as_ref().map(|(s, failed)| (s.as_str(), *failed))),
             help: self.help,
             prefix: &s.prefix,
+            unsynced: self.unsynced,
+            floats: self.floats,
         }
     }
 
@@ -192,6 +206,7 @@ impl App {
             KeyCode::Esc => return Then::Leave,
             KeyCode::Char('q') => return Then::Quit,
             KeyCode::Char('a') => return Then::Thin,
+            KeyCode::Char('f') => return Then::Float,
             KeyCode::Down => self.step(1),
             KeyCode::Up => self.step(-1),
             KeyCode::Char('x') => {
@@ -384,6 +399,7 @@ mod tests {
         assert!(app.help);
         assert_eq!(app.key(&svc, KeyCode::Esc, KeyModifiers::NONE), Then::Leave);
         assert_eq!(app.key(&svc, KeyCode::Char('a'), KeyModifiers::NONE), Then::Thin);
+        assert_eq!(app.key(&svc, KeyCode::Char('f'), KeyModifiers::NONE), Then::Float);
         assert_eq!(app.key(&svc, KeyCode::Char('s'), KeyModifiers::NONE), Then::Stats);
     }
 }
