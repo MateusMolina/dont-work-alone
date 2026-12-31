@@ -1,5 +1,5 @@
 //! What dwa does to a real tmux: each test has a server of its own, and a second one whose window
-//! is the terminal that shows it. Where there is no tmux they say so and pass.
+//! is the terminal that shows it. Where there is no tmux they say so and pass, but in CI they fail.
 
 use serde_json::Value;
 use std::path::PathBuf;
@@ -27,6 +27,7 @@ impl Server {
 
     fn new(name: &str) -> Option<Server> {
         if !Command::new("tmux").arg("-V").output().is_ok_and(|o| o.status.success()) {
+            assert!(std::env::var_os("CI").is_none(), "no tmux in CI: nothing would be tried");
             eprintln!("no tmux here: not tried");
             return None;
         }
