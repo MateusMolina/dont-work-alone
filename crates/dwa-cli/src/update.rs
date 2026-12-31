@@ -33,7 +33,7 @@ pub fn exe() -> Result<PathBuf> {
 }
 
 fn repository() -> &'static str {
-    env!("CARGO_PKG_REPOSITORY").trim_start_matches("https://github.com/")
+    env!("CARGO_PKG_REPOSITORY").trim_end_matches('/')
 }
 
 /// The name of the program for this platform in a release, such as `dwa-macos-aarch64`.
@@ -51,23 +51,32 @@ fn newer(a: &str, than: &str) -> bool {
 
 // ------------------------------------------------------------------ the update
 
-/// Runs `gh`, and returns what it prints.
-fn gh(args: &[&str]) -> Result<String> {
-    let run = |args: &[&str]| Command::new("gh").args(args).env("GH_PROMPT_DISABLED", "1").stdin(Stdio::null()).output();
-    let out = match run(args) {
+/// Runs `curl` for what is at `url`, and returns what it prints: it is on most machines, knows
+/// their proxies and certificates, and a public release needs no login.
+fn curl(args: &[&str], url: &str) -> Result<String> {
+    let mut c = Command::new("curl");
+    c.args(["-fsSL", "--proto", "=https", "--connect-timeout", "20", "--max-time", "600"]).args(args).arg(url);
+    let out = match c.stdin(Stdio::null()).output() {
         Ok(out) => out,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            bail!("dwa reaches its releases with the program `gh`, which is not on this machine: https://cli.github.com")
+            bail!("dwa reaches its releases with the program `curl`, which is not on this machine")
         }
-        Err(e) => return Err(e).context("running `gh`"),
+        Err(e) => return Err(e).context("running `curl`"),
     };
-    if out.status.success() {
-        return Ok(String::from_utf8_lossy(&out.stdout).into_owned());
+    if !out.status.success() {
+        bail!("{url}: {}", String::from_utf8_lossy(&out.stderr).trim());
     }
-    if run(&["auth", "status"]).is_ok_and(|o| !o.status.success()) {
-        bail!("dwa reaches its releases with the program `gh`, which is not logged in: `gh auth login`");
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// The tag of the latest release: its page is where `releases/latest` leads. One marked as a
+/// pre-release is never that.
+fn latest() -> Result<String> {
+    let page = curl(&["--head", "-o", "/dev/null", "-w", "%{url_effective}"], &format!("{}/releases/latest", repository()))?;
+    match page.trim().rsplit_once("/releases/tag/") {
+        Some((_, tag)) if numbers(tag).is_some() => Ok(tag.to_string()),
+        _ => bail!("the latest release has no version for a name: '{}'", page.trim()),
     }
-    bail!("gh {}: {}", args.first().unwrap_or(&""), String::from_utf8_lossy(&out.stderr).trim())
 }
 
 /// The version the program at `path` prints, when it runs.
@@ -96,10 +105,7 @@ fn update() -> Result<Option<String>> {
     let Some(_lock) = dwa_sync::lock::try_exclusive(&lock) else { bail!("another update runs, or {} cannot be written", dir.display()) };
     // Another dwa may have replaced it since this one started.
     let now = version_of(&program).unwrap_or_else(|| VERSION.to_string());
-    let tag = gh(&["release", "view", "--repo", repository(), "--json", "tagName", "--jq", ".tagName"])?.trim().to_string();
-    if numbers(&tag).is_none() {
-        bail!("the latest release has no version for a name: '{tag}'");
-    }
+    let tag = latest()?;
     if !newer(&tag, &now) {
         return Ok(None);
     }
@@ -107,12 +113,14 @@ fn update() -> Result<Option<String>> {
     let asset = asset();
     let folder = Folder(dir.join(format!(".dwa-update-{}", std::process::id())));
     std::fs::create_dir_all(&folder.0).with_context(|| format!("writing to {}", dir.display()))?;
-    let into = folder.0.to_string_lossy().into_owned();
-    gh(&["release", "download", &tag, "--repo", repository(), "--pattern", &asset, "--pattern", SUMS, "--dir", &into])?;
-
-    let new = folder.0.join(&asset);
-    let bytes = std::fs::read(&new).with_context(|| format!("the release {tag} has no program for this platform ({asset})"))?;
-    let sums = std::fs::read_to_string(folder.0.join(SUMS)).with_context(|| format!("the release {tag} has no {SUMS}"))?;
+    let take = |file: &str| -> Result<PathBuf> {
+        let to = folder.0.join(file);
+        curl(&["-o", &to.to_string_lossy()], &format!("{}/releases/download/{tag}/{file}", repository()))?;
+        Ok(to)
+    };
+    let sums = std::fs::read_to_string(take(SUMS)?)?;
+    let new = take(&asset).with_context(|| format!("taking the program for this platform ({asset}) from the release {tag}"))?;
+    let bytes = std::fs::read(&new)?;
     let digest: String = Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect();
     let meant = sums.lines().filter_map(|l| l.split_once(char::is_whitespace)).find(|(_, f)| f.trim().trim_start_matches('*') == asset);
     if !meant.is_some_and(|(d, _)| d.eq_ignore_ascii_case(&digest)) {
@@ -226,6 +234,6 @@ mod tests {
     #[test]
     fn this_build_is_none_of_a_release() {
         assert!(!released());
-        assert_eq!(repository(), "MateusMolina/dont-work-alone");
+        assert_eq!(repository(), "https://github.com/MateusMolina/dont-work-alone");
     }
 }

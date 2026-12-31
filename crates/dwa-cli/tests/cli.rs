@@ -1150,7 +1150,16 @@ fn rule_setup_connects_the_agents_that_are_there_and_leaves_the_rest() {
 #[test]
 fn rule_update_replaces_the_program_only_by_a_right_one() {
     let m = Machine::new("update");
-    m.script("gh", "cd \"$(dirname \"$0\")/..\"\ncase \"$1 $2\" in\n'release view') cat rel/tag;;\n'release download') for d; do :; done; cp rel/dwa-* rel/SHA256SUMS \"$d\";;\nesac");
+    // What GitHub serves without a login: where the latest release leads, and its files.
+    let served = r#"cd "$(dirname "$0")/.."
+for url; do [ "$to" = next ] && to=$url; [ "$url" = -o ] && to=next; done
+at=https://github.com/MateusMolina/dont-work-alone/releases
+case "$url" in
+"$at/latest") printf %s "$at/tag/$(cat rel/tag)";;
+"$at/download/$(cat rel/tag)/"*) cp "rel/${url##*/}" "$to";;
+*) echo "curl: (22) 404" >&2; exit 22;;
+esac"#;
+    m.script("curl", served);
     // release <version> <what its program does>
     let release = m.script(
         "release",
@@ -1169,11 +1178,13 @@ fn rule_update_replaces_the_program_only_by_a_right_one() {
     put("99.1.0", "echo dwa 99.1.0");
     m.file("rel/SHA256SUMS", "");
     update().fails().has(&["digest"]);
-    m.script("gh", "exit 4");
-    update().fails().has(&["gh auth login"]);
-    m.exec(&app, &["update"], "", &[("PATH", "/nowhere")]).fails().has(&["gh", "not on this machine"]);
+    m.script("curl", "echo 'curl: (6) Could not resolve host' >&2; exit 6");
+    update().fails().has(&["Could not resolve host"]);
+    m.script("curl", "printf https://github.com/MateusMolina/dont-work-alone/releases");
+    update().fails().has(&["no version for a name"]);
+    m.exec(&app, &["update"], "", &[("PATH", "/nowhere")]).fails().has(&["curl", "not on this machine"]);
     assert!(as_it_was());
-    m.script("gh", "cd \"$(dirname \"$0\")/..\"\ncase \"$1 $2\" in\n'release view') cat rel/tag;;\n'release download') for d; do :; done; cp rel/dwa-* rel/SHA256SUMS \"$d\";;\nesac");
+    m.script("curl", served);
     put("99.1.0", "if [ \"$1\" = --version ]; then echo dwa 99.1.0; else echo \"$@\" >> \"$(dirname \"$0\")/ran\"; fi");
     update().has(&["to 99.1.0"]);
     assert_eq!((m.exec(&app, &["--version"], "", &[]).out.as_str(), m.text("apps/ran").as_deref()), ("dwa 99.1.0\n", Some("updated\n")));

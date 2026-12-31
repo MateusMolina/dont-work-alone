@@ -10,12 +10,11 @@ what you cannot see. [`dwa.medl`](spec/dwa.medl) has the clock, the breaks and t
 
 ## Install
 
-With the program [`gh`](https://cli.github.com), logged in (`gh auth login`), take the program for your
-machine from the latest release: `dwa-macos-aarch64`, `dwa-macos-x86_64`, `dwa-linux-x86_64` or
+Take the program for your machine from the latest release: `dwa-macos-aarch64`, `dwa-macos-x86_64`, `dwa-linux-x86_64` or
 `dwa-linux-aarch64`. Put it in a folder of your PATH that you can write to:
 
 ```sh
-gh release download --repo MateusMolina/dont-work-alone --pattern dwa-macos-aarch64 --output ~/.local/bin/dwa
+curl -fL -o ~/.local/bin/dwa https://github.com/MateusMolina/dont-work-alone/releases/latest/download/dwa-macos-aarch64
 chmod +x ~/.local/bin/dwa
 dwa setup              # connects Claude Code and agy to it, and starts it with tmux (below)
 ```
@@ -204,7 +203,7 @@ your sync repository holds the state of a newer dwa. The new one writes your age
 takes over the sidebar, which says so.
 
 ```sh
-dwa update                         # now; needs the program `gh`, logged in
+dwa update                         # now; needs the program `curl`
 dwa config set auto-update off     # on this machine, only when you run `dwa update`
 ```
 
