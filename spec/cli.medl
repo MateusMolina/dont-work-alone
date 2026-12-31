@@ -47,6 +47,6 @@ What its commands are about is on the other pages: the clock and the sidebar on 
 ## What you cannot see
 ::unseen
 
-- **Needs `gh`:** dwa reaches its releases with that program, logged in. Without it, it stays as old as it is, and only `dwa update` says why.
+- **Needs `curl`:** dwa reaches its releases with that program, without a login. Without it, it stays as old as it is, and only `dwa update` says why.
 - **Kept beside:** when a new dwa changes the format of the state, a copy as it was stays next to it (`dwa.db.format-…`).
 - **After an update:** the hooks are written again as the new dwa has them, and the sidebar is taken over by it, which it says.
