@@ -96,8 +96,10 @@ How agents give work to others is on `route.medl`, several machines on `sync.med
     [:case] You make it float on the desktop, and the laptop syncs with it: there it stays beside the panes.
 
 [:rule::go]
-    The prefix key of tmux and `a` go to the @sidebar, and from there back to the pane used before, as Esc does. A key that the person bound to something else stays theirs.
+    The prefix key of tmux and `a` go to the @sidebar, and from there back to the pane used before, as Esc does. Whatever way you choose a @window in tmux, with a key, the mouse or from a list, you are in its panes and not in its @sidebar, also when it is the one you were in. A key that the person bound to something else stays theirs.
     [:case] You type in the right one of two panes, press the prefix key and `a`, look, and press them again: you type in the right one.
+    [:case] You are in window 1, go to the sidebar with the prefix key and `a`, and press the prefix key and `1`, or click on the name of window 1: you type again in the pane of it you came from.
+    [:case] dwa updates itself while tmux runs, and the new one gives `a` another meaning: the key has it at once, without a restart of tmux.
 
 [:rule::session]
     `dwa sidebar session` hides the @sidebar in that tmux session, and brings it back; `on` and `off` set it either way. Other sessions keep theirs, and a @window shared by several sessions keeps it while one shows it. Only the panes go: the @clock counts on, and `q` takes the mark away too.

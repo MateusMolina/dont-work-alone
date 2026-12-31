@@ -916,6 +916,125 @@ fn rule_go_there_and_back_while_it_floats() {
     there_and_back(&s);
 }
 
+fn window_chosen(s: &Server) {
+    s.tmux(&["split-window", "-h", "-t", "work"]);
+    s.tmux(&["split-window", "-t", "work"]);
+    // Neither the first nor the last of the panes.
+    let panes = s.tmux(&["list-panes", "-t", "work", "-F", "#{@dwa-sidebar-pane} #{pane_id}"]);
+    let mine = panes.lines().filter_map(|l| l.strip_prefix(' ')).nth(1).unwrap().to_string();
+    s.tmux(&["select-pane", "-t", &mine]);
+    let active = |what: &str| s.tmux(&["display-message", "-p", "-t", "work", what]);
+    let there = || active("#{@dwa-sidebar-pane}") == "1";
+    s.type_keys(&["C-b", "a"]);
+    s.until("at the sidebar", there);
+    s.type_keys(&["C-b", "0"]);
+    s.until("in the window, where one was", || active("#{pane_id}") == mine);
+    // Chosen from another window, too.
+    s.type_keys(&["C-b", "a"]);
+    s.until("at the sidebar again", there);
+    s.tmux(&["new-window", "-t", "work"]);
+    s.until("a sidebar there too", || s.sidebar().len() == 2);
+    s.type_keys(&["C-b", "0"]);
+    s.until("not at its sidebar", || active("#{window_index} #{pane_id}") == format!("0 {mine}"));
+    // Where no sidebar is active, nothing else is.
+    s.type_keys(&["C-b", "0"]);
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(active("#{pane_id}"), mine);
+}
+
+#[test]
+fn rule_go_a_window_chosen_is_gone_to_and_not_its_sidebar() {
+    let Some(s) = Server::new("chosen") else { return };
+    s.start();
+    s.until("the sidebar", || s.sidebar() == ["30"]);
+    s.attach();
+    s.until("it draws", || s.runs());
+    window_chosen(&s);
+    s.quit();
+    s.until("off", || s.sidebar().is_empty());
+    assert!(!s.tmux(&["show-hooks", "-g"]).contains("dwa"), "nothing of it is left");
+}
+
+#[test]
+fn rule_go_a_window_chosen_is_gone_to_while_it_floats() {
+    let Some(s) = floating("chosenfloat") else { return };
+    window_chosen(&s);
+}
+
+#[test]
+fn rule_go_a_window_chosen_in_any_way_and_with_any_setup() {
+    let Some(s) = Server::new("anyway") else { return };
+    let conf = std::fs::read_to_string(s.root.join("tmux.conf")).unwrap();
+    let own = "set -g prefix C-x\nset -g base-index 5\nset -g pane-base-index 3\nset -g mouse on\nset -g status-left ''\nset -g mode-keys vi\n\
+        bind -n M-w select-window -t :=5\nset-hook -g after-select-window 'set -g @mine 1'\nset-hook -g client-session-changed[3] 'set -g @mine 1'\n";
+    std::fs::write(s.root.join("tmux.conf"), format!("{own}{conf}")).unwrap();
+    s.start();
+    s.until("the sidebar", || s.sidebar() == ["30"]);
+    s.attach();
+    s.until("it draws", || s.runs());
+    s.tmux(&["split-window", "-h", "-t", "work"]);
+    s.tmux(&["split-window", "-t", "work"]);
+    let panes = s.tmux(&["list-panes", "-t", "work:5", "-F", "#{@dwa-sidebar-pane} #{pane_id}"]);
+    let mine = panes.lines().filter_map(|l| l.strip_prefix(' ')).nth(1).unwrap().to_string();
+    let bar = panes.lines().find_map(|l| l.strip_prefix("1 ")).unwrap().to_string();
+    s.tmux(&["new-window", "-d", "-t", "work"]);
+    s.tmux(&["new-session", "-d", "-s", "zother", "-x", "160", "-y", "40"]);
+    s.until("a sidebar in each", || s.sidebar().len() == 3);
+    let shown = || s.tmux(&["list-clients", "-F", "#{session_name}:#{window_index} #{pane_id}"]);
+    let click = "\u{1b}[<0;2;40M\u{1b}[<0;2;40m";
+    // What is typed, from which window of which session.
+    let ways: [(&str, &str, &[&str]); 9] = [
+        ("its number", "work:5", &["C-x", "5"]),
+        ("a key of their own", "work:5", &["M-w"]),
+        ("a click on its name", "work:5", &[click]),
+        ("the list of windows", "work:5", &["C-x", "w", "Enter"]),
+        ("its number, from another", "work:6", &["C-x", "5"]),
+        ("the next one", "work:6", &["C-x", "n"]),
+        ("the one before", "work:6", &["C-x", "p"]),
+        ("a click, from another", "work:6", &[click]),
+        ("another session", "zother:5", &["C-x", "("]),
+    ];
+    for (way, from, keys) in ways {
+        s.tmux(&["select-window", "-t", "work:5"]);
+        s.tmux(&["select-pane", "-t", &mine]);
+        if from.starts_with("work") {
+            s.tmux(&["select-window", "-t", from]);
+        }
+        s.tmux(&["switch-client", "-t", from]);
+        std::thread::sleep(Duration::from_millis(300));
+        s.tmux(&["select-pane", "-t", &bar]);
+        s.until("the sidebar is active", || s.tmux(&["display-message", "-p", "-t", &bar, "#{pane_active}"]) == "1");
+        for key in keys {
+            let args = if key.starts_with('\u{1b}') { vec!["send-keys", "-l", key] } else { vec!["send-keys", key] };
+            s.run(&s.outer(), &args);
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        s.until(way, || shown() == format!("work:5 {mine}"));
+    }
+    assert_eq!(s.tmux(&["show-option", "-gqv", "@mine"]), "1", "their hooks run");
+    s.quit();
+    s.until("off", || s.sidebar().is_empty());
+    let left = s.tmux(&["show-hooks", "-g"]);
+    assert!(!left.contains("dwa") && left.contains("@mine"), "only theirs are left: {left}");
+}
+
+#[test]
+fn rule_go_a_new_dwa_sets_its_key_in_a_tmux_that_runs() {
+    let Some(s) = Server::new("newkey") else { return };
+    s.start();
+    s.until("the sidebar", || s.sidebar() == ["30"]);
+    s.attach();
+    s.until("it draws", || s.runs());
+    let hooked = || s.tmux(&["show-hooks", "-g", "after-select-window"]).contains("pane_last");
+    // As an older one left it.
+    s.tmux(&["bind-key", "-T", "prefix", "a", "display-message", "@dwa-sidebar-pane"]);
+    s.tmux(&["set-hook", "-gu", "after-select-window[7078]"]);
+    assert!(!hooked());
+    std::fs::write(s.root.join("home/.sidebar/renewed"), "another").unwrap();
+    s.until("its own again", hooked);
+    s.until("the key", || s.tmux(&["list-keys", "-T", "prefix"]).lines().any(|l| l.contains(" a ") && l.contains("pane_last")));
+}
+
 #[test]
 fn rule_float_settles_whatever_the_borders_are_and_a_resize_is_no_move() {
     let Some(s) = floating("settles") else { return };

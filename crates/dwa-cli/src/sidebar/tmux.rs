@@ -62,8 +62,10 @@ const MORE: &str = "@dwa-sidebar-more";
 /// The pane of the sidebar in the current window, or nothing.
 const HERE: &str = "#{P:#{?#{@dwa-sidebar-pane},#{pane_id},}}";
 
-/// Whether another pane of the window was active before.
-const LAST: &str = "#{P:#{?pane_last,1,}}";
+/// The active pane of the current window, and the one that was before; nothing when that is the
+/// sidebar.
+const ACTIVE: &str = "#{P:#{?pane_active,#{?#{@dwa-sidebar-pane},,#{pane_id}},}}";
+const LAST: &str = "#{P:#{?pane_last,#{?#{@dwa-sidebar-pane},,#{pane_id}},}}";
 
 /// What is put before the name of a window: the icons of its panes.
 const TOKEN: &str = "#{P:#{@dwa-sidebar-icon}}";
@@ -84,6 +86,11 @@ const HOOKS: [&str; 9] = [
     "client-attached",
     "client-detached",
 ];
+
+/// One of these comes whenever the person chooses a window, be it with a key, the mouse, or in a list
+/// of tmux, and be it the one they are in. Not the keys: those are theirs to bind.
+const CHOSEN: [&str; 3] = ["after-select-window", "session-window-changed", "client-session-changed"];
+const CHOSEN_INDEX: &str = "[7078]";
 
 /// The folder of what the panes of the sidebar share, beside the state and never synced.
 pub fn dir() -> Result<PathBuf> {
@@ -359,16 +366,37 @@ pub fn show(auto: bool) -> Result<()> {
     // It comes as it was left on this machine.
     let thin = state == "thin" || new && dir()?.join("thin").exists();
     tmux(&["set-option", "-s", STATE, if thin { "thin" } else { "shown" }])?;
-    let place = run_shell(&command("place"));
-    for hook in HOOKS {
-        tmux(&["set-hook", "-g", &format!("{hook}{INDEX}"), &place])?;
-    }
-    edit_formats(with_token)?;
-    bind()?;
+    hook_up()?;
     place_all(thin)?;
     nudge();
     super::track::tend();
     Ok(())
+}
+
+/// Has tmux run this program when it must: its hooks, its key, and the names of windows.
+fn hook_up() -> Result<()> {
+    let place = run_shell(&command("place"));
+    for hook in HOOKS {
+        tmux(&["set-hook", "-g", &format!("{hook}{INDEX}"), &place])?;
+    }
+    // Who chooses a window goes to it, and not to its sidebar, also when it is the one they are in (::go).
+    let leave = format!("if-shell -F \"#{{{PANE}}}\" {{ {} }}", back());
+    for hook in CHOSEN {
+        tmux(&["set-hook", "-g", &format!("{hook}{CHOSEN_INDEX}"), &leave])?;
+    }
+    edit_formats(with_token)?;
+    bind()
+}
+
+/// The same in a tmux where the sidebar is, for a program that took the place of another there:
+/// what that one set may be other than what this one needs.
+pub fn hook_up_again() -> Result<()> {
+    let _lock = locked()?;
+    let state = state()?;
+    if state.is_empty() || is_off(&state) {
+        return Ok(());
+    }
+    hook_up()
 }
 
 /// Makes it thin, or wide again; whether it is thin now (::thin).
@@ -480,7 +508,9 @@ fn remove_all() -> Result<()> {
 
 /// Our hooks among those `show-hooks` prints.
 fn our_hooks(listed: &str) -> Vec<String> {
-    let ours = |(name, command): &(&str, &str)| name.ends_with(INDEX) && command.contains("sidebar place");
+    let ours = |(name, command): &(&str, &str)| {
+        name.ends_with(INDEX) && command.contains("sidebar place") || name.ends_with(CHOSEN_INDEX) && command.contains(PANE)
+    };
     listed.lines().filter_map(|l| l.split_once(' ')).filter(ours).map(|(name, _)| name.to_string()).collect()
 }
 
@@ -549,6 +579,14 @@ fn is_ours(binding: &str) -> bool {
     binding.contains("@dwa-sidebar-pane")
 }
 
+/// From the sidebar back to where the person was in its window. Run twice at once, as when two hooks
+/// tell of the same, it does no more than once: it names the pane, where `last-pane` would return. Which
+/// one is active the window has to say: what a hook takes for it may be so no longer.
+fn back() -> String {
+    let to = format!("#{{?{ACTIVE},{ACTIVE},#{{?{LAST},{LAST},:.+}}}}");
+    format!("run-shell -C 'select-pane -t \"{to}\"'")
+}
+
 /// The key that leads there, unless the person has given the key another meaning.
 fn bind() -> Result<()> {
     let old = bound()?;
@@ -557,9 +595,7 @@ fn bind() -> Result<()> {
         return Ok(());
     }
     let go = format!("if-shell -F \"{HERE}\" {{ run-shell -C 'select-pane -t \"{HERE}\"' }}");
-    // From it, back to where the person was.
-    let back = format!("if-shell -F \"{LAST}\" {{ last-pane }} {{ select-pane -t :.+ }}");
-    tmux(&["bind-key", "-T", "prefix", KEY, "if-shell", "-F", &format!("#{{{PANE}}}"), &back, &go])?;
+    tmux(&["bind-key", "-T", "prefix", KEY, "if-shell", "-F", &format!("#{{{PANE}}}"), &back(), &go])?;
     tmux(&["set-option", "-s", BOUND, "1"])?;
     Ok(())
 }
