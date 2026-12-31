@@ -430,7 +430,7 @@ fn rule_close_x_wraps_up_all_that_runs_in_the_window() {
     let second = s.tmux(&["split-window", "-d", "-P", "-F", "#{pane_id}", "-t", &first]);
     s.tmux(&["send-keys", "-t", &first, &one, "Enter"]);
     s.tmux(&["send-keys", "-t", &second, &two, "Enter"]);
-    let runs = |pane: &str| s.tmux(&["display-message", "-p", "-t", pane, "#{pane_current_command}"]).contains("python");
+    let runs = |pane: &str| s.tmux(&["display-message", "-p", "-t", pane, "#{pane_current_command}"]).to_lowercase().contains("python");
     s.until("both run", || runs(&first) && runs(&second));
     std::thread::sleep(Duration::from_millis(500));
     // Suspended, it still ends.
@@ -466,7 +466,7 @@ fn rule_close_what_is_suspended_beside_a_done_agent_asks_first() {
     let (file, ended) = (s.root.join("notes.py"), s.root.join("notes.ended"));
     std::fs::write(&file, format!("import signal, sys, time\ndef end(*_):\n    open({ended:?}, 'w').close(); sys.exit()\nsignal.signal(signal.SIGTERM, end)\nwhile True: time.sleep(.1)\n")).unwrap();
     s.tmux(&["send-keys", "-t", &main, &format!("python3 {}", file.display()), "Enter"]);
-    let runs = |what: &str| s.tmux(&["display-message", "-p", "-t", &main, "#{pane_current_command}"]).contains(what);
+    let runs = |what: &str| s.tmux(&["display-message", "-p", "-t", &main, "#{pane_current_command}"]).to_lowercase().contains(what);
     s.until("it runs", || runs("python"));
     std::thread::sleep(Duration::from_millis(500));
     s.tmux(&["send-keys", "-t", &main, "C-z"]);
