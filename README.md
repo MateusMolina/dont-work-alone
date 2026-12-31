@@ -77,7 +77,8 @@ agent. The names of the windows in tmux say the same with `⠹`, `?` and `✓`.
   its start. The clock goes on where it stood. If you are typing when its screen comes, that does not end
   it: keys count once you pause for a moment, or when you press the same one three times.
 - After 5 minutes without input to the machine, in whatever app and during a video too, a break starts.
-  A locked screen or sleep starts it at once. Off macOS only sleep is noticed.
+  A locked screen or sleep starts it at once. On Linux outside WSL only sleep is noticed, and in WSL too
+  where PowerShell is missing or restricted: `dwa setup --check` says which.
 - The git line is all grey on the main branch, in the main folder and even with the remote, and has violet
   symbols otherwise: `⌥` the branch, `↑` commits not pushed, `↓` commits of the remote that are not here, as of the last
   `git fetch` (dwa does not fetch), `□` the folder of a worktree, or of a repository open in several. Commits only: not changed files.

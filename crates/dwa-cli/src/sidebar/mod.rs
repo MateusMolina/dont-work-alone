@@ -12,6 +12,8 @@ mod stats;
 mod tmux;
 mod track;
 mod view;
+#[cfg(target_os = "linux")]
+mod windows;
 
 use crate::mux::env_nonempty;
 use crate::place;
@@ -93,6 +95,11 @@ pub fn command(what: SidebarCmd) -> Result<()> {
         SidebarCmd::Session { state } => return tmux::session(state.map(|s| matches!(s, SessionState::Off))),
     }
     Ok(())
+}
+
+/// Whether the system tells when the person is away (::away), or why not.
+pub fn away_known() -> Result<(), String> {
+    away::check()
 }
 
 pub fn in_tmux() -> bool {

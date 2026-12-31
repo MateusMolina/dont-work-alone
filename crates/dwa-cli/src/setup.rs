@@ -1,6 +1,6 @@
 //! `dwa setup`: what makes the agents of this machine run `dwa hook`, and tmux start dwa. What it writes comes out of this program, so the two agree.
 
-use crate::{mux, paths, programs, sync, update};
+use crate::{mux, paths, programs, sidebar, sync, update};
 use dwa_core::service::keys;
 use anyhow::{anyhow, bail, Result};
 use dwa_provider::connect::{home, read, write, Connection, Now};
@@ -226,6 +226,10 @@ fn check() -> Result<()> {
     }
     if let Ok(said) = programs::open().and_then(|svc| said_of_routing(&svc)) {
         println!("{said}");
+    }
+    match sidebar::away_known() {
+        Ok(()) => println!("away: a break starts when you leave the machine"),
+        Err(why) => println!("away: only sleep is noticed ({why})"),
     }
     if wrong {
         bail!("a connection is not the one this dwa writes");
