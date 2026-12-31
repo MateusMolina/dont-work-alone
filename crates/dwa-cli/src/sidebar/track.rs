@@ -115,6 +115,8 @@ pub fn run() {
     // Who only looked whether it is free may have it for a moment.
     let Some(held) = (0..10).find_map(|_| lock().or_else(|| { std::thread::sleep(NOTICE); None })) else { return };
     let (renewed, server) = (tmux::renewed(), tmux::server());
+    // One of these starts in every tmux after an update.
+    let _ = tmux::hook_up_again();
     let mut gone = 0;
     let mut tracker = None;
     // Whether the next quit still has to send what is left; unknown while it was never seen on.

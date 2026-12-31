@@ -89,7 +89,7 @@ agent. The names of the windows in tmux say the same with `⠹`, `?` and `✓`.
 - In a tmux reached over ssh it does not start: dwa runs on the machine you sit at.
 
 The prefix key of tmux and `a` go to it from any pane, unless you use that key for something else,
-and from there back. There:
+and from there back. Choosing a window in any way of tmux goes to its panes too, also when it is the one you are in. There:
 
 | Key | |
 | --- | --- |
