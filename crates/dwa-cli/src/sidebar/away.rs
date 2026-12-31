@@ -2,6 +2,8 @@
 //! mouse event the system saw, not by what happens in the terminal (::away).
 
 use super::tmux;
+#[cfg(target_os = "linux")]
+use super::windows;
 use dwa_core::service::Presence;
 use dwa_core::time::Ts;
 use std::process::Command;
@@ -87,10 +89,24 @@ fn system() -> Option<Signs> {
     Some(Signs { idle, locked: root.contains("\"IOConsoleLocked\" = Yes"), untold: false })
 }
 
+#[cfg(target_os = "linux")]
+fn system() -> Option<Signs> {
+    if windows::wsl() { windows::signs() } else { None }
+}
+
 /// Not known elsewhere yet: there the person is never away, but while the machine sleeps.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 fn system() -> Option<Signs> {
     None
+}
+
+/// Whether the system tells when the last input was, or why not.
+pub fn check() -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    if windows::wsl() {
+        return windows::check();
+    }
+    system().map(|_| ()).ok_or_else(|| "this system does not tell when the last input was".into())
 }
 
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]

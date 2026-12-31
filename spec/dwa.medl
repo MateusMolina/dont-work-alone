@@ -139,5 +139,5 @@ How agents give work to others is on `route.medl`, several machines on `sync.med
 - **Not known:** what agents on a server do that is reached over ssh.
 - **Known to git only since the last fetch:** what `↓` counts. dwa does not fetch. Changed files that are not committed are not shown.
 - **Off by a little:** a `cd`, a commit or a moved window shows after about 4 seconds.
-- **Not tried yet:** a real sleep of the machine, shutting it down with tmux open, a real ssh, `x` on a real agy.
-- **Only on macOS:** noticing that you are away, other than by sleep.
+- **Not tried yet:** in WSL a screen that is really locked, and WSL 1; a real sleep of the machine, shutting it down with tmux open, a real ssh, `x` on a real agy.
+- **Only on macOS and in WSL:** noticing that you are away, other than by sleep. In WSL the PowerShell of Windows is asked, which runs along while a terminal shows tmux. Where it is missing or a policy restricts it, only sleep is noticed; `dwa setup --check` says so.
